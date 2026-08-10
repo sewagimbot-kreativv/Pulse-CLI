@@ -136,7 +136,7 @@ class ModelsModal(ModalScreen):
 class PulseApp(App):
     """Pulse CLI - AI Stock Analysis."""
 
-    TITLE = "Pulse"
+    TITLE = "FIOS"
 
     CSS = """
     Screen {
@@ -251,14 +251,14 @@ class PulseApp(App):
         yield VerticalScroll(id="chat")
         yield CommandPalette(id="palette")
         with Vertical(id="input-area"):
-            yield Input(placeholder="> Message Pulse...", id="input")
-            yield Static(f"pulse | {self.ai_client.model}", id="status")
+            yield Input(placeholder="> Message FIOS...", id="input")
+            yield Static(f"fios | {self.ai_client.model}", id="status")
         yield Footer()
 
     def on_mount(self) -> None:
         self.query_one("#input", Input).focus()
         chat = self.query_one("#chat", VerticalScroll)
-        chat.mount(Static("Pulse - Type /help for commands", classes="welcome"))
+        chat.mount(Static("FIOS - Type /help for commands", classes="welcome"))
         self._populate_palette()
 
     def _populate_palette(self, filter_text: str = "") -> None:
@@ -447,7 +447,7 @@ class PulseApp(App):
         chat = self.query_one("#chat", VerticalScroll)
         chat.remove_children()
         self.ai_client.clear_history()
-        chat.mount(Static("Pulse - Type /help for commands", classes="welcome"))
+        chat.mount(Static("FIOS - Type /help for commands", classes="welcome"))
 
     def action_quit(self) -> None:
         self.exit()

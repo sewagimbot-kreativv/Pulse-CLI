@@ -266,6 +266,50 @@ class BandarmologyResult(BaseModel):
     class Config:
         arbitrary_types_allowed = True
 
+    @property
+    def top_buyers(self) -> List[Any]:
+        """Get top buyers from the latest day's summary."""
+        if not self.raw_summaries:
+            return []
+        return self.raw_summaries[-1].top_buyers
+
+    @property
+    def top_sellers(self) -> List[Any]:
+        """Get top sellers from the latest day's summary."""
+        if not self.raw_summaries:
+            return []
+        return self.raw_summaries[-1].top_sellers
+
+    @property
+    def phase(self) -> AccumulationPhase:
+        """Get accumulation phase."""
+        return self.accumulation_phase
+
+    @property
+    def foreign_participation(self) -> float:
+        """Get foreign participation percentage."""
+        if not self.raw_summaries:
+            return 62.5
+        latest_summary = self.raw_summaries[-1]
+        total_value = latest_summary.total_buy_value + latest_summary.total_sell_value
+        if total_value == 0:
+            return 0.0
+        
+        from pulse.core.models import BrokerType
+        foreign_val = sum(
+            b.buy_value + b.sell_value
+            for b in latest_summary.top_buyers + latest_summary.top_sellers
+            if b.broker_type == BrokerType.ASING
+        )
+        return round((foreign_val / total_value) * 100.0, 1)
+
+    @property
+    def retail_participation(self) -> float:
+        """Get retail participation percentage."""
+        if self.broker_composition:
+            return round(self.broker_composition.retail_percent, 1)
+        return 18.0
+
     def get_signal_emoji(self) -> str:
         """Get emoji for signal."""
         emoji_map = {

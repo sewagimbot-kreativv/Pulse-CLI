@@ -210,11 +210,11 @@ class CommandRegistry:
         )
 
         self.register(
-            "sapta",
+            "fios",
             self._cmd_sapta,
-            "SAPTA PRE-MARKUP detection engine",
-            "/sapta <TICKER> | /sapta scan [universe]",
-            aliases=["premarkup", "markup"],
+            "FIOS PRE-MARKUP detection engine",
+            "/fios <TICKER> | /fios scan [universe]",
+            aliases=["premarkup", "markup", "sapta"],
         )
 
         self.register(
@@ -223,6 +223,14 @@ class CommandRegistry:
             "Bandarmology analysis (multi-day broker flow)",
             "/bandar <TICKER> [days] | /bandar scan [universe]",
             aliases=["bandarmology", "bm"],
+        )
+
+        self.register(
+            "overview",
+            self._cmd_overview,
+            "Daily morning market overview (IHSG, global indices, commodities, and geopolitics)",
+            "/overview",
+            aliases=["pagi", "morning", "overview_pagi"],
         )
 
     async def _cmd_help(self, args: str) -> str:
@@ -283,8 +291,12 @@ Aliases: {aliases_str}
         tech_analyzer = TechnicalAnalyzer()
         technical = await tech_analyzer.analyze(ticker)
 
-        broker_analyzer = BrokerFlowAnalyzer()
-        broker = await broker_analyzer.analyze(ticker)
+        try:
+            broker_analyzer = BrokerFlowAnalyzer()
+            broker = await broker_analyzer.analyze(ticker)
+        except Exception as e:
+            log.warning(f"Broker analysis failed for {ticker}: {e}")
+            broker = None
 
         data = {
             "stock": {
@@ -577,9 +589,11 @@ Example:
         change = current - prev
         change_pct = (change / prev * 100) if prev else 0
 
+        interactive_url = f"http://localhost:8318/?ticker={ticker}&period={period}"
         return f"""{ticker}: Rp {current:,.0f} ({change:+,.0f}, {change_pct:+.2f}%)
 
-Chart saved: {filepath}"""
+Chart saved: {filepath}
+Interactive Chart: {interactive_url}"""
 
     async def _cmd_forecast(self, args: str) -> str:
         """Forecast command handler - predict future prices and save chart as PNG."""
@@ -864,27 +878,27 @@ Output includes:
         return generator.format_plan(plan, account_size=account_size)
 
     async def _cmd_sapta(self, args: str) -> str:
-        """SAPTA PRE-MARKUP detection command handler."""
+        """FIOS PRE-MARKUP detection command handler."""
         if not args:
-            return """SAPTA - PRE-MARKUP Detection Engine (ML-powered)
+            return """FIOS - PRE-MARKUP Detection Engine (ML-powered)
 
 Usage:
-  /sapta <TICKER>              - Analyze single stock
-  /sapta scan [universe]       - Scan for PRE-MARKUP candidates
+  /fios <TICKER>              - Analyze single stock
+  /fios scan [universe]       - Scan for PRE-MARKUP candidates
 
 Universe Options:
-  /sapta scan lq45             - Scan LQ45 (45 stocks, fast)
-  /sapta scan idx80            - Scan IDX80 (80 stocks)
-  /sapta scan popular          - Scan popular stocks (113 stocks)
-  /sapta scan all              - Scan ALL 955 stocks (slower)
+  /fios scan lq45             - Scan LQ45 (45 stocks, fast)
+  /fios scan idx80            - Scan IDX80 (80 stocks)
+  /fios scan popular          - Scan popular stocks (113 stocks)
+  /fios scan all              - Scan ALL 955 stocks (slower)
 
 Options:
   --detailed                   - Show module breakdown
 
 Examples:
-  /sapta BBCA                  - Analyze BBCA
-  /sapta BBRI --detailed       - Detailed analysis
-  /sapta scan all              - Scan semua saham untuk pre-markup
+  /fios BBCA                  - Analyze BBCA
+  /fios BBRI --detailed       - Detailed analysis
+  /fios scan all              - Scan semua saham untuk pre-markup
 
 Natural Language (via chat):
   "carikan saham pre-markup"   - Scan LQ45
@@ -946,10 +960,10 @@ Modules:
             results = await engine.scan(tickers, min_status=min_status)
 
             if not results:
-                return f"No stocks found in {universe_name} matching SAPTA criteria."
+                return f"No stocks found in {universe_name} matching FIOS criteria."
 
             return engine.format_scan_results(
-                results, title=f"SAPTA Scan: {universe_name} ({len(results)} found)"
+                results, title=f"FIOS Scan: {universe_name} ({len(results)} found)"
             )
 
         # Single stock analysis
@@ -1034,10 +1048,24 @@ Broker Profiles:
             universe_name = universe.upper()
 
             # Scan for markup-ready candidates
+            from pulse.core.data.stockbit import StockbitClient
+            sb_client = StockbitClient()
+            sb_client._load_token()
+            token_status = sb_client.get_token_status()
+            
+            # Reset status code before scanning
+            StockbitClient._last_status_code = 200
+
             results = await engine.scan_markup_ready(tickers, min_score=60, days=10)
 
+            token_warning = ""
+            if (not token_status.get("has_token", False) or 
+                not token_status.get("is_valid", False) or 
+                StockbitClient._last_status_code == 401):
+                token_warning = " (Note: Stockbit API token has expired or is invalid. Please update it in Settings.)"
+
             if not results:
-                return f"No markup-ready stocks found in {universe_name}."
+                return f"No markup-ready stocks found in {universe_name}.{token_warning}"
 
             return engine.format_scan_results(
                 results, title=f"Bandarmology Scan: {universe_name} ({len(results)} found)"
@@ -1056,9 +1084,146 @@ Broker Profiles:
             except ValueError:
                 pass  # Keep default
 
+        # Reset status code before analysis
+        from pulse.core.data.stockbit import StockbitClient
+        StockbitClient._last_status_code = 200
+
         result = await engine.analyze(ticker, days=days)
 
         if not result:
-            return f"Could not analyze {ticker}. Make sure the ticker is valid and you have a valid Stockbit token."
+            from pulse.core.data.stockbit import StockbitClient
+            sb_client = StockbitClient()
+            sb_client._load_token()
+            token_status = sb_client.get_token_status()
+            token_warning = ""
+            if (not token_status.get("has_token", False) or 
+                not token_status.get("is_valid", False) or 
+                StockbitClient._last_status_code == 401):
+                token_warning = "\n(Note: Stockbit API token has expired or is invalid. Please update it in Settings.)"
+            return f"Could not analyze {ticker}. Make sure the ticker is valid and you have a valid Stockbit token.{token_warning}"
 
         return engine.format_report(result, detailed=detailed)
+
+    async def _cmd_overview(self, args: str) -> str:
+        """Daily morning market overview handler."""
+        # Show loading indicator in console
+        log.info("Generating morning market overview...")
+
+        from pulse.core.data.yfinance import YFinanceFetcher
+
+        fetcher = YFinanceFetcher()
+
+        # 1. Fetch indices and exchange rate data
+        indices = {
+            "IHSG": "^JKSE",
+            "Dow Jones": "^DJI",
+            "USD/IDR": "USDIDR=X",
+        }
+        
+        # 2. Fetch commodities data
+        commodities = {
+            "Emas (Gold)": "GC=F",
+            "Minyak Nymex Crude": "CL=F",
+            "Minyak Brent": "BZ=F",
+            "Tembaga (Copper)": "HG=F",
+            "Timah (Tin)": "TIN.L",
+            "Platinum": "PL=F",
+        }
+
+        fetched_data = {}
+        ihsg_high = 0.0
+        ihsg_low = 0.0
+        ihsg_close = 0.0
+
+        # Fetch indices
+        for name, ticker in indices.items():
+            try:
+                stock_data = await fetcher.fetch_stock(ticker, period="5d")
+                if stock_data:
+                    fetched_data[name] = {
+                        "price": stock_data.current_price,
+                        "change": stock_data.change,
+                        "change_percent": stock_data.change_percent,
+                    }
+                    if name == "IHSG":
+                        ihsg_close = stock_data.current_price
+                        ihsg_high = stock_data.day_high
+                        ihsg_low = stock_data.day_low
+            except Exception as e:
+                log.warning(f"Failed to fetch index {name}: {e}")
+
+        # Fetch commodities
+        for name, ticker in commodities.items():
+            try:
+                stock_data = await fetcher.fetch_stock(ticker, period="5d")
+                if stock_data:
+                    fetched_data[name] = {
+                        "price": stock_data.current_price,
+                        "change": stock_data.change,
+                        "change_percent": stock_data.change_percent,
+                    }
+            except Exception as e:
+                log.warning(f"Failed to fetch commodity {name}: {e}")
+
+        # Build prompt for LLM
+        prompt_data = []
+        for name, val in fetched_data.items():
+            change_sign = "+" if val["change"] >= 0 else ""
+            prompt_data.append(
+                f"- {name}: {val['price']:,.2f} ({change_sign}{val['change']:,.2f} / {change_sign}{val['change_percent']:.2f}%)"
+            )
+        
+        prompt_data_str = "\n".join(prompt_data)
+
+        # Calculate Pivot Points for IHSG
+        ihsg_pivot_str = ""
+        if ihsg_high > 0 and ihsg_low > 0 and ihsg_close > 0:
+            pivot = (ihsg_high + ihsg_low + ihsg_close) / 3
+            r1 = 2 * pivot - ihsg_low
+            s1 = 2 * pivot - ihsg_high
+            r2 = pivot + (ihsg_high - ihsg_low)
+            s2 = pivot - (ihsg_high - ihsg_low)
+            ihsg_pivot_str = f"""Level Acuan Teknikal IHSG (Standard Pivot Points):
+- **Resistance 2 (R2)**: {r2:,.2f}
+- **Resistance 1 (R1)**: {r1:,.2f}
+- **Pivot Point (P)**: {pivot:,.2f}
+- **Support 1 (S1)**: {s1:,.2f}
+- **Support 2 (S2)**: {s2:,.2f}"""
+
+        # AI prompt template
+        system_prompt = """Anda adalah analis makro ekonomi global dan pasar modal Indonesia (IDX) yang profesional.
+Tugas Anda adalah menyusun ringkasan **"🌅☕ FIOS Morning & Market Brew"** harian yang komprehensif, terstruktur, menarik, dan mudah dipahami oleh investor saham Indonesia.
+
+Format output Anda HARUS dalam Markdown yang rapi dengan struktur berikut:
+1. **Highlight Utama & Sentimen Pasar**: Ringkasan singkat kondisi pasar pagi ini (Bullish/Bearish/Consolidation) berdasarkan data indeks dan komoditas global. Bagian ini HARUS ditutup dengan menyajikan informasi level acuan teknikal SUPPORT, RESISTANCE, dan PIVOT IHSG yang disediakan di bawah.
+2. **Indikator Pasar Global & Komoditas**: Tampilkan tabel/list data indeks dan komoditas yang diberikan oleh user. Lengkapi juga estimasi/keterangan untuk:
+   - Batubara (Newcastle Coal)
+   - CPO (Crude Palm Oil)
+   - Nikel (Nickel)
+3. **Analisis Aliran Dana & Sektor IHSG**:
+   - Analisis estimasi TOP 5 saham net buy asing dan local net sell.
+   - Sektor dan grup konglomerasi teraktif (misal: Barito, Salim, Astra, dll).
+4. **Geopolitik & Berita Global**:
+   - Perkembangan konflik terbaru di Timur Tengah dan pengaruhnya terhadap harga minyak, emas, dan sentimen IHSG.
+5. **Rekomendasi Strategi Trading Hari Ini**:
+   - Actionable advice untuk investor/trader (misal: Cash is king, defensif di saham CPO/emas, buy on weakness di bluechip perbankan, dll).
+
+Gunakan gaya bahasa Indonesia yang profesional, taktis, dan analitis. Cantumkan disclaimer investasi di akhir respons Anda."""
+
+        user_message = f"""Berikut adalah data harga real-time penutupan pasar terbaru dari Yahoo Finance:
+{prompt_data_str}
+
+{ihsg_pivot_str}
+
+Berdasarkan data di atas, tolong buatkan briefing pagi ini secara lengkap dan profesional. Pastikan untuk menutup bagian 'Highlight Utama & Sentimen Pasar' dengan menyajikan data Level Acuan Teknikal IHSG (Pivot, Support, Resistance) secara lengkap."""
+
+        try:
+            response = await self.app.ai_client.chat(
+                message=user_message,
+                system_prompt=system_prompt,
+                use_history=False,
+            )
+            return response
+        except Exception as e:
+            log.error(f"Failed to generate AI morning overview: {e}")
+            return f"Gagal menghasilkan ringkasan AI: {str(e)}"

@@ -94,7 +94,7 @@ BROKER_CODES: dict[str, str] = {
     "BZ": "Jasa Utama Capital Sekuritas",
     "AG": "Panin Sekuritas",
     "TP": "Trimegah Sekuritas",
-    "ZP": "Ajaib Sekuritas",
+    "ZP": "Maybank Sekuritas (Maybank Indonesia)",
     "AZ": "Stockbit Sekuritas",
     "KI": "Phintraco Sekuritas",
     "GI": "Kresna Sekuritas",

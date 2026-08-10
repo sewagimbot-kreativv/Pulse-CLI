@@ -39,8 +39,8 @@ class YFinanceFetcher:
         if ticker in self.INDEX_MAPPING:
             return self.INDEX_MAPPING[ticker][0]
 
-        # Don't add suffix to indices starting with ^
-        if ticker.startswith("^"):
+        # Don't add suffix to indices starting with ^, or global indicators containing '=' or other market suffixes (e.g. .L)
+        if ticker.startswith("^") or "=" in ticker or ("." in ticker and not ticker.endswith(self.suffix)):
             return ticker
 
         if not ticker.endswith(self.suffix):

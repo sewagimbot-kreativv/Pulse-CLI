@@ -13,8 +13,17 @@ class AISettings(BaseSettings):
 
     base_url: str = Field(default="http://localhost:8317/v1", description="CLIProxyAPI base URL")
     api_key: str = Field(default="opencode", description="API key for CLIProxyAPI")
+    provider: str = Field(
+        default="google", description="AI Provider (google/deepseek/custom)"
+    )
+    deepseek_api_key: str | None = Field(
+        default=None, description="DeepSeek API Key"
+    )
+    gemini_api_key: str | None = Field(
+        default=None, description="Gemini/Google AI API Key"
+    )
     default_model: str = Field(
-        default="gemini-3-flash-preview", description="Default AI model to use"
+        default="gemini-2.5-flash", description="Default AI model to use"
     )
     temperature: float = Field(
         default=0.7, ge=0.0, le=2.0, description="Temperature for AI responses"
@@ -182,13 +191,40 @@ class Settings(BaseSettings):
 
     def get_model_display_name(self, model_id: str) -> str:
         """Get display name for a model."""
-        return self.ai.available_models.get(model_id, model_id)
+        # Check standard dictionary first
+        if model_id in self.ai.available_models:
+            return self.ai.available_models[model_id]
+        
+        # Check provider-specific models
+        provider_models = {
+            "deepseek-chat": "DeepSeek V3 (Chat)",
+            "deepseek-reasoner": "DeepSeek R1 (Reasoner)",
+            "gemini-2.5-flash": "Gemini 2.5 Flash",
+            "gemini-2.5-pro": "Gemini 2.5 Pro",
+            "gemini-1.5-flash": "Gemini 1.5 Flash",
+            "gemini-1.5-pro": "Gemini 1.5 Pro"
+        }
+        return provider_models.get(model_id, model_id)
 
     def list_models(self) -> list[dict[str, str]]:
         """List all available AI models."""
-        return [
-            {"id": model_id, "name": name} for model_id, name in self.ai.available_models.items()
-        ]
+        provider = getattr(self.ai, "provider", "google").lower()
+        if provider == "deepseek":
+            return [
+                {"id": "deepseek-chat", "name": "DeepSeek V3 (Chat)"},
+                {"id": "deepseek-reasoner", "name": "DeepSeek R1 (Reasoner)"}
+            ]
+        elif provider == "google":
+            return [
+                {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash"},
+                {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro"},
+                {"id": "gemini-1.5-flash", "name": "Gemini 1.5 Flash"},
+                {"id": "gemini-1.5-pro", "name": "Gemini 1.5 Pro"}
+            ]
+        else:
+            return [
+                {"id": model_id, "name": name} for model_id, name in self.ai.available_models.items()
+            ]
 
 
 # Global settings instance

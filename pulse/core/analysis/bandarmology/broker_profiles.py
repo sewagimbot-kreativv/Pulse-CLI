@@ -80,7 +80,7 @@ BROKER_PROFILES = {
             "AZ": "Stockbit Sekuritas",
             "KI": "Phintraco Sekuritas",
             "YO": "Yuanta Sekuritas",
-            "ZP": "Ajaib Sekuritas",
+            "ZP": "Maybank Sekuritas (Maybank Indonesia)",
         },
         "weight": 0.5,  # Contrarian indicator - retail often wrong
         "description": "Retail platforms. Often late, can be contrarian signal.",

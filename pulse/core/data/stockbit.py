@@ -26,6 +26,8 @@ log = get_logger(__name__)
 class StockbitClient:
     """Client for Stockbit API to fetch broker summary data."""
 
+    _last_status_code: int = 200
+
     def __init__(
         self,
         secrets_file: Path | None = None,
@@ -329,6 +331,7 @@ class StockbitClient:
                     headers=self._get_headers(),
                     params=params,
                 )
+                StockbitClient._last_status_code = response.status_code
 
                 if response.status_code == 401:
                     log.error("Token expired! Please run authentication again.")
@@ -504,6 +507,7 @@ class StockbitClient:
                         headers=self._get_headers(),
                         params=params,
                     )
+                    StockbitClient._last_status_code = response.status_code
 
                     if response.status_code == 401:
                         log.error("Token expired!")

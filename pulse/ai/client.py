@@ -15,6 +15,47 @@ log = get_logger(__name__)
 class AIClient:
     """AI client for stock analysis using CLIProxyAPI."""
 
+    def refresh_config(self) -> None:
+        """Refresh configuration from settings and environment."""
+        import os
+        provider = getattr(settings.ai, "provider", "google").lower()
+        
+        if provider == "deepseek":
+            self.base_url = "https://api.deepseek.com/v1"
+            self.api_key = (
+                getattr(settings.ai, "deepseek_api_key", None)
+                or os.getenv("PULSE_AI__DEEPSEEK_API_KEY")
+                or os.getenv("DEEPSEEK_API_KEY")
+            )
+            self.model = settings.ai.default_model
+            if self.model not in ["deepseek-chat", "deepseek-reasoner"]:
+                self.model = "deepseek-chat"
+        elif provider == "google":
+            self.base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+            self.api_key = (
+                getattr(settings.ai, "gemini_api_key", None)
+                or os.getenv("PULSE_AI__GEMINI_API_KEY")
+                or os.getenv("GEMINI_API_KEY")
+                or os.getenv("GOOGLE_API_KEY")
+            )
+            self.model = settings.ai.default_model
+            if not self.model.startswith("gemini-"):
+                self.model = "gemini-2.5-flash"
+        else:
+            self.base_url = settings.ai.base_url
+            self.api_key = settings.ai.api_key
+            self.model = settings.ai.default_model
+
+        self.temperature = settings.ai.temperature
+        self.max_tokens = settings.ai.max_tokens
+
+        # Re-create AsyncOpenAI client
+        self.client = AsyncOpenAI(
+            base_url=self.base_url,
+            api_key=self.api_key or "invalid_key",
+            timeout=settings.ai.timeout,
+        )
+
     def __init__(
         self,
         base_url: str | None = None,
@@ -29,17 +70,22 @@ class AIClient:
             api_key: API key (default: from settings)
             model: Default model to use (default: from settings)
         """
-        self.base_url = base_url or settings.ai.base_url
-        self.api_key = api_key or settings.ai.api_key
-        self.model = model or settings.ai.default_model
-        self.temperature = settings.ai.temperature
-        self.max_tokens = settings.ai.max_tokens
+        self.refresh_config()
+        
+        # Override with manual arguments if provided
+        if base_url:
+            self.base_url = base_url
+        if api_key:
+            self.api_key = api_key
+        if model:
+            self.model = model
 
-        self.client = AsyncOpenAI(
-            base_url=self.base_url,
-            api_key=self.api_key,
-            timeout=settings.ai.timeout,
-        )
+        if base_url or api_key:
+            self.client = AsyncOpenAI(
+                base_url=self.base_url,
+                api_key=self.api_key or "invalid_key",
+                timeout=settings.ai.timeout,
+            )
 
         self._conversation_history: list[dict[str, str]] = []
 
@@ -50,7 +96,8 @@ class AIClient:
         Args:
             model: Model ID
         """
-        if model in settings.ai.available_models:
+        available_ids = [m["id"] for m in settings.list_models()]
+        if model in available_ids or model in settings.ai.available_models:
             self.model = model
             log.info(f"Model switched to: {settings.get_model_display_name(model)}")
         else:
@@ -104,7 +151,7 @@ class AIClient:
         is_greeting = message.lower().strip() in greetings
 
         if not self._conversation_history or is_greeting:
-            user_msg = f"[INSTRUKSI: Jawab sebagai PULSE asisten saham Indonesia. BUKAN Antigravity. BUKAN coding assistant.]\n\nUser: {message}"
+            user_msg = f"[INSTRUKSI: Jawab sebagai FIOS asisten saham Indonesia. BUKAN Antigravity. BUKAN coding assistant.]\n\nUser: {message}"
 
         # Add current message
         messages.append({"role": "user", "content": user_msg})
@@ -130,7 +177,18 @@ class AIClient:
 
         except Exception as e:
             log.error(f"AI request failed: {e}")
-            raise
+            err_str = str(e)
+            if "Insufficient Balance" in err_str or "402" in err_str:
+                return (
+                    "⚠️ **[DEEPSEEK API ERROR] Saldo (credit balance) akun DeepSeek Anda telah habis (Insufficient Balance).**\n\n"
+                    "Silakan lakukan isi ulang (top up) saldo di https://platform.deepseek.com, atau buka menu **Settings** (ikon roda gigi) di kanan atas web app ini untuk beralih ke **Google AI (Gemini)**."
+                )
+            elif "Authentication Fails" in err_str or "401" in err_str or "invalid" in err_str.lower():
+                return (
+                    "⚠️ **[API AUTH ERROR] API Key yang dimasukkan tidak valid atau tidak terotorisasi.**\n\n"
+                    "Silakan periksa dan perbarui API Key DeepSeek / Gemini Anda di menu **Settings** (ikon roda gigi) di kanan atas web app ini."
+                )
+            return f"⚠️ Error dari penyedia AI ({self.model}): {err_str}"
 
     async def chat_stream(
         self,
