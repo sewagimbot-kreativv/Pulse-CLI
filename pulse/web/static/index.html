@@ -539,8 +539,8 @@
 
         .provider-selector {
             display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 10px;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 8px;
             background-color: var(--bg-color);
             padding: 4px;
             border-radius: 8px;
@@ -1212,6 +1212,7 @@
                 <div class="provider-selector">
                     <div class="provider-option" id="prov-google" onclick="setAIProvider('google')">Google AI</div>
                     <div class="provider-option" id="prov-deepseek" onclick="setAIProvider('deepseek')">DeepSeek</div>
+                    <div class="provider-option" id="prov-sumopod" onclick="setAIProvider('sumopod')">Sumopod</div>
                 </div>
             </div>
 
@@ -1252,12 +1253,41 @@
                 </div>
             </div>
 
+            <div class="form-group" id="sumopod-key-group" style="display: none;">
+                <label for="sumopod-key-input">Sumopod API Key</label>
+                <div style="display: flex; gap: 8px;">
+                    <div class="input-with-icon" style="flex: 1;">
+                        <input type="password" id="sumopod-key-input" placeholder="Enter Sumopod API Key (sk-...)">
+                        <button class="input-icon-btn" type="button"
+                            onclick="togglePasswordVisibility('sumopod-key-input')">
+                            <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                                viewBox="0 0 24 24">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                        </button>
+                    </div>
+                    <button class="btn" type="button" id="detect-sumopod-btn" onclick="fetchSumopodModels()"
+                        style="padding: 8px 12px; font-size: 0.8rem; white-space: nowrap; background: #38bdf8; color: #000; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">
+                        ⚡ Detect Agents
+                    </button>
+                </div>
+                <div class="status-badge" id="sumopod-status-container" style="margin-top: 4px;">
+                    <span class="status-dot" id="sumopod-status-dot"></span>
+                    <span id="sumopod-status-text">Status: Key Missing</span>
+                </div>
+            </div>
+
             <div class="form-group">
-                <label for="model-select">Active Model</label>
-                <select class="form-select" id="model-select"></select>
+                <label for="model-select">Active Model / Agent</label>
+                <select class="form-select" id="model-select" onchange="currentModel = this.value; updateActiveAgentStatus();"></select>
                 <div id="model-warning"
                     style="font-size: 0.8rem; color: var(--danger); margin-top: 4px; display: none;">
                     * Please enter the API key above to enable models.
+                </div>
+                <div class="status-badge" id="active-agent-status-container" style="margin-top: 6px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); padding: 6px 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px;">
+                    <span class="status-dot active" id="active-agent-dot"></span>
+                    <span id="active-agent-text" style="color: #38bdf8; font-weight: 600; font-size: 0.85rem;">Active Agent: Loading...</span>
                 </div>
             </div>
         </div>
@@ -1913,6 +1943,8 @@
         let currentModel = '';
         let hasDeepseekKey = false;
         let hasGeminiKey = false;
+        let hasSumopodKey = false;
+        let sumopodModelsList = [];
 
         const providerModels = {
             google: [
@@ -1924,6 +1956,11 @@
             deepseek: [
                 { id: 'deepseek-chat', name: 'DeepSeek V3 (Chat)' },
                 { id: 'deepseek-reasoner', name: 'DeepSeek R1 (Reasoner)' }
+            ],
+            sumopod: [
+                { id: 'gpt-4o-mini', name: 'gpt-4o-mini (Sumopod)' },
+                { id: 'gpt-4o', name: 'gpt-4o (Sumopod)' },
+                { id: 'claude-3-5-sonnet', name: 'claude-3-5-sonnet (Sumopod)' }
             ]
         };
 
@@ -1937,23 +1974,115 @@
         }
 
         function setAIProvider(provider) {
-            activeProvider = provider;
+            if (activeProvider !== provider) {
+                activeProvider = provider;
+                // Reset currentModel to default model of new provider to prevent provider-model mismatch
+                const models = providerModels[provider] || [];
+                if (models.length > 0) {
+                    currentModel = models[0].id;
+                } else {
+                    currentModel = '';
+                }
+            }
 
             // Toggle active classes on options
             document.getElementById('prov-google').classList.toggle('active', provider === 'google');
             document.getElementById('prov-deepseek').classList.toggle('active', provider === 'deepseek');
+            document.getElementById('prov-sumopod').classList.toggle('active', provider === 'sumopod');
 
             // Toggle key group visibility
             document.getElementById('gemini-key-group').style.display = provider === 'google' ? 'flex' : 'none';
             document.getElementById('deepseek-key-group').style.display = provider === 'deepseek' ? 'flex' : 'none';
+            document.getElementById('sumopod-key-group').style.display = provider === 'sumopod' ? 'flex' : 'none';
+
+            if (provider === 'sumopod' && sumopodModelsList.length === 0) {
+                fetchSumopodModels(true);
+            }
 
             // Update models list
             updateModelOptions();
         }
 
+        async function fetchSumopodModels(silent = false) {
+            const typedKey = document.getElementById('sumopod-key-input').value.trim();
+            const btn = document.getElementById('detect-sumopod-btn');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = '⏳ Detecting...';
+            }
+
+            try {
+                let url = '/api/sumopod-models';
+                if (typedKey && typedKey !== '********' && !typedKey.includes('...')) {
+                    url += `?api_key=${encodeURIComponent(typedKey)}`;
+                }
+
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (!response.ok || data.error) {
+                    if (!silent) {
+                        showToast(data.error || 'Failed to detect Sumopod models', true);
+                    }
+                    return;
+                }
+
+                if (data.models && data.models.length > 0) {
+                    sumopodModelsList = data.models;
+                    providerModels.sumopod = data.models;
+                    updateModelOptions();
+                    if (!silent) {
+                        showToast(`Successfully detected ${data.models.length} Sumopod agent(s)!`);
+                    }
+                }
+            } catch (err) {
+                if (!silent) {
+                    showToast('Error detecting Sumopod models: ' + err.message, true);
+                }
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = '⚡ Detect Agents';
+                }
+            }
+        }
+
+        function updateActiveAgentStatus() {
+            const activeDot = document.getElementById('active-agent-dot');
+            const activeText = document.getElementById('active-agent-text');
+            const modelSelect = document.getElementById('model-select');
+
+            const selectedVal = modelSelect ? modelSelect.value : currentModel;
+            let selectedText = selectedVal;
+            if (modelSelect && modelSelect.selectedIndex >= 0 && modelSelect.options[modelSelect.selectedIndex]) {
+                selectedText = modelSelect.options[modelSelect.selectedIndex].text;
+            }
+
+            const providerNames = {
+                google: 'Google AI',
+                deepseek: 'DeepSeek',
+                sumopod: 'Sumopod AI'
+            };
+            const pName = providerNames[activeProvider] || activeProvider;
+
+            if (activeDot && activeText) {
+                if (selectedVal) {
+                    activeDot.className = 'status-dot active';
+                    activeText.textContent = `Active Agent: ${selectedText} (${pName})`;
+                } else {
+                    activeDot.className = 'status-dot expired';
+                    activeText.textContent = 'Active Agent: None selected';
+                }
+            }
+        }
+
         function updateModelOptions() {
             const modelSelect = document.getElementById('model-select');
             const modelWarning = document.getElementById('model-warning');
+
+            // Save currently selected option in dropdown or currentModel
+            const userSelectedVal = modelSelect ? modelSelect.value : '';
+            const targetModel = userSelectedVal || currentModel;
 
             // Clear existing options
             modelSelect.innerHTML = '';
@@ -1961,13 +2090,25 @@
             // Check if key is entered (either saved on server or currently typed in)
             const typedGeminiKey = document.getElementById('gemini-key-input').value;
             const typedDeepseekKey = document.getElementById('deepseek-key-input').value;
+            const typedSumopodKey = document.getElementById('sumopod-key-input').value;
 
             const geminiKeyAvailable = hasGeminiKey || (typedGeminiKey && typedGeminiKey !== '********' && typedGeminiKey.trim() !== '');
             const deepseekKeyAvailable = hasDeepseekKey || (typedDeepseekKey && typedDeepseekKey !== '********' && typedDeepseekKey.trim() !== '');
+            const sumopodKeyAvailable = hasSumopodKey || (typedSumopodKey && typedSumopodKey !== '********' && typedSumopodKey.trim() !== '');
 
-            const models = providerModels[activeProvider];
+            let models = providerModels[activeProvider] ? [...providerModels[activeProvider]] : [];
+            if (activeProvider === 'sumopod' && sumopodModelsList.length > 0) {
+                models = [...sumopodModelsList];
+            }
+
+            // Lock targetModel if not present in list
+            if (targetModel && !models.some(m => m.id === targetModel)) {
+                models.unshift({ id: targetModel, name: `${targetModel} (Sumopod)` });
+            }
+
             const isKeyAvailable = (activeProvider === 'google' && geminiKeyAvailable) ||
-                (activeProvider === 'deepseek' && deepseekKeyAvailable);
+                (activeProvider === 'deepseek' && deepseekKeyAvailable) ||
+                (activeProvider === 'sumopod' && sumopodKeyAvailable);
 
             models.forEach(model => {
                 const opt = document.createElement('option');
@@ -1990,13 +2131,16 @@
                 modelWarning.style.display = 'none';
             }
 
-            // Restore previously selected model if it belongs to the active provider
-            const matchedModel = models.find(m => m.id === currentModel);
-            if (matchedModel) {
-                modelSelect.value = currentModel;
+            // Lock the selected model
+            if (targetModel && models.some(m => m.id === targetModel)) {
+                modelSelect.value = targetModel;
+                currentModel = targetModel;
             } else if (models.length > 0) {
                 modelSelect.value = models[0].id;
+                currentModel = models[0].id;
             }
+
+            updateActiveAgentStatus();
         }
 
         function showToast(message, isError = false) {
@@ -2062,9 +2206,11 @@
                 // Update AI configurations
                 hasDeepseekKey = data.ai.has_deepseek_key;
                 hasGeminiKey = data.ai.has_gemini_key;
+                hasSumopodKey = data.ai.has_sumopod_key;
 
                 document.getElementById('gemini-key-input').value = data.ai.masked_gemini_key || '';
                 document.getElementById('deepseek-key-input').value = data.ai.masked_deepseek_key || '';
+                document.getElementById('sumopod-key-input').value = data.ai.masked_sumopod_key || '';
 
                 const geminiDot = document.getElementById('gemini-status-dot');
                 const geminiText = document.getElementById('gemini-status-text');
@@ -2086,6 +2232,17 @@
                     if (deepseekText) deepseekText.textContent = 'Status: Key Missing';
                 }
 
+                const sumopodDot = document.getElementById('sumopod-status-dot');
+                const sumopodText = document.getElementById('sumopod-status-text');
+                if (hasSumopodKey) {
+                    if (sumopodDot) sumopodDot.className = 'status-dot active';
+                    if (sumopodText) sumopodText.textContent = 'Status: Active (.env)';
+                    fetchSumopodModels(true);
+                } else {
+                    if (sumopodDot) sumopodDot.className = 'status-dot expired';
+                    if (sumopodText) sumopodText.textContent = 'Status: Key Missing';
+                }
+
                 currentModel = data.ai.model;
                 setAIProvider(data.ai.provider);
 
@@ -2103,12 +2260,14 @@
             const sbToken = document.getElementById('sb-token-input').value.trim();
             const geminiKey = document.getElementById('gemini-key-input').value.trim();
             const deepseekKey = document.getElementById('deepseek-key-input').value.trim();
+            const sumopodKey = document.getElementById('sumopod-key-input').value.trim();
             const modelSelect = document.getElementById('model-select').value;
 
             const payload = {
                 stockbit_token: sbToken,
                 deepseek_key: deepseekKey,
                 gemini_key: geminiKey,
+                sumopod_key: sumopodKey,
                 provider: activeProvider,
                 model: modelSelect
             };

@@ -22,6 +22,9 @@ class AISettings(BaseSettings):
     gemini_api_key: str | None = Field(
         default=None, description="Gemini/Google AI API Key"
     )
+    sumopod_api_key: str | None = Field(
+        default=None, description="Sumopod API Key"
+    )
     default_model: str = Field(
         default="gemini-2.5-flash", description="Default AI model to use"
     )
@@ -221,6 +224,16 @@ class Settings(BaseSettings):
                 {"id": "gemini-1.5-flash", "name": "Gemini 1.5 Flash"},
                 {"id": "gemini-1.5-pro", "name": "Gemini 1.5 Pro"}
             ]
+        elif provider == "sumopod":
+            default_m = getattr(self.ai, "default_model", "gpt-4o-mini")
+            base_list = [
+                {"id": "gpt-4o-mini", "name": "gpt-4o-mini (Sumopod)"},
+                {"id": "gpt-4o", "name": "gpt-4o (Sumopod)"},
+                {"id": "claude-3-5-sonnet", "name": "claude-3-5-sonnet (Sumopod)"}
+            ]
+            if default_m and not any(m["id"] == default_m for m in base_list):
+                base_list.insert(0, {"id": default_m, "name": f"{default_m} (Sumopod)"})
+            return base_list
         else:
             return [
                 {"id": model_id, "name": name} for model_id, name in self.ai.available_models.items()

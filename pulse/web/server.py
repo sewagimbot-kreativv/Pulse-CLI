@@ -50,6 +50,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         elif parsed_url.path == "/api/broker-summary":
             # API endpoint to fetch bandarmologi broker summary data
             self._handle_api_broker_summary(parsed_url)
+        elif parsed_url.path == "/api/sumopod-models":
+            # API endpoint to dynamically detect/fetch Sumopod models
+            self._handle_api_get_sumopod_models(parsed_url)
         else:
             # Fallback to serving static files from directory
             super().do_GET()
@@ -348,6 +351,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             stockbit_token = os.getenv("STOCKBIT_TOKEN") or ""
             deepseek_key = os.getenv("DEEPSEEK_API_KEY") or ""
             gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+            sumopod_key = os.getenv("SUMOPOD_API_KEY") or os.getenv("PULSE_AI__SUMOPOD_API_KEY") or ""
 
             # Check if fields are configured in active settings
             provider = getattr(settings.ai, "provider", "google")
@@ -366,8 +370,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "model": model,
                     "has_deepseek_key": bool(deepseek_key),
                     "has_gemini_key": bool(gemini_key),
+                    "has_sumopod_key": bool(sumopod_key),
                     "masked_deepseek_key": mask_token(deepseek_key),
                     "masked_gemini_key": mask_token(gemini_key),
+                    "masked_sumopod_key": mask_token(sumopod_key),
                 }
             }
             self._send_json(response_data)
@@ -390,13 +396,14 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             stockbit_token = payload.get("stockbit_token", "").strip()
             deepseek_key = payload.get("deepseek_key", "").strip()
             gemini_key = payload.get("gemini_key", "").strip()
+            sumopod_key = payload.get("sumopod_key", "").strip()
             provider = payload.get("provider", "").strip()
             model = payload.get("model", "").strip()
 
             updates = {}
 
             # Update Stockbit token if provided and not masked
-            if stockbit_token and not stockbit_token.startswith("ey...") and stockbit_token != "********":
+            if stockbit_token and "..." not in stockbit_token and stockbit_token != "********":
                 # Validate JWT format
                 if not stockbit_token.startswith("eyJ"):
                     self._send_json({"error": "Invalid Stockbit token format. Must be a JWT starting with 'eyJ'"}, 400)
@@ -423,6 +430,12 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 os.environ["GEMINI_API_KEY"] = gemini_key
                 os.environ["PULSE_AI__GEMINI_API_KEY"] = gemini_key
                 os.environ["GOOGLE_API_KEY"] = gemini_key
+
+            if sumopod_key and "..." not in sumopod_key and sumopod_key != "********":
+                updates["SUMOPOD_API_KEY"] = sumopod_key
+                updates["PULSE_AI__SUMOPOD_API_KEY"] = sumopod_key
+                os.environ["SUMOPOD_API_KEY"] = sumopod_key
+                os.environ["PULSE_AI__SUMOPOD_API_KEY"] = sumopod_key
 
             # Update AI config
             if provider:
@@ -480,8 +493,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "model": getattr(settings.ai, "default_model", "gemini-2.5-flash"),
                     "has_deepseek_key": bool(os.getenv("DEEPSEEK_API_KEY")),
                     "has_gemini_key": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
+                    "has_sumopod_key": bool(os.getenv("SUMOPOD_API_KEY") or os.getenv("PULSE_AI__SUMOPOD_API_KEY")),
                     "masked_deepseek_key": mask_token(os.getenv("DEEPSEEK_API_KEY")),
                     "masked_gemini_key": mask_token(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
+                    "masked_sumopod_key": mask_token(os.getenv("SUMOPOD_API_KEY") or os.getenv("PULSE_AI__SUMOPOD_API_KEY")),
                 }
             }
             self._send_json(response_data)
@@ -489,6 +504,57 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             traceback.print_exc()
             self._send_json({"error": f"Failed to save settings: {str(e)}"}, 500)
+
+    def _handle_api_get_sumopod_models(self, parsed_url) -> None:
+        """Fetch available models/agents from Sumopod API dynamically."""
+        import httpx
+        from pulse.core.config import settings
+        query_params = urllib.parse.parse_qs(parsed_url.query)
+        api_key = query_params.get("api_key", [""])[0].strip()
+
+        if not api_key or api_key == "********" or "..." in api_key:
+            api_key = (
+                os.getenv("SUMOPOD_API_KEY")
+                or os.getenv("PULSE_AI__SUMOPOD_API_KEY")
+                or getattr(settings.ai, "sumopod_api_key", None)
+                or ""
+            )
+
+        if not api_key:
+            self._send_json({"error": "Sumopod API Key is required"}, 400)
+            return
+
+        try:
+            url = "https://ai.sumopod.com/v1/models"
+            headers = {"Authorization": f"Bearer {api_key}"}
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.get(url, headers=headers)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    model_list = []
+                    for item in data.get("data", []):
+                        m_id = item.get("id")
+                        if m_id:
+                            model_list.append({"id": m_id, "name": f"{m_id} (Sumopod)"})
+                    if not model_list:
+                        model_list = [
+                            {"id": "gpt-4o-mini", "name": "gpt-4o-mini (Sumopod)"},
+                            {"id": "gpt-4o", "name": "gpt-4o (Sumopod)"},
+                            {"id": "claude-3-5-sonnet", "name": "claude-3-5-sonnet (Sumopod)"}
+                        ]
+                    self._send_json({"success": True, "models": model_list})
+                else:
+                    err_msg = f"HTTP {resp.status_code}"
+                    try:
+                        err_json = resp.json()
+                        if "error" in err_json and "message" in err_json["error"]:
+                            err_msg = err_json["error"]["message"]
+                    except Exception:
+                        pass
+                    self._send_json({"error": f"Failed to fetch models from Sumopod: {err_msg}"}, resp.status_code)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"error": f"Error connecting to Sumopod API: {str(e)}"}, 500)
 
     def _update_env_file(self, updates: dict[str, str]) -> None:
         """Update .env file with given key-value pairs."""

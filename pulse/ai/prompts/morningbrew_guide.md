@@ -40,7 +40,7 @@ Contoh:
 > **Trend: Uptrend**
 >
 > Harga masih bertahan di atas SMA 20 dan SMA 50.  
-> *Kopinya masih mengalir ke arah yang benar.*
+> *Seduhannya masih mengalir ke arah yang benar.*
 
 ---
 
@@ -48,7 +48,7 @@ Contoh:
 
 Trend menjawab:
 
-> **"Ke mana arah kopinya?"**
+> **"Ke mana arah seduhannya?"**
 
 Gunakan hanya 4 label:
 
@@ -70,15 +70,15 @@ Harga menunjukkan struktur kenaikan yang cukup konsisten pada timeframe yang dig
 ### Bahasa standar
 Pilih salah satu:
 
-> **Kopinya masih mengalir naik.**
+> **Specialty coffee, naik kelas.**
 
 atau
 
-> **Arah seduhnya masih ke atas.**
+> **Kopinya asik.**
 
 atau, untuk kondisi yang lebih kuat:
 
-> **Flow-nya masih sehat ke atas.**
+> **Perfect espresso.. dengan crema tebal.**
 
 ### Jangan tulis
 - "Pasti lanjut naik."
@@ -88,7 +88,7 @@ atau, untuk kondisi yang lebih kuat:
 ### Action language
 Jika momentum mendukung:
 
-> **Masih nyaman untuk hold; lebih menarik menunggu pullback daripada mengejar harga.**
+> **Lebih menarik menunggu pullback daripada mengejar harga.**
 
 Jika sudah terlalu jauh dari support:
 
@@ -107,15 +107,15 @@ Harga menunjukkan struktur penurunan yang konsisten.
 ### Bahasa standar
 Pilih salah satu:
 
-> **Kopinya masih mengalir turun.**
+> **Kopinya mulai kehilangan body.**
 
 atau
 
-> **Flow-nya masih berat ke bawah.**
+> **Over-extraction, terasa pahit berlebih.**
 
 atau:
 
-> **Tekanannya masih dominan di sisi seller.**
+> **Kopinya mulai kehilangan body.**
 
 ### Action language
 
@@ -137,11 +137,11 @@ Harga belum memberikan struktur directional yang cukup kuat.
 
 ### Bahasa standar
 
-> **Kopinya masih flat. Belum ada rasa yang dominan.**
+> **Masih proses blooming, kita tunggu sampai seduhan keluar.**
 
 atau
 
-> **Flow masih berimbang; belum ada sisi yang benar-benar memegang kendali.**
+> **Rasanya masih balanced, belum ada karakter yang dominan.**
 
 ### Action language
 
@@ -166,11 +166,11 @@ Gunakan ketika:
 
 ### Bahasa standar
 
-> **Kopinya belum siap disajikan. Kita tunggu ekstraksinya lebih jelas.**
+> **Belum waktunya disajikan. Kita tunggu.**
 
 atau, lebih konservatif:
 
-> **Belum ada setup yang cukup menarik. Kita tunggu.**
+> **Masih proses extraction, kita tunggu.**
 
 ### Prinsip
 
@@ -206,11 +206,11 @@ Momentum sudah tertekan cukup dalam dan berada pada area ekstrem bawah.
 
 ### Bahasa standar
 
-> **Kopinya sudah cukup dingin. Selling pressure mulai ekstrem.**
+> **Kopinya sudah cukup dingin. Menarik untuk diperhatikan, tapi belum tentu siap disajikan ulang.**
 
 atau:
 
-> **Rasanya sudah terlalu ditekan ke bawah. Rebound mulai layak diperhatikan.**
+> **Kopinya sudah cukup dingin. Menarik untuk diperhatikan, tapi belum tentu siap disajikan ulang.**
 
 ### Penting
 
@@ -236,11 +236,11 @@ Momentum belum berada pada kondisi ekstrem.
 
 ### Bahasa standar
 
-> **Rasanya masih balanced. Belum terlalu pekat, belum terlalu ringan.**
+> **Sepertinya masih menghitung golden ratio yang pas.**
 
 atau:
 
-> **Momentum masih normal; belum ada tekanan ekstrem.**
+> **Rasanya masih balanced.**
 
 ### Action language
 
@@ -258,11 +258,11 @@ Momentum sudah tinggi dan berada pada area ekstrem atas.
 
 ### Bahasa standar
 
-> **Kopinya sudah cukup pekat. Tambahan ekstraksi mulai berisiko.**
+> **Kopinya memang artisan, tapi ekstraksinya sudah cukup pekat.**
 
 atau:
 
-> **Momentum sudah panas; ruang napas mulai dibutuhkan.**
+> **Over-roasting, terlalu lama dipanggang.**
 
 ### Penting
 
@@ -284,7 +284,7 @@ Trend dan momentum harus dibaca bersama.
 
 | Trend | Momentum | FIOS Reading | Bahasa |
 |---|---|---|---|
-| Uptrend | Neutral | Healthy | **Kopinya masih sehat.** |
+| Uptrend | Neutral | Healthy | **Kopinya masih asik dengan crema sempurna.** |
 | Uptrend | Overbought | Caution | **Kopinya enak, tapi sudah cukup pekat.** |
 | Uptrend | Oversold | Potential rebound | **Trend masih naik, tapi sedang diberi napas.** |
 | Downtrend | Neutral | Weak | **Flow masih berat ke bawah.** |
@@ -305,7 +305,7 @@ Gunakan format ini setiap pagi:
 **Trend:** 🟢 Uptrend  
 **Momentum:** 🟡 Neutral
 
-> Kopinya masih mengalir naik. Momentum masih balanced, jadi belum perlu mengejar.
+> Secangkir kopi yang nikmat untuk pagi ini. Momentum masih balanced, jadi belum perlu mengejar.
 
 ---
 
@@ -343,29 +343,27 @@ Jika Morning Brew harus dibaca dalam 10 detik:
 ### Trend
 
 **Uptrend**
-> *Kopinya masih mengalir naik.*
+> *Kopinya sedang naik kelas.*
 
 **Downtrend**
-> *Flow-nya masih berat ke bawah.*
+> *Kopinya mulai kehilangan body.*
 
 **Neutral**
-> *Belum ada rasa yang dominan.*
+> *Rasanya masih balanced. Belum ada karakter yang dominan.*
 
 **Wait & See**
-> *Belum waktunya disajikan. Kita tunggu.*
+> *Belum waktunya disajikan.*
 
 ### Momentum
 
 **Oversold**
-> *Kopinya sudah cukup dingin.*
+> *Kopinya sudah cukup dingin. Menarik untuk diperhatikan, tapi belum tentu siap disajikan ulang.*
 
 **Neutral**
 > *Rasanya masih balanced.*
 
 **Overbought**
-> *Kopinya sudah cukup pekat.*
-
----
+> *Kopinya sedang naik kelas, tapi ekstraksinya sudah cukup pekat.*
 
 # 7. CONFIDENCE LANGUAGE
 

@@ -1105,141 +1105,246 @@ Broker Profiles:
         return engine.format_report(result, detailed=detailed)
 
     async def _cmd_overview(self, args: str) -> str:
-        """Daily morning market overview handler.
-        
-        Uses the FIOS Morning Brew guide (morningbrew_guide.md) as the
-        authoritative voice, format, and decision-rule reference for the
-        AI-generated output.
-        """
-        log.info("Generating morning market overview...")
+        """Daily morning market overview — FIOS Morning Brew v2.
 
+        Fetches real-time market data + SMA 20/50/200 + RSI from yfinance,
+        then uses morningbrew_guide.md as the authoritative voice/
+        decision-rules reference to build a structured AI-generated brief.
+
+        Output skeleton (strict):
+          ☕ 01 — The Taste    (Trend + Momentum + RSI + 1-line kopi)
+          ☕ 02 — The Cup      (R/S/Pivot IHSG + global snapshot table)
+          ☕ 03 — The Roast    (SMA 20/50/200 real data)
+          ☕ Today's Special Beans  (multi-factor filter Section 10)
+          ☕ Barista's Call    (one-liner + tagline)
+        """
+        log.info("Generating FIOS Morning Brew...")
+
+        from datetime import datetime
         from pathlib import Path
         from pulse.core.data.yfinance import YFinanceFetcher
 
         fetcher = YFinanceFetcher()
+        today_str = datetime.now().strftime("%-d %B %Y")
 
-        # ── 1. Fetch indices and exchange-rate data ──────────────────────
+        # ── 1. Indices & FX ─────────────────────────────────────────────
         indices = {
-            "IHSG": "^JKSE",
+            "IHSG":      "^JKSE",
             "Dow Jones": "^DJI",
-            "S&P 500": "^GSPC",
-            "Nasdaq": "^IXIC",
-            "USD/IDR": "USDIDR=X",
+            "S&P 500":   "^GSPC",
+            "Nasdaq":    "^IXIC",
+            "USD/IDR":   "USDIDR=X",
         }
 
-        # ── 2. Fetch commodities data ───────────────────────────────────
+        # ── 2. Commodities ───────────────────────────────────────────────
         commodities = {
-            "Emas (Gold)": "GC=F",
+            "Emas (Gold)":        "GC=F",
             "Minyak Nymex Crude": "CL=F",
-            "Minyak Brent": "BZ=F",
-            "Tembaga (Copper)": "HG=F",
-            "Timah (Tin)": "TIN.L",
-            "Platinum": "PL=F",
-            "Nikel (Nickel)": "NI=F",
+            "Minyak Brent":       "BZ=F",
+            "Tembaga (Copper)":   "HG=F",
+            "Timah (Tin)":        "TIN.L",
+            "Platinum":           "PL=F",
         }
 
         fetched_data: dict = {}
-        ihsg_high = 0.0
-        ihsg_low  = 0.0
-        ihsg_close = 0.0
+        ihsg_price   = 0.0
+        ihsg_change  = 0.0
+        ihsg_chg_pct = 0.0
+        ihsg_high    = 0.0
+        ihsg_low     = 0.0
+        ihsg_close   = 0.0
 
         # Fetch indices
         for name, ticker in indices.items():
             try:
-                stock_data = await fetcher.fetch_stock(ticker, period="5d")
-                if stock_data:
+                sd = await fetcher.fetch_stock(ticker, period="5d")
+                if sd:
                     fetched_data[name] = {
-                        "price": stock_data.current_price,
-                        "change": stock_data.change,
-                        "change_percent": stock_data.change_percent,
+                        "price":          sd.current_price,
+                        "change":         sd.change,
+                        "change_percent": sd.change_percent,
                     }
                     if name == "IHSG":
-                        ihsg_close = stock_data.current_price
-                        ihsg_high  = stock_data.day_high
-                        ihsg_low   = stock_data.day_low
+                        ihsg_price   = sd.current_price
+                        ihsg_change  = sd.change
+                        ihsg_chg_pct = sd.change_percent
+                        ihsg_close   = sd.current_price
+                        ihsg_high    = sd.day_high
+                        ihsg_low     = sd.day_low
             except Exception as e:
-                log.warning(f"Failed to fetch index {name}: {e}")
+                log.warning(f"Failed to fetch {name}: {e}")
 
         # Fetch commodities
         for name, ticker in commodities.items():
             try:
-                stock_data = await fetcher.fetch_stock(ticker, period="5d")
-                if stock_data:
+                sd = await fetcher.fetch_stock(ticker, period="5d")
+                if sd:
                     fetched_data[name] = {
-                        "price": stock_data.current_price,
-                        "change": stock_data.change,
-                        "change_percent": stock_data.change_percent,
+                        "price":          sd.current_price,
+                        "change":         sd.change,
+                        "change_percent": sd.change_percent,
                     }
             except Exception as e:
-                log.warning(f"Failed to fetch commodity {name}: {e}")
+                log.warning(f"Failed to fetch {name}: {e}")
 
-        # ── 3. Build prompt data string ─────────────────────────────────
-        prompt_lines: list[str] = []
+        # ── 3. Market snapshot string ────────────────────────────────────
+        snap_lines: list[str] = []
         for name, val in fetched_data.items():
             sign = "+" if val["change"] >= 0 else ""
-            prompt_lines.append(
+            snap_lines.append(
                 f"- {name}: {val['price']:,.2f} "
                 f"({sign}{val['change']:,.2f} / {sign}{val['change_percent']:.2f}%)"
             )
-        prompt_data_str = "\n".join(prompt_lines)
+        market_snapshot = "\n".join(snap_lines)
 
-        # ── 4. Calculate Pivot Points for IHSG ──────────────────────────
-        ihsg_pivot_str = ""
+        # ── 4. Pivot Points IHSG ─────────────────────────────────────────
+        r1 = r2 = s1 = s2 = pivot = 0.0
+        pivot_str = ""
         if ihsg_high > 0 and ihsg_low > 0 and ihsg_close > 0:
             pivot = (ihsg_high + ihsg_low + ihsg_close) / 3
             r1 = 2 * pivot - ihsg_low
             s1 = 2 * pivot - ihsg_high
             r2 = pivot + (ihsg_high - ihsg_low)
             s2 = pivot - (ihsg_high - ihsg_low)
-            ihsg_pivot_str = (
-                "Level Acuan Teknikal IHSG (Standard Pivot Points):\n"
-                f"- **Resistance 2 (R2)**: {r2:,.2f}\n"
-                f"- **Resistance 1 (R1)**: {r1:,.2f}\n"
-                f"- **Pivot Point (P)**: {pivot:,.2f}\n"
-                f"- **Support 1 (S1)**: {s1:,.2f}\n"
-                f"- **Support 2 (S2)**: {s2:,.2f}"
+            pivot_str = (
+                f"Pivot (P): {pivot:,.2f} | "
+                f"R1: {r1:,.2f} | R2: {r2:,.2f} | "
+                f"S1: {s1:,.2f} | S2: {s2:,.2f}"
             )
 
-        # ── 5. Load Morning Brew guide from disk ────────────────────────
-        guide_path = Path(__file__).resolve().parent.parent.parent / "ai" / "prompts" / "morningbrew_guide.md"
+        # ── 5. SMA 20/50/200 & RSI-14 from yfinance history ─────────────
+        sma_str      = "SMA data tidak tersedia."
+        ihsg_rsi_val = "N/A"
+        try:
+            hist = await fetcher.fetch_history("^JKSE", period="1y")
+            if hist is not None and not hist.empty and len(hist) >= 20:
+                close = hist["close"]
+
+                sma20  = close.rolling(20).mean().iloc[-1]
+                sma50  = close.rolling(50).mean().iloc[-1]  if len(hist) >= 50  else None
+                sma200 = close.rolling(200).mean().iloc[-1] if len(hist) >= 200 else None
+
+                # RSI-14 (manual, no external ta library needed)
+                delta = close.diff()
+                gain  = delta.clip(lower=0).rolling(14).mean()
+                loss  = (-delta.clip(upper=0)).rolling(14).mean()
+                rs    = gain / loss.replace(0, float("nan"))
+                rsi   = 100 - (100 / (1 + rs))
+                ihsg_rsi_val = f"{rsi.iloc[-1]:.2f}" if not rsi.empty else "N/A"
+
+                parts = [f"SMA 20: {sma20:,.2f}"]
+                if sma50  is not None: parts.append(f"SMA 50: {sma50:,.2f}")
+                if sma200 is not None: parts.append(f"SMA 200: {sma200:,.2f}")
+                sma_str = " | ".join(parts)
+
+                log.info(f"IHSG SMA: {sma_str} | RSI-14: {ihsg_rsi_val}")
+        except Exception as e:
+            log.warning(f"Failed to compute IHSG SMA/RSI: {e}")
+
+        # ── 6. Load Morning Brew style guide from disk ───────────────────
+        guide_path = (
+            Path(__file__).resolve().parent.parent.parent
+            / "ai" / "prompts" / "morningbrew_guide.md"
+        )
         brew_guide = ""
         try:
             brew_guide = guide_path.read_text(encoding="utf-8")
             log.info(f"Loaded Morning Brew guide ({len(brew_guide)} chars)")
         except FileNotFoundError:
-            log.warning(f"Morning Brew guide not found at {guide_path}; using fallback prompt")
+            log.warning(f"Morning Brew guide not found at {guide_path}")
 
-        # ── 6. Build system prompt ──────────────────────────────────────
-        system_prompt = f"""Anda adalah **FIOS**, analis pasar modal Indonesia dan barista pasar yang tenang, observasional, dan berbasis data.
+        # ── 7. System prompt ─────────────────────────────────────────────
+        system_prompt = (
+            "Anda adalah **FIOS**, analis pasar modal Indonesia dengan gaya bicara "
+            "seorang barista yang tenang, observasional, dan berbasis data.\n\n"
+            "===== PANDUAN WAJIB: FIOS Morning Brew Style & Decision Rules =====\n"
+            + brew_guide +
+            "\n===== AKHIR PANDUAN =====\n\n"
+            "GOLDEN RULES (tidak boleh dilanggar):\n"
+            "- Angka selalu lebih menonjol dari narasi (Rule 01).\n"
+            "- Indikator bukan prediksi pasti. Oversold bukan pasti naik. Overbought bukan pasti turun (Rule 02).\n"
+            "- Analogi kopi hanya PELENGKAP, bukan pengganti data (Rule 06).\n"
+            "- Dilarang gunakan: TO THE MOON, Pasti naik, Gas!, Siap meledak, Cuan besar, Kopinya mengalir naik.\n"
+            "- MINIMALKAN TANDA ASTERISK (*). Dilarang membungkus angka, nilai RSI, level Support/Resistance, atau tanggal dengan tanda miring *.\n"
+            "- Special Beans HANYA muncul jika lolos SEMUA mandatory filter Section 10. JANGAN dipaksakan.\n\n"
+            "OUTPUT FORMAT WAJIB — ikuti PERSIS skeleton ini (Gunakan formatting bersih tanpa tanda * berlebihan):\n\n"
+            "---\n"
+            "# ☕ FIOS Morning Brew\n\n"
+            "### IHSG — Today, [TANGGAL HARI INI]\n\n"
+            "**[HARGA IHSG]** · **[±X.XX%]**\n\n"
+            "[Satu kalimat teaser analogi kopi. Maksimum 20 kata. Tidak dramatis.]\n\n"
+            "---\n\n"
+            "### ☕ 01 — The Taste\n\n"
+            "**Trend:** [🟢 Uptrend / 🔴 Downtrend / 🟡 Neutral / ⚪ Wait & See]\n"
+            "**Momentum:** [🟢 Oversold / 🟡 Neutral / 🟠 Overbought]\n"
+            "**RSI:** [nilai RSI tanpa tanda miring]\n\n"
+            "[Bahasa standar combination rule Section 4. 1-2 kalimat kopi. Tidak lebih. Dilarang gunakan 'Kopinya mengalir naik']\n\n"
+            "---\n\n"
+            "### ☕ 02 — The Cup\n\n"
+            "**Resistance:** [R1] → [R2]\n"
+            "**Support:** [S1] → [S2]\n\n"
+            "[1 kalimat posisi harga terhadap R/S.]\n\n"
+            "**[Likely]** [Skenario paling logis — maksimum 1 kalimat taktis.]\n\n"
+            "---\n\n"
+            "### ☕ 03 — The Roast\n\n"
+            "**SMA 20:** [nilai]\n"
+            "**SMA 50:** [nilai]\n"
+            "**SMA 200:** [nilai]\n\n"
+            "Short term: [baca relasi harga vs SMA 20]\n"
+            "Long term: [baca relasi harga vs SMA 200]\n\n"
+            "Data Pasar Global & Komoditas:\n"
+            "[list ringkas 1 baris per item tanpa tanda miring]\n\n"
+            "---\n\n"
+            "# ☕ Today's Special Beans\n\n"
+            "[JIKA ada saham lolos SEMUA filter Section 10:]\n\n"
+            "### 🌱 BEAN #01 — [TICKER]\n\n"
+            "**Confidence:** 🟢 [XX%]\n"
+            "**Setup:** [nama setup]\n\n"
+            "**Local:** 🔴 [Sell / Supply]\n"
+            "**Foreign:** 🟢 [Buy]\n"
+            "**Volume:** [X.X×] Avg 20D\n\n"
+            "**Pivot:** [level]\n"
+            "**Support:** [level]\n"
+            "**TP:** [level]\n"
+            "**Stop:** [level]\n\n"
+            "> [1-line quote kopi. Deskriptif, tidak dramatis.]\n\n"
+            "[Ulangi untuk BEAN #02 dst, jika lolos filter]\n\n"
+            "[JIKA tidak ada:]\n"
+            "**Today's Special Beans:** None\n"
+            "No bean passed the FIOS filter today.\n\n"
+            "---\n\n"
+            "### ☕ Barista's Call\n\n"
+            "**IHSG:** 🟢 [HOLD / BUY ON WEAKNESS / WAIT / REDUCE]\n"
+            "**Special Beans:** [TICKER1 · TICKER2 atau None today]\n\n"
+            "[Satu kalimat penutup padat. Tidak dramatis.]\n\n"
+            "FIOS — Market intelligence, without the noise.\n\n"
+            "---\n\n"
+            "CATATAN Special Beans:\n"
+            "- Gunakan pengetahuan saham LQ45 dan blue-chip IDX terkini.\n"
+            "- Confidence mencerminkan kualitas setup, bukan janji return.\n"
+            "- Satu filter gagal → Watchlist, bukan Bean.\n"
+            "- Qualification Sequence Section 10: Confidence>70% → Foreign Buy → "
+            "Local Sell/Supply → Volume>Avg20D → Harga dekat Support → Pivot terdefinisi "
+            "→ R/R>=1:2 → Stop berbasis struktur → QUALIFIED."
+        )
 
-===== PANDUAN WAJIB (FIOS Morning Brew Style & Decision Rules) =====
-{brew_guide}
-===== AKHIR PANDUAN =====
+        # ── 8. User message ──────────────────────────────────────────────
+        ihsg_sign = "+" if ihsg_change >= 0 else ""
+        user_message = (
+            f"Data real-time Yahoo Finance ({today_str}):\n\n"
+            f"IHSG: {ihsg_price:,.2f} ({ihsg_sign}{ihsg_change:,.2f} / {ihsg_sign}{ihsg_chg_pct:.2f}%)\n"
+            f"RSI-14 IHSG: {ihsg_rsi_val}\n\n"
+            f"Pivot Points IHSG:\n{pivot_str}\n\n"
+            f"Moving Averages IHSG (real data rolling 1 tahun):\n{sma_str}\n\n"
+            f"Data Pasar Global & Komoditas:\n{market_snapshot}\n\n"
+            "---\n"
+            "Buatkan FIOS Morning Brew pagi ini. "
+            "Ikuti OUTPUT FORMAT WAJIB dalam system prompt secara PERSIS. "
+            "Untuk Special Beans, jalankan Qualification Sequence Section 10 "
+            "sebelum memutuskan saham yang masuk."
+        )
 
-INSTRUKSI KETAT:
-1. Patuhi SELURUH panduan di atas — voice, label, bahasa standar, combination rules, dan golden rules.
-2. Output Anda HARUS mengikuti format **FIOS Morning Brew Standard Output** (Section 5 panduan):
-   - **☕ 01 — The Taste**: Trend (Uptrend/Downtrend/Neutral/Wait & See) + Momentum (Oversold/Neutral/Overbought) + bahasa standar kopi sesuai combination rule.
-   - **☕ 02 — The Cup**: Resistance dan Support IHSG. Gunakan data Pivot Points yang diberikan user. Sajikan juga data global (indeks, komoditas, kurs) secara ringkas dalam tabel.
-   - **☕ 03 — Today's Special Beans**: Jika ada saham yang lolos SELURUH mandatory multi-factor filter (Section 10), sajikan dengan format standar. Jika tidak ada → tulis "Today's Special Beans: None — No bean passed the FIOS filter today."
-3. Tutup dengan **One-line summary** (Section 6) dan disclaimer investasi singkat.
-4. JANGAN gunakan bahasa yang dihindari (Section 1: "TO THE MOON", "Pasti naik", "Gas!", dll).
-5. JANGAN memaksakan Special Beans jika tidak ada saham yang memenuhi seluruh filter (Rule 05 & 06).
-6. Angka selalu lebih menonjol daripada narasi (Rule 01).
-7. Oversold ≠ pasti naik, Overbought ≠ pasti turun (Rule 02).
-8. Gunakan analogi kopi HANYA sebagai pelengkap, bukan pengganti data (Rule 06).
-9. Untuk estimasi saham Special Beans, gunakan pengetahuan Anda tentang saham-saham blue-chip dan LQ45 Indonesia yang AKTIF diperdagangkan, sertakan level Pivot, Support, TP, Stop, dan R/R."""
-
-        user_message = f"""Berikut data real-time penutupan pasar terbaru dari Yahoo Finance:
-
-{prompt_data_str}
-
-{ihsg_pivot_str}
-
-Berdasarkan data di atas, buatkan **☕ FIOS Morning Brew** pagi ini.
-Patuhi format dan aturan panduan Morning Brew secara ketat."""
-
-        # ── 7. Call AI ──────────────────────────────────────────────────
+        # ── 9. Call AI ───────────────────────────────────────────────────
         try:
             response = await self.app.ai_client.chat(
                 message=user_message,
@@ -1248,6 +1353,5 @@ Patuhi format dan aturan panduan Morning Brew secara ketat."""
             )
             return response
         except Exception as e:
-            log.error(f"Failed to generate AI morning overview: {e}")
-            return f"Gagal menghasilkan ringkasan AI: {str(e)}"
-
+            log.error(f"Failed to generate FIOS Morning Brew: {e}")
+            return f"Gagal menghasilkan FIOS Morning Brew: {str(e)}"

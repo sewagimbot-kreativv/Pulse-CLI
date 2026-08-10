@@ -41,6 +41,16 @@ class AIClient:
             self.model = settings.ai.default_model
             if not self.model.startswith("gemini-"):
                 self.model = "gemini-2.5-flash"
+        elif provider == "sumopod":
+            self.base_url = "https://ai.sumopod.com/v1"
+            self.api_key = (
+                getattr(settings.ai, "sumopod_api_key", None)
+                or os.getenv("PULSE_AI__SUMOPOD_API_KEY")
+                or os.getenv("SUMOPOD_API_KEY")
+            )
+            self.model = settings.ai.default_model
+            if not self.model or self.model.startswith("gemini-") or self.model.startswith("deepseek-"):
+                self.model = "gpt-4o-mini"
         else:
             self.base_url = settings.ai.base_url
             self.api_key = settings.ai.api_key
@@ -96,8 +106,9 @@ class AIClient:
         Args:
             model: Model ID
         """
+        provider = getattr(settings.ai, "provider", "google").lower()
         available_ids = [m["id"] for m in settings.list_models()]
-        if model in available_ids or model in settings.ai.available_models:
+        if model in available_ids or model in settings.ai.available_models or provider == "sumopod":
             self.model = model
             log.info(f"Model switched to: {settings.get_model_display_name(model)}")
         else:
@@ -178,17 +189,19 @@ class AIClient:
         except Exception as e:
             log.error(f"AI request failed: {e}")
             err_str = str(e)
+            current_provider = getattr(settings.ai, "provider", "google").upper()
             if "Insufficient Balance" in err_str or "402" in err_str:
                 return (
                     "⚠️ **[DEEPSEEK API ERROR] Saldo (credit balance) akun DeepSeek Anda telah habis (Insufficient Balance).**\n\n"
-                    "Silakan lakukan isi ulang (top up) saldo di https://platform.deepseek.com, atau buka menu **Settings** (ikon roda gigi) di kanan atas web app ini untuk beralih ke **Google AI (Gemini)**."
+                    "Silakan lakukan isi ulang (top up) saldo di https://platform.deepseek.com, atau buka menu **Settings** (ikon roda gigi) di kanan atas web app ini untuk beralih provider."
                 )
-            elif "Authentication Fails" in err_str or "401" in err_str or "invalid" in err_str.lower():
+            elif "Authentication Fails" in err_str or "auth_error" in err_str.lower() or ("401" in err_str and "Invalid model" not in err_str):
                 return (
-                    "⚠️ **[API AUTH ERROR] API Key yang dimasukkan tidak valid atau tidak terotorisasi.**\n\n"
-                    "Silakan periksa dan perbarui API Key DeepSeek / Gemini Anda di menu **Settings** (ikon roda gigi) di kanan atas web app ini."
+                    f"⚠️ **[API AUTH ERROR - {current_provider}] API Key yang dimasukkan tidak valid atau 401 Unauthorized.**\n\n"
+                    f"Detail: `{err_str}`\n\n"
+                    "Silakan periksa dan perbarui API Key Anda di menu **Settings** (ikon roda gigi) di kanan atas web app ini."
                 )
-            return f"⚠️ Error dari penyedia AI ({self.model}): {err_str}"
+            return f"⚠️ Error dari penyedia AI ({current_provider} - {self.model}): {err_str}"
 
     async def chat_stream(
         self,
