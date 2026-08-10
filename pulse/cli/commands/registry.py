@@ -1105,22 +1105,29 @@ Broker Profiles:
         return engine.format_report(result, detailed=detailed)
 
     async def _cmd_overview(self, args: str) -> str:
-        """Daily morning market overview handler."""
-        # Show loading indicator in console
+        """Daily morning market overview handler.
+        
+        Uses the FIOS Morning Brew guide (morningbrew_guide.md) as the
+        authoritative voice, format, and decision-rule reference for the
+        AI-generated output.
+        """
         log.info("Generating morning market overview...")
 
+        from pathlib import Path
         from pulse.core.data.yfinance import YFinanceFetcher
 
         fetcher = YFinanceFetcher()
 
-        # 1. Fetch indices and exchange rate data
+        # ── 1. Fetch indices and exchange-rate data ──────────────────────
         indices = {
             "IHSG": "^JKSE",
             "Dow Jones": "^DJI",
+            "S&P 500": "^GSPC",
+            "Nasdaq": "^IXIC",
             "USD/IDR": "USDIDR=X",
         }
-        
-        # 2. Fetch commodities data
+
+        # ── 2. Fetch commodities data ───────────────────────────────────
         commodities = {
             "Emas (Gold)": "GC=F",
             "Minyak Nymex Crude": "CL=F",
@@ -1128,11 +1135,12 @@ Broker Profiles:
             "Tembaga (Copper)": "HG=F",
             "Timah (Tin)": "TIN.L",
             "Platinum": "PL=F",
+            "Nikel (Nickel)": "NI=F",
         }
 
-        fetched_data = {}
+        fetched_data: dict = {}
         ihsg_high = 0.0
-        ihsg_low = 0.0
+        ihsg_low  = 0.0
         ihsg_close = 0.0
 
         # Fetch indices
@@ -1147,8 +1155,8 @@ Broker Profiles:
                     }
                     if name == "IHSG":
                         ihsg_close = stock_data.current_price
-                        ihsg_high = stock_data.day_high
-                        ihsg_low = stock_data.day_low
+                        ihsg_high  = stock_data.day_high
+                        ihsg_low   = stock_data.day_low
             except Exception as e:
                 log.warning(f"Failed to fetch index {name}: {e}")
 
@@ -1165,17 +1173,17 @@ Broker Profiles:
             except Exception as e:
                 log.warning(f"Failed to fetch commodity {name}: {e}")
 
-        # Build prompt for LLM
-        prompt_data = []
+        # ── 3. Build prompt data string ─────────────────────────────────
+        prompt_lines: list[str] = []
         for name, val in fetched_data.items():
-            change_sign = "+" if val["change"] >= 0 else ""
-            prompt_data.append(
-                f"- {name}: {val['price']:,.2f} ({change_sign}{val['change']:,.2f} / {change_sign}{val['change_percent']:.2f}%)"
+            sign = "+" if val["change"] >= 0 else ""
+            prompt_lines.append(
+                f"- {name}: {val['price']:,.2f} "
+                f"({sign}{val['change']:,.2f} / {sign}{val['change_percent']:.2f}%)"
             )
-        
-        prompt_data_str = "\n".join(prompt_data)
+        prompt_data_str = "\n".join(prompt_lines)
 
-        # Calculate Pivot Points for IHSG
+        # ── 4. Calculate Pivot Points for IHSG ──────────────────────────
         ihsg_pivot_str = ""
         if ihsg_high > 0 and ihsg_low > 0 and ihsg_close > 0:
             pivot = (ihsg_high + ihsg_low + ihsg_close) / 3
@@ -1183,40 +1191,55 @@ Broker Profiles:
             s1 = 2 * pivot - ihsg_high
             r2 = pivot + (ihsg_high - ihsg_low)
             s2 = pivot - (ihsg_high - ihsg_low)
-            ihsg_pivot_str = f"""Level Acuan Teknikal IHSG (Standard Pivot Points):
-- **Resistance 2 (R2)**: {r2:,.2f}
-- **Resistance 1 (R1)**: {r1:,.2f}
-- **Pivot Point (P)**: {pivot:,.2f}
-- **Support 1 (S1)**: {s1:,.2f}
-- **Support 2 (S2)**: {s2:,.2f}"""
+            ihsg_pivot_str = (
+                "Level Acuan Teknikal IHSG (Standard Pivot Points):\n"
+                f"- **Resistance 2 (R2)**: {r2:,.2f}\n"
+                f"- **Resistance 1 (R1)**: {r1:,.2f}\n"
+                f"- **Pivot Point (P)**: {pivot:,.2f}\n"
+                f"- **Support 1 (S1)**: {s1:,.2f}\n"
+                f"- **Support 2 (S2)**: {s2:,.2f}"
+            )
 
-        # AI prompt template
-        system_prompt = """Anda adalah analis makro ekonomi global dan pasar modal Indonesia (IDX) yang profesional.
-Tugas Anda adalah menyusun ringkasan **"🌅☕ FIOS Morning & Market Brew"** harian yang komprehensif, terstruktur, menarik, dan mudah dipahami oleh investor saham Indonesia.
+        # ── 5. Load Morning Brew guide from disk ────────────────────────
+        guide_path = Path(__file__).resolve().parent.parent.parent / "ai" / "prompts" / "morningbrew_guide.md"
+        brew_guide = ""
+        try:
+            brew_guide = guide_path.read_text(encoding="utf-8")
+            log.info(f"Loaded Morning Brew guide ({len(brew_guide)} chars)")
+        except FileNotFoundError:
+            log.warning(f"Morning Brew guide not found at {guide_path}; using fallback prompt")
 
-Format output Anda HARUS dalam Markdown yang rapi dengan struktur berikut:
-1. **Highlight Utama & Sentimen Pasar**: Ringkasan singkat kondisi pasar pagi ini (Bullish/Bearish/Consolidation) berdasarkan data indeks dan komoditas global. Bagian ini HARUS ditutup dengan menyajikan informasi level acuan teknikal SUPPORT, RESISTANCE, dan PIVOT IHSG yang disediakan di bawah.
-2. **Indikator Pasar Global & Komoditas**: Tampilkan tabel/list data indeks dan komoditas yang diberikan oleh user. Lengkapi juga estimasi/keterangan untuk:
-   - Batubara (Newcastle Coal)
-   - CPO (Crude Palm Oil)
-   - Nikel (Nickel)
-3. **Analisis Aliran Dana & Sektor IHSG**:
-   - Analisis estimasi TOP 5 saham net buy asing dan local net sell.
-   - Sektor dan grup konglomerasi teraktif (misal: Barito, Salim, Astra, dll).
-4. **Geopolitik & Berita Global**:
-   - Perkembangan konflik terbaru di Timur Tengah dan pengaruhnya terhadap harga minyak, emas, dan sentimen IHSG.
-5. **Rekomendasi Strategi Trading Hari Ini**:
-   - Actionable advice untuk investor/trader (misal: Cash is king, defensif di saham CPO/emas, buy on weakness di bluechip perbankan, dll).
+        # ── 6. Build system prompt ──────────────────────────────────────
+        system_prompt = f"""Anda adalah **FIOS**, analis pasar modal Indonesia dan barista pasar yang tenang, observasional, dan berbasis data.
 
-Gunakan gaya bahasa Indonesia yang profesional, taktis, dan analitis. Cantumkan disclaimer investasi di akhir respons Anda."""
+===== PANDUAN WAJIB (FIOS Morning Brew Style & Decision Rules) =====
+{brew_guide}
+===== AKHIR PANDUAN =====
 
-        user_message = f"""Berikut adalah data harga real-time penutupan pasar terbaru dari Yahoo Finance:
+INSTRUKSI KETAT:
+1. Patuhi SELURUH panduan di atas — voice, label, bahasa standar, combination rules, dan golden rules.
+2. Output Anda HARUS mengikuti format **FIOS Morning Brew Standard Output** (Section 5 panduan):
+   - **☕ 01 — The Taste**: Trend (Uptrend/Downtrend/Neutral/Wait & See) + Momentum (Oversold/Neutral/Overbought) + bahasa standar kopi sesuai combination rule.
+   - **☕ 02 — The Cup**: Resistance dan Support IHSG. Gunakan data Pivot Points yang diberikan user. Sajikan juga data global (indeks, komoditas, kurs) secara ringkas dalam tabel.
+   - **☕ 03 — Today's Special Beans**: Jika ada saham yang lolos SELURUH mandatory multi-factor filter (Section 10), sajikan dengan format standar. Jika tidak ada → tulis "Today's Special Beans: None — No bean passed the FIOS filter today."
+3. Tutup dengan **One-line summary** (Section 6) dan disclaimer investasi singkat.
+4. JANGAN gunakan bahasa yang dihindari (Section 1: "TO THE MOON", "Pasti naik", "Gas!", dll).
+5. JANGAN memaksakan Special Beans jika tidak ada saham yang memenuhi seluruh filter (Rule 05 & 06).
+6. Angka selalu lebih menonjol daripada narasi (Rule 01).
+7. Oversold ≠ pasti naik, Overbought ≠ pasti turun (Rule 02).
+8. Gunakan analogi kopi HANYA sebagai pelengkap, bukan pengganti data (Rule 06).
+9. Untuk estimasi saham Special Beans, gunakan pengetahuan Anda tentang saham-saham blue-chip dan LQ45 Indonesia yang AKTIF diperdagangkan, sertakan level Pivot, Support, TP, Stop, dan R/R."""
+
+        user_message = f"""Berikut data real-time penutupan pasar terbaru dari Yahoo Finance:
+
 {prompt_data_str}
 
 {ihsg_pivot_str}
 
-Berdasarkan data di atas, tolong buatkan briefing pagi ini secara lengkap dan profesional. Pastikan untuk menutup bagian 'Highlight Utama & Sentimen Pasar' dengan menyajikan data Level Acuan Teknikal IHSG (Pivot, Support, Resistance) secara lengkap."""
+Berdasarkan data di atas, buatkan **☕ FIOS Morning Brew** pagi ini.
+Patuhi format dan aturan panduan Morning Brew secara ketat."""
 
+        # ── 7. Call AI ──────────────────────────────────────────────────
         try:
             response = await self.app.ai_client.chat(
                 message=user_message,
@@ -1227,3 +1250,4 @@ Berdasarkan data di atas, tolong buatkan briefing pagi ini secara lengkap dan pr
         except Exception as e:
             log.error(f"Failed to generate AI morning overview: {e}")
             return f"Gagal menghasilkan ringkasan AI: {str(e)}"
+
