@@ -1,0 +1,2035 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Jurnal Trading IHSG</title>
+<!-- Menambahkan Font DM Sans untuk tema Soft UI -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
+<style>
+/* CSS Variables Default (Theme di-manage via JavaScript) */
+:root {
+  --bg-outer: #09090b;     
+  --bg-app: #121214;       
+  --bg-card: #1c1c1f;      
+  --bg-input: #121214;     
+  --border-color: #27272a; 
+  --accent: #cbfb45;       
+  --accent-hover: #dcfc75; 
+  --accent-mint: #a5f3fc;  
+  --accent-green: #86efac; 
+  --text-main: #ffffff;    
+  --text-muted: #a1a1aa;   
+  --profit: #cbfb45;       
+  --loss: #ff5555;         
+  --profile-color: #cbfb45; 
+}
+
+body {
+  font-family: 'DM Sans', 'Inter', 'Segoe UI', sans-serif;
+  background: var(--bg-outer);
+  color: var(--text-main);
+  margin: 0;
+  padding: 40px 20px;
+  -webkit-text-size-adjust: 100%;
+  transition: background 0.3s ease, color 0.3s ease;
+}
+.container { 
+  max-width: 1500px; 
+  margin: auto; 
+  background: var(--bg-app);
+  border-radius: 24px;
+  padding: 30px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
+  transition: background 0.3s ease;
+}
+.card {
+  background: var(--bg-card); 
+  border: 1px solid var(--border-color); 
+  border-radius: 20px;
+  padding: 20px; 
+  margin-bottom: 20px;
+  transition: background 0.3s ease, border-color 0.3s ease;
+}
+
+.header-flex { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 15px;}
+.user-profile { font-size: 16px; font-weight: 600; color: var(--text-main); background: var(--bg-app); padding: 8px 16px; border-radius: 30px; border: 1px solid var(--border-color); display: flex; align-items: center; gap: 10px; }
+.user-profile::before {
+  content: ""; display: inline-block; width: 30px; height: 30px; background: var(--profile-color); border-radius: 50%;
+}
+
+h1 { margin: 0 0 8px; font-size: 26px; color: var(--text-main); font-weight: 700; letter-spacing: -0.5px; }
+h2 { margin: 0 0 12px; font-size: 18px; color: var(--text-main); border-left: 4px solid var(--accent); padding-left: 10px; font-weight: 600; }
+h3 { margin: 0 0 8px; font-size: 14px; color: var(--text-muted); font-weight: 500; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+
+/* Tombol */
+button, input, select, textarea { font: inherit; -webkit-tap-highlight-color: transparent; }
+button {
+  background: var(--accent); color: #09090b; border: none; border-radius: 12px;
+  padding: 10px 18px; cursor: pointer; font-weight: 600; transition: all 0.2s;
+}
+button:hover { background: var(--accent-hover); filter: brightness(1.1); }
+button.secondary { background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); }
+button.secondary:hover { filter: brightness(0.9); }
+button.danger { background: var(--loss); color: #fff; }
+button.danger:hover { filter: brightness(1.1); }
+button.success { background: var(--accent-mint); color: #09090b; }
+button.success:hover { filter: brightness(1.1); }
+button.warning { background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); }
+button.warning:hover { filter: brightness(0.9); }
+button.purple-btn { background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); }
+button.purple-btn:hover { filter: brightness(0.9); }
+small.muted { color: var(--text-muted); display: block; margin-top: 4px; }
+
+/* Import JSON Label */
+.import-label {
+  cursor:pointer; display:inline-flex; align-items:center; padding:10px 18px; 
+  background: var(--bg-card); color: var(--text-main); border-radius:12px; font-weight: 600;
+  border: 1px solid var(--border-color); transition: all 0.2s; -webkit-tap-highlight-color: transparent;
+}
+.import-label:hover { filter: brightness(0.9); }
+
+/* Grid Stat & Dashboard */
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px; }
+.stat { background: var(--bg-app); border: 1px solid var(--border-color); border-radius: 16px; padding: 18px; text-align: center; transition: all 0.3s; }
+.stat .label { font-size: 13px; color: var(--text-muted); font-weight: 500; margin-bottom: 8px;}
+.stat .value { font-size: 26px; font-weight: 700; color: var(--text-main); letter-spacing: -1px; }
+.stat input { width: 90%; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--accent); font-size: 26px; font-weight: 700; letter-spacing: -1px; text-align: center; border-radius: 12px; padding: 6px; margin-top: 6px; transition: border-color 0.2s; }
+.stat input:focus { border-color: var(--accent); outline: none; }
+
+/* Layout Visual */
+.portfolio-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;}
+.chart-container { display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 20px; padding: 20px; }
+.chart-container h3 { width: 100%; text-align: center; margin-bottom: 15px;}
+.chart-container canvas { max-width: 100% !important; height: auto !important; }
+
+/* Tabel */
+.table-wrap { overflow: auto; border: 1px solid var(--border-color); border-radius: 16px; max-height: 550px; background: var(--bg-app); -webkit-overflow-scrolling: touch; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; background: var(--bg-app); }
+th, td { border-bottom: 1px solid var(--border-color); border-right: 1px solid var(--border-color); padding: 12px 10px; vertical-align: middle; font-size: 13px; color: var(--text-main); }
+th { background: var(--bg-card); color: var(--text-muted); font-weight: 500; position: sticky; top: 0; z-index: 10; text-align: left; }
+.summary-row td { background: var(--bg-input); font-weight: bold; color: var(--text-main); border-top: 1px solid var(--accent); }
+
+/* Kolom Sticky & Fix Width */
+.col-no { width: 45px; min-width: 45px; position: sticky; left: 0; z-index: 5; background: var(--bg-app); }
+th.col-no { background: var(--bg-card); z-index: 11; }
+.col-kode { width: 65px; min-width: 65px; position: sticky; left: 45px; z-index: 5; background: var(--bg-app); border-right: 2px solid var(--border-color) !important; }
+th.col-kode { background: var(--bg-card); z-index: 11; }
+.col-plbersih { width: 125px; min-width: 125px; position: sticky; right: 80px; z-index: 5; background: var(--bg-app); border-left: 2px solid var(--border-color) !important; }
+th.col-plbersih { background: var(--bg-card); z-index: 11; }
+.col-aksi { width: 80px; min-width: 80px; position: sticky; right: 0; z-index: 5; background: var(--bg-app); }
+th.col-aksi { background: var(--bg-card); z-index: 11; }
+
+.col-strategi { width: 160px; min-width: 160px; }
+.col-modal { width: 120px; min-width: 120px; }
+.col-nilaibeli, .col-nilaijual { width: 120px; min-width: 120px; }
+.col-alasan { width: 320px; min-width: 320px; }
+.col-standard { width: 100px; min-width: 100px; }
+
+/* Form Elements */
+input.cell, select.cell, textarea.cell { width: 100%; box-sizing: border-box; border: 1px solid var(--border-color); border-radius: 8px; padding: 8px; background: var(--bg-input); color: var(--text-main); }
+input.cell:focus, select.cell:focus, textarea.cell:focus { border-color: var(--accent); outline: none; }
+input.auto { background: var(--bg-input); color: var(--text-muted); font-weight: bold; border-color: transparent; }
+textarea.cell { min-height: 40px; resize: vertical; font-size: 13px; }
+input[type="color"].cell { padding: 0; height: 38px; cursor: pointer; }
+input[type="color"].cell::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"].cell::-webkit-color-swatch { border: none; border-radius: 6px; }
+
+.status-open { color: var(--accent); font-weight: bold; }
+.status-profit { color: var(--profit); font-weight: bold; }
+.status-loss { color: var(--loss); font-weight: bold; }
+.text-profit { color: var(--profit); }
+.text-loss { color: var(--loss); }
+
+/* Pop-up Modal */
+.modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 9999; justify-content: center; align-items: center; backdrop-filter: blur(8px); }
+.modal-content { background: var(--bg-app); padding: 30px; border-radius: 24px; width: 95%; max-width: 900px; max-height: 85vh; overflow-y: auto; border: 1px solid var(--border-color); box-shadow: 0 10px 40px rgba(0,0,0,0.5); -webkit-overflow-scrolling: touch; }
+.modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 15px; }
+.modal-header h2 { margin: 0; border: none; padding: 0; color: var(--text-main); }
+
+.two-col { display: grid; grid-template-columns: 1.3fr 0.7fr; gap: 20px; }
+.master-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 15px; }
+.listbox { border: 1px solid var(--border-color); border-radius: 16px; padding: 15px; background: var(--bg-card); }
+.list-item { display: flex; gap: 8px; margin-bottom: 8px; }
+.list-item input { flex: 1; padding: 6px 10px; background: var(--bg-input); border: 1px solid var(--border-color); color: var(--text-main); border-radius:8px; }
+.list-item input:focus { border-color: var(--accent); outline:none; }
+
+/* Profile Login Screen */
+#authOverlay { z-index: 99990; }
+#calcModal { z-index: 100001; }
+.profile-list { display:flex; flex-direction:column; gap:10px; margin-top:15px; max-height: 320px; overflow-y:auto; }
+.profile-card { display:flex; align-items:center; gap:12px; padding:12px 16px; border:1px solid var(--border-color); border-radius:14px; background:var(--bg-card); cursor:pointer; transition:all .2s; }
+.profile-card:hover { filter:brightness(1.15); border-color: var(--accent); }
+.profile-dot { width:28px; height:28px; border-radius:50%; flex-shrink:0; }
+
+/* Toast Notification */
+.toast-msg {
+  position: fixed;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%) translateY(100px);
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--accent);
+  padding: 12px 24px;
+  border-radius: 30px;
+  font-size: 14px;
+  font-weight: 600;
+  z-index: 100002;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+  opacity: 0;
+  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  pointer-events: none;
+}
+.toast-msg.show {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+}
+
+/* Calculator Modal Styles */
+.calc-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border-color); padding-bottom: 12px; margin-bottom: 15px; overflow-x: auto; }
+.calc-tab-btn {
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border-color);
+  padding: 10px 18px; border-radius: 12px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .2s; white-space: nowrap;
+}
+.calc-tab-btn:hover { color: var(--text-main); border-color: var(--accent); }
+.calc-tab-btn.active { background: var(--bg-input); color: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px rgba(203,251,69,0.15); }
+.calc-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.calc-summary-card { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 16px; padding: 14px; text-align: center; }
+.calc-summary-card.highlight { border-color: var(--accent); background: var(--bg-input); }
+.calc-summary-card .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); font-weight: 600; margin-bottom: 6px; }
+.calc-summary-card .val { font-size: 20px; font-weight: 700; color: var(--text-main); }
+.calc-summary-card .text-accent { color: var(--accent); }
+
+/* Recovery Option Selector */
+.recovery-choice-container { display: flex; gap: 8px; margin: 8px 0 12px 0; }
+.recovery-choice-btn {
+  flex: 1; padding: 8px 10px; font-size: 12px; font-weight: 600; text-align: center;
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border-color);
+  border-radius: 10px; cursor: pointer; transition: all .2s;
+}
+.recovery-choice-btn.active {
+  background: var(--bg-input); color: var(--accent); border-color: var(--accent);
+}
+
+/* Floating Actions (Pojok Kiri Bawah) */
+.floating-actions {
+  position: fixed;
+  bottom: 25px;
+  left: 25px;
+  display: flex;
+  gap: 12px;
+  z-index: 9000;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.floating-actions button {
+  box-shadow: 0 8px 25px rgba(0,0,0,0.35);
+  border-radius: 30px; 
+  padding: 12px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  backdrop-filter: blur(10px);
+}
+.floating-actions button.calc-btn {
+  background: var(--bg-card); color: var(--text-main); border: 1px solid var(--accent);
+}
+.floating-actions button.calc-btn:hover {
+  filter: brightness(1.15); box-shadow: 0 0 15px rgba(203,251,69,0.25);
+}
+
+/* Floating Add Journal (Pojok Kanan Bawah) */
+.floating-add-btn {
+  position: fixed;
+  bottom: 25px;
+  right: 25px;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+}
+.floating-add-btn button {
+  box-shadow: 0 8px 25px rgba(0,0,0,0.35), 0 0 16px rgba(203,251,69,0.3);
+  border-radius: 30px;
+  padding: 12px 22px;
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  background: var(--accent);
+  color: #09090b;
+  border: 1px solid rgba(255,255,255,0.2);
+  backdrop-filter: blur(10px);
+}
+.floating-add-btn button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(0,0,0,0.45), 0 0 24px rgba(203,251,69,0.55);
+  filter: brightness(1.08);
+}
+.floating-add-btn button:active {
+  transform: translateY(0);
+}
+
+/* RESPONSIVE OPTIMIZATION */
+@media (max-width: 1100px) {
+  body { padding: 15px; }
+  .portfolio-layout, .two-col, .master-grid { grid-template-columns: 1fr; }
+  .floating-actions { bottom: 15px; left: 15px; right: auto; flex-direction: row; flex-wrap: wrap; }
+  .floating-add-btn { bottom: 15px; right: 15px; }
+}
+
+@media (max-width: 768px) {
+  input.cell, select.cell, textarea.cell, .stat input, .list-item input { font-size: 16px !important; }
+  .col-no, .col-kode, .col-plbersih, .col-aksi,
+  th.col-no, th.col-kode, th.col-plbersih, th.col-aksi {
+    position: static !important;
+    border-right: 1px solid var(--border-color) !important;
+    border-left: 1px solid var(--border-color) !important;
+  }
+  body { padding: 10px 6px; }
+  .container { padding: 15px; border-radius: 20px; }
+  .card { padding: 15px; border-radius: 16px; margin-bottom: 15px; }
+  .floating-actions {
+    position: static; width: 100%; box-sizing: border-box;
+    display: flex; flex-direction: row; flex-wrap: wrap; justify-content: space-between;
+    gap: 8px; padding: 10px 0 5px 0; margin-top: 15px;
+  }
+  .floating-actions button { flex: 1 1 45%; padding: 10px 8px; font-size: 12px; border-radius: 12px; text-align: center; justify-content: center; box-shadow: none; white-space: nowrap; }
+  .floating-add-btn {
+    bottom: 15px; right: 15px; z-index: 9001;
+  }
+  .floating-add-btn button {
+    padding: 11px 18px; font-size: 13px; border-radius: 25px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.4), 0 0 14px rgba(203,251,69,0.35);
+  }
+  .toolbar button, .toolbar label { flex: 1 1 40%; text-align: center; justify-content: center; font-size: 13px; }
+  button.danger { margin-left: 0 !important; width: 100%; }
+}
+</style>
+</head>
+<body>
+<div class="container" id="appContainer" style="display:none;">
+  <div class="card" style="border: none; padding: 0 0 20px 0; background: transparent;">
+    <div class="header-flex">
+      <div>
+        <h3 style="color: var(--text-muted); margin-bottom: 4px;">Overview</h3>
+        <h1>Welcome Back, <span id="userNameSpan" style="color: var(--accent);">User</span></h1>
+      </div>
+      <div class="user-profile" id="userProfileDisplay">User</div>
+    </div>
+    <div class="toolbar" style="margin-top: 25px;">
+      <button class="success" onclick="downloadXlsx()">Download .xlsx</button>
+      <label class="import-label">
+        Import JSON
+        <input type="file" accept=".json" style="display:none" onchange="importFile(event)">
+      </label>
+      <button class="secondary" onclick="exportJson()">Export JSON</button>
+      <button class="danger" onclick="resetAll()">Reset Data</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Statistic & Performance</h2>
+    <div class="grid" id="stats"></div>
+  </div>
+
+  <div class="portfolio-layout">
+    <div class="chart-container">
+      <h3>Portfolio Performance (Monthly)</h3>
+      <canvas id="growthChart" width="600" height="260"></canvas>
+    </div>
+    <div class="chart-container">
+      <h3>Asset Allocation</h3>
+      <canvas id="portfolioChart" width="360" height="260"></canvas>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Active Portfolio</h2>
+    <small class="muted" style="margin-bottom:15px;">Input "Harga Market" to see current Unrealized Gain/Loss.</small>
+    <div class="table-wrap">
+      <table style="min-width: 100%;">
+        <thead>
+          <tr>
+            <th>Kode Saham</th>
+            <th>Lot</th>
+            <th>Avg Harga Beli</th>
+            <th>Total Modal (Rp)</th>
+            <th>Harga Market (Rp)</th>
+            <th>Unrealized P/L (Rp)</th>
+            <th>Unrealized P/L (%)</th>
+          </tr>
+        </thead>
+        <tbody id="portfolioTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Transaction History</h2>
+    <div class="table-wrap">
+      <table id="journalTable"></table>
+    </div>
+  </div>
+
+  <div class="floating-actions">
+    <button class="secondary" onclick="logoutProfile()">Ganti Profil</button>
+    <button class="purple-btn" onclick="toggleProfileModal(true)">Edit Profile</button>
+    <button class="warning" onclick="toggleModal(true)">Settings</button>
+    <button class="calc-btn" onclick="toggleCalcModal(true)">🧮 Kalkulator</button>
+  </div>
+
+  <div class="floating-add-btn">
+    <button onclick="addRow()">+ Add Journal</button>
+  </div>
+</div>
+
+<div id="toastMessage" class="toast-msg"></div>
+
+<div id="authOverlay" class="modal-overlay" style="display:flex;">
+  <div class="modal-content" style="max-width: 440px;">
+    <div id="authProfileList"></div>
+    <div id="authLoginForm" style="display:none;"></div>
+    <div id="authCreateForm" style="display:none;"></div>
+    <div id="authForgotForm" style="display:none;"></div>
+  </div>
+</div>
+
+<div id="profileModal" class="modal-overlay">
+  <div class="modal-content" style="max-width: 440px;">
+    <div class="modal-header">
+      <h2>Edit Profile</h2>
+      <button class="secondary" onclick="toggleProfileModal(false)">Close ✕</button>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 15px;">
+      <div>
+        <label style="display:block; margin-bottom:5px; color:var(--text-muted); font-size:13px;">Nama Profil</label>
+        <input type="text" id="editProfileName" class="cell" maxlength="20" placeholder="Nama Anda...">
+      </div>
+      <div>
+        <label style="display:block; margin-bottom:5px; color:var(--text-muted); font-size:13px;">Warna Aksen Profil</label>
+        <input type="color" id="editProfileColor" class="cell">
+      </div>
+      
+      <!-- Ganti Password -->
+      <div style="border-top: 1px solid var(--border-color); padding-top: 15px;">
+        <label style="display:block; margin-bottom:5px; font-weight:600; color:var(--text-main); font-size:13px;">Ganti Password (Opsional)</label>
+        <input type="password" id="editProfileOldPass" class="cell" maxlength="8" placeholder="Password saat ini (lama)..." style="margin-bottom:8px;">
+        <input type="password" id="editProfilePass" class="cell" maxlength="8" placeholder="Password baru (4-8 karakter)..." style="margin-bottom:8px;">
+        <input type="password" id="editProfilePass2" class="cell" maxlength="8" placeholder="Ulangi password baru...">
+        <small class="muted">Isi password lama & baru hanya jika ingin mengubah password.</small>
+      </div>
+
+      <!-- Metode Pemulihan Akun -->
+      <div style="border-top: 1px solid var(--border-color); padding-top: 15px;">
+        <label style="display:block; margin-bottom:5px; font-weight:600; color:var(--text-main); font-size:13px;">Opsi Pemulihan Akun (Reset Password)</label>
+        <div class="recovery-choice-container">
+          <button type="button" class="recovery-choice-btn" id="editRecChoiceQuestion" onclick="switchEditRecoveryType('question')">❓ Pertanyaan</button>
+          <button type="button" class="recovery-choice-btn" id="editRecChoicePin" onclick="switchEditRecoveryType('pin')">🔑 Recovery PIN</button>
+        </div>
+
+        <div id="editRecQuestionBox">
+          <select id="editRecoveryQuestion" class="cell" style="margin-bottom:8px; font-size:13px;">
+            <option value="Apa nama hewan peliharaan pertama Anda?">Apa nama hewan peliharaan pertama Anda?</option>
+            <option value="Di kota mana Anda dilahirkan?">Di kota mana Anda dilahirkan?</option>
+            <option value="Apa nama sekolah dasar (SD) pertama Anda?">Apa nama sekolah dasar (SD) pertama Anda?</option>
+            <option value="Apa makanan favorit masa kecil Anda?">Apa makanan favorit masa kecil Anda?</option>
+            <option value="Apa nama jalan tempat Anda dibesarkan?">Apa nama jalan tempat Anda dibesarkan?</option>
+          </select>
+          <input type="text" id="editRecoveryAnswer" class="cell" placeholder="Jawaban pemulihan baru (opsional)...">
+          <small class="muted">Kosongkan jawaban jika tidak ingin mengubah pertanyaan/jawaban yang ada.</small>
+        </div>
+
+        <div id="editRecPinBox" style="display:none;">
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input type="text" id="editRecoveryPin" class="cell" readonly style="font-weight:bold; letter-spacing:2px; text-align:center;">
+            <button type="button" class="secondary" style="padding:8px 12px; font-size:12px; white-space:nowrap;" onclick="generateNewEditPIN()">⚡ Acak PIN</button>
+            <button type="button" class="secondary" style="padding:8px 12px; font-size:12px; white-space:nowrap;" onclick="copyEditPIN()">📋 Salin</button>
+          </div>
+          <small class="muted">Simpan PIN ini baik-baik untuk pemulihan akun jika lupa password.</small>
+        </div>
+      </div>
+
+      <button class="success" style="margin-top: 10px; padding: 12px; font-size: 15px;" onclick="saveProfile()">Simpan Perubahan</button>
+      <button class="danger" style="padding: 12px; font-size: 14px;" onclick="deleteCurrentProfile()">Hapus Profil Ini</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Pop-Up Kalkulator Saham -->
+<div id="calcModal" class="modal-overlay">
+  <div class="modal-content" style="max-width: 840px;">
+    <div class="modal-header">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="font-size: 24px;">🧮</span>
+        <div>
+          <h2>Kalkulator Saham</h2>
+          <small class="muted" style="margin-top:2px;">Hitung Average Beli, Average Jual & Simulasi Profit/Loss (Maksimal 10 Baris)</small>
+        </div>
+      </div>
+      <button class="secondary" onclick="toggleCalcModal(false)">Close ✕</button>
+    </div>
+
+    <!-- Tab Navigasi -->
+    <div class="calc-tabs">
+      <button type="button" class="calc-tab-btn active" id="calcTabBuy" onclick="switchCalcTab('buy')">🟢 Average Beli (Buy)</button>
+      <button type="button" class="calc-tab-btn" id="calcTabSell" onclick="switchCalcTab('sell')">🔴 Average Jual (Sell)</button>
+      <button type="button" class="calc-tab-btn" id="calcTabSim" onclick="switchCalcTab('sim')">⚖️ Simulasi Profit / Loss</button>
+    </div>
+
+    <!-- Container Tab Beli & Jual -->
+    <div id="calcTableContainer">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin: 10px 0 12px 0;">
+        <span style="font-weight:600; font-size:14px; color:var(--text-main);" id="calcTableTitle">Daftar Pembelian Saham:</span>
+        <button type="button" class="secondary" style="padding:6px 12px; font-size:12px;" onclick="resetCurrentCalcTab()">🗑️ Reset Tab Ini</button>
+      </div>
+
+      <div class="table-wrap" style="max-height: 380px;">
+        <table style="min-width: 100%;">
+          <thead>
+            <tr>
+              <th style="width: 45px; text-align:center;">No</th>
+              <th style="min-width: 160px;" id="calcHeaderPrice">Harga Beli (Rp/lembar)</th>
+              <th style="min-width: 130px;">Jumlah (Lot)</th>
+              <th style="min-width: 180px;">Subtotal Nilai (Rp)</th>
+              <th style="width: 60px; text-align:center;">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="calcTableBody"></tbody>
+        </table>
+      </div>
+
+      <div style="display:flex; gap:10px; margin-top:12px; flex-wrap:wrap;">
+        <button type="button" class="secondary" style="font-size:13px;" onclick="addCalcRow()" id="addCalcRowBtn">+ Tambah Baris (Maks. 10)</button>
+        <button type="button" class="secondary" style="font-size:13px;" onclick="fill10CalcRows()">⚡ Tampilkan 10 Baris</button>
+      </div>
+
+      <!-- Live Summary Cards -->
+      <div class="calc-summary-grid" style="margin-top: 20px;">
+        <div class="calc-summary-card">
+          <div class="label">Total Lot</div>
+          <div class="val" id="calcTotalLot">0 <span style="font-size:13px; font-weight:normal; color:var(--text-muted);">Lot</span></div>
+          <small class="muted" id="calcTotalLembar">0 lembar saham</small>
+        </div>
+        <div class="calc-summary-card">
+          <div class="label" id="calcTotalNominalLabel">Total Modal Pembelian</div>
+          <div class="val" id="calcTotalNominal">Rp 0</div>
+          <small class="muted" id="calcEstFee">Estimasi Fee: Rp 0</small>
+        </div>
+        <div class="calc-summary-card highlight">
+          <div class="label" id="calcAvgLabel">HARGA AVERAGE BELI</div>
+          <div class="val text-accent" id="calcAvgResult">Rp 0</div>
+          <small class="muted">per lembar saham</small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Container Tab Simulasi P/L -->
+    <div id="calcSimContainer" style="display:none; margin-top:10px;">
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px; margin-bottom:15px;" class="sim-grid">
+        <div style="padding:15px; border-radius:16px; background:var(--bg-card); border:1px solid var(--border-color);">
+          <div style="font-weight:600; color:var(--accent-mint); margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+            <span>🟢</span> Average Pembelian (Beli)
+          </div>
+          <div style="font-size:13px; color:var(--text-muted); line-height: 1.9;">
+            Total Lot: <b style="color:var(--text-main);" id="simBuyLot">0 Lot</b><br>
+            Harga Avg Beli: <b style="color:var(--text-main);" id="simBuyAvg">Rp 0</b><br>
+            Total Modal: <b style="color:var(--text-main);" id="simBuyVal">Rp 0</b>
+          </div>
+        </div>
+        <div style="padding:15px; border-radius:16px; background:var(--bg-card); border:1px solid var(--border-color);">
+          <div style="font-weight:600; color:var(--loss); margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+            <span>🔴</span> Average Penjualan (Jual)
+          </div>
+          <div style="font-size:13px; color:var(--text-muted); line-height: 1.9;">
+            Total Lot: <b style="color:var(--text-main);" id="simSellLot">0 Lot</b><br>
+            Harga Avg Jual: <b style="color:var(--text-main);" id="simSellAvg">Rp 0</b><br>
+            Total Nilai Jual: <b style="color:var(--text-main);" id="simSellVal">Rp 0</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="calc-summary-grid">
+        <div class="calc-summary-card">
+          <div class="label">Volume Match (Lot)</div>
+          <div class="val" id="simMatchedLot">0 Lot</div>
+          <small class="muted" id="simRemLot">Status: Seimbang</small>
+        </div>
+        <div class="calc-summary-card">
+          <div class="label">Estimasi Fee Broker</div>
+          <div class="val" id="simTotalFee">Rp 0</div>
+          <small class="muted" id="simFeeDesc">Fee Beli & Fee Jual</small>
+        </div>
+        <div class="calc-summary-card highlight" id="simPlCard">
+          <div class="label">PROYEKSI NET P/L</div>
+          <div class="val" id="simPlResult">Rp 0</div>
+          <small class="muted" id="simPlPct">ROI: 0.00%</small>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Footer Actions -->
+    <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-top:20px; border-top:1px solid var(--border-color); padding-top:15px;">
+      <div style="display:flex; gap:10px;">
+        <button type="button" class="secondary" onclick="copyCalcSummary()">📋 Salin Ringkasan</button>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button type="button" class="success" onclick="applyCalcToJournal()">📥 Masukkan ke Jurnal Baru</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="masterModal" class="modal-overlay">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h2>Settings & Data Master</h2>
+      <button class="secondary" onclick="toggleModal(false)">Close ✕</button>
+    </div>
+
+    <!-- General Settings UI -->
+    <div style="margin-bottom: 20px; padding: 20px; border-radius: 16px; background: var(--bg-card); border: 1px solid var(--border-color);">
+      <h3 style="color:var(--text-main); margin-bottom: 15px;">General Settings</h3>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
+        <div>
+          <label style="display:block; margin-bottom:5px; color:var(--text-muted); font-size:13px;">Theme App</label>
+          <select id="themeSelect" class="cell" onchange="updateAppConfig('theme', this.value)">
+            <option value="neon">Neon Lime Dark</option>
+            <option value="yellow">Dark Yellow Accent</option>
+            <option value="earthy">Earthy Minimalism (Soft UI)</option>
+          </select>
+        </div>
+        <div>
+          <label style="display:block; margin-bottom:5px; color:var(--text-muted); font-size:13px;">Default Fee Beli (%)</label>
+          <input type="number" step="0.01" id="feeBeliInput" class="cell" onchange="updateAppConfig('feeBeliPct', this.value)">
+        </div>
+        <div>
+          <label style="display:block; margin-bottom:5px; color:var(--text-muted); font-size:13px;">Default Fee Jual (%)</label>
+          <input type="number" step="0.01" id="feeJualInput" class="cell" onchange="updateAppConfig('feeJualPct', this.value)">
+        </div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="master-grid" id="masters"></div>
+      <div class="listbox" style="background: var(--bg-app);">
+        <h3 style="color:var(--text-main);">Add New Item</h3>
+        <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
+          <select id="newMasterType" class="cell"></select>
+          <input id="newMasterValue" class="cell" placeholder="Enter new value...">
+          <button onclick="addMasterValue()">Pin Item</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const LEGACY_KEY = 'jurnal_trading_ihsg_v8'; // key data versi lama (single-user), dipakai untuk migrasi otomatis
+const PROFILES_KEY = 'jt_profiles_v1';       // daftar profil (metadata + password hash)
+const SESSION_KEY = 'jt_current_profile';    // profil yang sedang login (per sesi browser)
+
+// ================= KONFIGURASI THEME =================
+const THEMES = {
+  neon: {
+    '--bg-outer': '#09090b', '--bg-app': '#121214', '--bg-card': '#1c1c1f', '--bg-input': '#121214', '--border-color': '#27272a',
+    '--accent': '#cbfb45', '--accent-hover': '#dcfc75', '--accent-mint': '#a5f3fc', '--accent-green': '#86efac',
+    '--text-main': '#ffffff', '--text-muted': '#a1a1aa', '--profit': '#cbfb45', '--loss': '#ff5555'
+  },
+  yellow: {
+    '--bg-outer': '#c5bda2', '--bg-app': '#18191b', '--bg-card': '#222327', '--bg-input': '#1b1c1e', '--border-color': '#313338',
+    '--accent': '#e7ce71', '--accent-hover': '#f0d87e', '--accent-mint': '#addbbb', '--accent-green': '#c7e2b7',
+    '--text-main': '#f5f5f5', '--text-muted': '#94969c', '--profit': '#addbbb', '--loss': '#e67575'
+  },
+  earthy: {
+    '--bg-outer': '#e6e4dc', '--bg-app': '#f5f4f0', '--bg-card': '#ffffff', '--bg-input': '#f5f4f0', '--border-color': '#e2e0d8',
+    '--accent': '#789382', '--accent-hover': '#657d6e', '--accent-mint': '#e6ece8', '--accent-green': '#a3b8ac',
+    '--text-main': '#2d312e', '--text-muted': '#8a8d8b', '--profit': '#789382', '--loss': '#d9776c'
+  }
+};
+
+const JOURNAL_HEADERS = [
+  'No','Kode Saham','Tgl Entry','Sektor','Strategi/Setup','Harga Beli','Lot',
+  'Nilai Beli (Rp)','Fee Beli','Modal (Rp)','Tgl Exit','Harga Jual','Nilai Jual (Rp)','Fee Jual',
+  'P/L Bersih (Rp)','P/L (%)','Status','Psikologi Saat Entry','Rating Trade',
+  'Alasan Entry','Alasan Exit / Lesson Learned','Bulan'
+];
+const masterOrder = ['Kode Saham','Sektor','Strategi','Psikologi','Rating'];
+const defaultMasters = {
+  'Kode Saham':['BBCA','BBRI','BMRI','BBNI','BRIS','TLKM','ADRO','AMRT'],
+  'Sektor':['Perbankan','Telekomunikasi','Energi','Retail','Teknologi'],
+  'Strategi':['Breakout','Swing Trading','Scalping','Momentum','Value Investing'],
+  'Psikologi':['Tenang & Disiplin','Percaya Diri','FOMO','Fear','Ragu-ragu'],
+  'Rating':['1','2','3','4','5']
+};
+
+let state = null;          // data profil yang sedang aktif (diisi setelah login berhasil)
+let currentProfileId = null;
+let selectedLoginProfileId = null; // dipakai sementara saat proses login/buat password
+
+function dataKey(id){ return 'jt_data_' + id; }
+
+// Hash sederhana (non-kriptografis, cyrb53) untuk password profil.
+// Catatan penting: ini file HTML statis yang berjalan sepenuhnya di browser (client-side),
+// tanpa server. Hash ini hanya untuk mencegah orang lain iseng membuka profil Anda di
+// perangkat yang sama — BUKAN enkripsi tingkat keamanan tinggi. Jangan simpan password
+// yang juga dipakai di akun penting lain.
+function simpleHash(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
+function getProfiles() {
+  try {
+    const raw = localStorage.getItem(PROFILES_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch(e) {}
+  return [];
+}
+function saveProfiles(list) { localStorage.setItem(PROFILES_KEY, JSON.stringify(list)); }
+
+function makeDefaultState(userName, profileColor) {
+  return {
+    modalAwal: 10000000,
+    userName: userName || 'User',
+    profileColor: profileColor || '#cbfb45',
+    theme: 'neon',
+    feeBeliPct: 0.15,
+    feeJualPct: 0.25,
+    marketPrices: {},
+    masters: structuredClone(defaultMasters),
+    rows: [blankRow()]
+  };
+}
+
+// Migrasi otomatis: kalau belum ada satupun profil tapi ada data versi lama (single-user),
+// data lama itu dijadikan profil pertama (tanpa password dulu -> akan diminta bikin password saat login).
+function migrateLegacyIfNeeded() {
+  let profiles = getProfiles();
+  if (profiles.length > 0) return profiles;
+  try {
+    const oldRaw = localStorage.getItem(LEGACY_KEY);
+    if (oldRaw) {
+      const oldState = JSON.parse(oldRaw);
+      const id = 'legacy_' + Date.now();
+      profiles = [{ id, name: oldState.userName || 'User', color: oldState.profileColor || '#cbfb45', passHash: null }];
+      localStorage.setItem(dataKey(id), JSON.stringify(oldState));
+      saveProfiles(profiles);
+    }
+  } catch(e) {}
+  return profiles;
+}
+
+function saveState(){ if(!currentProfileId || !state) return; localStorage.setItem(dataKey(currentProfileId), JSON.stringify(state)); }
+function blankRow(){ return {}; }
+
+// ================= NOTIFIKASI TOAST =================
+function showToast(msg) {
+  const t = document.getElementById('toastMessage');
+  if(!t) return;
+  t.innerText = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+// ================= FITUR KALKULATOR SAHAM (AVG BUY & SELL) =================
+let calcActiveTab = 'buy'; // 'buy', 'sell', 'sim'
+let calcBuyRows = [ { price: '', lot: '' }, { price: '', lot: '' }, { price: '', lot: '' } ];
+let calcSellRows = [ { price: '', lot: '' }, { price: '', lot: '' }, { price: '', lot: '' } ];
+
+function toggleCalcModal(show) {
+  const modal = document.getElementById('calcModal');
+  if (!modal) return;
+  modal.style.display = show ? 'flex' : 'none';
+  if (show) {
+    renderCalcTable();
+  }
+}
+
+function switchCalcTab(tab) {
+  calcActiveTab = tab;
+  document.getElementById('calcTabBuy').classList.toggle('active', tab === 'buy');
+  document.getElementById('calcTabSell').classList.toggle('active', tab === 'sell');
+  document.getElementById('calcTabSim').classList.toggle('active', tab === 'sim');
+
+  if (tab === 'sim') {
+    document.getElementById('calcTableContainer').style.display = 'none';
+    document.getElementById('calcSimContainer').style.display = 'block';
+    renderCalcSimulation();
+  } else {
+    document.getElementById('calcTableContainer').style.display = 'block';
+    document.getElementById('calcSimContainer').style.display = 'none';
+    
+    const isBuy = tab === 'buy';
+    document.getElementById('calcTableTitle').innerText = isBuy ? 'Daftar Pembelian Saham (Avg Buy):' : 'Daftar Penjualan Saham (Avg Sell):';
+    document.getElementById('calcHeaderPrice').innerText = isBuy ? 'Harga Beli (Rp/lembar)' : 'Harga Jual (Rp/lembar)';
+    document.getElementById('calcTotalNominalLabel').innerText = isBuy ? 'Total Modal Pembelian' : 'Total Nilai Penjualan';
+    document.getElementById('calcAvgLabel').innerText = isBuy ? 'HARGA AVERAGE BELI' : 'HARGA AVERAGE JUAL';
+    renderCalcTable();
+  }
+}
+
+function getActiveCalcRows() {
+  return calcActiveTab === 'buy' ? calcBuyRows : calcSellRows;
+}
+
+function renderCalcTable() {
+  const rows = getActiveCalcRows();
+  const tbody = document.getElementById('calcTableBody');
+  if(!tbody) return;
+  tbody.innerHTML = '';
+
+  rows.forEach((r, idx) => {
+    const tr = document.createElement('tr');
+    const p = parseFloat(r.price) || 0;
+    const l = parseFloat(r.lot) || 0;
+    const subtotal = p * l * 100;
+
+    tr.innerHTML = `
+      <td style="text-align:center; font-weight:bold; color:var(--text-muted);">${idx + 1}</td>
+      <td>
+        <input type="number" class="cell" min="1" placeholder="cth: 1500" value="${escapeAttr(r.price)}"
+               oninput="onCalcInputChange(${idx}, 'price', this.value)" style="font-weight:600;">
+      </td>
+      <td>
+        <input type="number" class="cell" min="1" placeholder="cth: 50" value="${escapeAttr(r.lot)}"
+               oninput="onCalcInputChange(${idx}, 'lot', this.value)" style="font-weight:600;">
+      </td>
+      <td style="font-weight:bold; color:var(--text-main); font-family:monospace; font-size:13px;">
+        ${subtotal > 0 ? formatIDR(subtotal) : 'Rp 0'}
+      </td>
+      <td style="text-align:center;">
+        <button type="button" class="danger" style="padding:4px 8px; font-size:11px; border-radius:8px;" onclick="removeCalcRow(${idx})">✕</button>
+      </td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  const btn = document.getElementById('addCalcRowBtn');
+  if(btn) btn.style.display = rows.length >= 10 ? 'none' : 'inline-block';
+  recalculateCalcSummary();
+}
+
+function onCalcInputChange(idx, field, val) {
+  const rows = getActiveCalcRows();
+  if (rows[idx]) {
+    rows[idx][field] = val;
+    const p = parseFloat(rows[idx].price) || 0;
+    const l = parseFloat(rows[idx].lot) || 0;
+    const subtotal = p * l * 100;
+    const tbody = document.getElementById('calcTableBody');
+    if (tbody && tbody.children[idx] && tbody.children[idx].children[3]) {
+      tbody.children[idx].children[3].innerText = subtotal > 0 ? formatIDR(subtotal) : 'Rp 0';
+    }
+    recalculateCalcSummary();
+  }
+}
+
+function addCalcRow() {
+  const rows = getActiveCalcRows();
+  if (rows.length < 10) {
+    rows.push({ price: '', lot: '' });
+    renderCalcTable();
+  }
+}
+
+function fill10CalcRows() {
+  const rows = getActiveCalcRows();
+  while (rows.length < 10) {
+    rows.push({ price: '', lot: '' });
+  }
+  renderCalcTable();
+}
+
+function removeCalcRow(idx) {
+  const rows = getActiveCalcRows();
+  if (rows.length > 1) {
+    rows.splice(idx, 1);
+  } else {
+    rows[0] = { price: '', lot: '' };
+  }
+  renderCalcTable();
+}
+
+function resetCurrentCalcTab() {
+  if (calcActiveTab === 'buy') {
+    calcBuyRows = [ { price: '', lot: '' }, { price: '', lot: '' }, { price: '', lot: '' } ];
+  } else if (calcActiveTab === 'sell') {
+    calcSellRows = [ { price: '', lot: '' }, { price: '', lot: '' }, { price: '', lot: '' } ];
+  }
+  renderCalcTable();
+  showToast('Data tab berhasil direset.');
+}
+
+function computeRowsSummary(rows, feePct) {
+  let totalShares = 0;
+  let totalLots = 0;
+  let totalValue = 0;
+  for (const r of rows) {
+    const p = parseFloat(r.price) || 0;
+    const l = parseFloat(r.lot) || 0;
+    if (p > 0 && l > 0) {
+      const shares = l * 100;
+      totalLots += l;
+      totalShares += shares;
+      totalValue += p * shares;
+    }
+  }
+  const avgPrice = totalShares > 0 ? (totalValue / totalShares) : 0;
+  const fee = totalValue * ((feePct || 0) / 100);
+  return { totalLots, totalShares, totalValue, avgPrice, fee };
+}
+
+function recalculateCalcSummary() {
+  const isBuy = calcActiveTab === 'buy';
+  const feePct = isBuy ? (state ? state.feeBeliPct : 0.15) : (state ? state.feeJualPct : 0.25);
+  const rows = getActiveCalcRows();
+  const sum = computeRowsSummary(rows, feePct);
+
+  document.getElementById('calcTotalLot').innerHTML = `${sum.totalLots.toLocaleString('id-ID')} <span style="font-size:13px; font-weight:normal; color:var(--text-muted);">Lot</span>`;
+  document.getElementById('calcTotalLembar').innerText = `${sum.totalShares.toLocaleString('id-ID')} lembar saham`;
+  document.getElementById('calcTotalNominal').innerText = formatIDR(sum.totalValue);
+  document.getElementById('calcEstFee').innerText = `Estimasi Fee (${feePct}%): ${formatIDR(sum.fee)}`;
+  
+  if (sum.avgPrice > 0) {
+    const formattedAvg = Number.isInteger(sum.avgPrice) ? formatIDR(sum.avgPrice) : 'Rp ' + sum.avgPrice.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('calcAvgResult').innerText = formattedAvg;
+  } else {
+    document.getElementById('calcAvgResult').innerText = 'Rp 0';
+  }
+}
+
+function renderCalcSimulation() {
+  const feeBeliPct = state ? state.feeBeliPct : 0.15;
+  const feeJualPct = state ? state.feeJualPct : 0.25;
+  const buySum = computeRowsSummary(calcBuyRows, feeBeliPct);
+  const sellSum = computeRowsSummary(calcSellRows, feeJualPct);
+
+  document.getElementById('simBuyLot').innerText = `${buySum.totalLots.toLocaleString('id-ID')} Lot`;
+  document.getElementById('simBuyAvg').innerText = buySum.avgPrice > 0 ? (Number.isInteger(buySum.avgPrice) ? formatIDR(buySum.avgPrice) : 'Rp ' + buySum.avgPrice.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : 'Rp 0';
+  document.getElementById('simBuyVal').innerText = formatIDR(buySum.totalValue);
+
+  document.getElementById('simSellLot').innerText = `${sellSum.totalLots.toLocaleString('id-ID')} Lot`;
+  document.getElementById('simSellAvg').innerText = sellSum.avgPrice > 0 ? (Number.isInteger(sellSum.avgPrice) ? formatIDR(sellSum.avgPrice) : 'Rp ' + sellSum.avgPrice.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : 'Rp 0';
+  document.getElementById('simSellVal').innerText = formatIDR(sellSum.totalValue);
+
+  const matchedLots = Math.min(buySum.totalLots, sellSum.totalLots);
+  document.getElementById('simMatchedLot').innerText = `${matchedLots.toLocaleString('id-ID')} Lot`;
+
+  if (buySum.totalLots > 0 || sellSum.totalLots > 0) {
+    if (buySum.totalLots !== sellSum.totalLots) {
+      const selisih = Math.abs(buySum.totalLots - sellSum.totalLots);
+      document.getElementById('simRemLot').innerText = buySum.totalLots > sellSum.totalLots ? `Sisa Beli: ${selisih} Lot` : `Kelebihan Jual: ${selisih} Lot`;
+    } else {
+      document.getElementById('simRemLot').innerText = `Status: Volume Match`;
+    }
+  } else {
+    document.getElementById('simRemLot').innerText = `Status: Belum ada data`;
+  }
+
+  const totalFee = buySum.fee + sellSum.fee;
+  document.getElementById('simTotalFee').innerText = formatIDR(totalFee);
+  document.getElementById('simFeeDesc').innerText = `Fee Beli (${feeBeliPct}%) + Fee Jual (${feeJualPct}%)`;
+
+  let netPL = 0;
+  let roiPct = 0;
+  if (matchedLots > 0 && buySum.avgPrice > 0 && sellSum.avgPrice > 0) {
+    const nilaiBeliMatched = matchedLots * 100 * buySum.avgPrice;
+    const nilaiJualMatched = matchedLots * 100 * sellSum.avgPrice;
+    const feeBeliMatched = nilaiBeliMatched * (feeBeliPct / 100);
+    const feeJualMatched = nilaiJualMatched * (feeJualPct / 100);
+    const modalMatched = nilaiBeliMatched + feeBeliMatched;
+    netPL = nilaiJualMatched - feeBeliMatched - feeJualMatched - nilaiBeliMatched;
+    roiPct = modalMatched > 0 ? (netPL / modalMatched) * 100 : 0;
+  }
+
+  const plEl = document.getElementById('simPlResult');
+  const plPctEl = document.getElementById('simPlPct');
+  const cardEl = document.getElementById('simPlCard');
+
+  if (netPL > 0) {
+    plEl.innerHTML = `<span style="color:var(--profit);">+${formatIDR(netPL)}</span>`;
+    plPctEl.innerHTML = `<span style="color:var(--profit); font-weight:bold;">ROI: +${roiPct.toFixed(2)}% (PROFIT)</span>`;
+    cardEl.style.borderColor = 'var(--profit)';
+  } else if (netPL < 0) {
+    plEl.innerHTML = `<span style="color:var(--loss);">${formatIDR(netPL)}</span>`;
+    plPctEl.innerHTML = `<span style="color:var(--loss); font-weight:bold;">ROI: ${roiPct.toFixed(2)}% (LOSS)</span>`;
+    cardEl.style.borderColor = 'var(--loss)';
+  } else {
+    plEl.innerText = formatIDR(0);
+    plPctEl.innerText = 'ROI: 0.00%';
+    cardEl.style.borderColor = 'var(--accent)';
+  }
+}
+
+function copyCalcSummary() {
+  const feeBeliPct = state ? state.feeBeliPct : 0.15;
+  const feeJualPct = state ? state.feeJualPct : 0.25;
+  const buySum = computeRowsSummary(calcBuyRows, feeBeliPct);
+  const sellSum = computeRowsSummary(calcSellRows, feeJualPct);
+
+  let text = `📊 RINGKASAN KALKULATOR SAHAM\n`;
+  if (buySum.totalLots > 0) {
+    text += `\n🟢 PEMBELIAN (BUY):\n- Total Lot: ${buySum.totalLots} Lot (${buySum.totalShares.toLocaleString('id-ID')} lembar)\n- Total Modal: ${formatIDR(buySum.totalValue)}\n- Avg Buy: ${formatIDR(buySum.avgPrice)}/lembar\n`;
+  }
+  if (sellSum.totalLots > 0) {
+    text += `\n🔴 PENJUALAN (SELL):\n- Total Lot: ${sellSum.totalLots} Lot (${sellSum.totalShares.toLocaleString('id-ID')} lembar)\n- Total Nilai Jual: ${formatIDR(sellSum.totalValue)}\n- Avg Sell: ${formatIDR(sellSum.avgPrice)}/lembar\n`;
+  }
+  if (buySum.totalLots > 0 && sellSum.totalLots > 0) {
+    const matchedLots = Math.min(buySum.totalLots, sellSum.totalLots);
+    const nilaiBeliMatched = matchedLots * 100 * buySum.avgPrice;
+    const nilaiJualMatched = matchedLots * 100 * sellSum.avgPrice;
+    const feeBeliMatched = nilaiBeliMatched * (feeBeliPct / 100);
+    const feeJualMatched = nilaiJualMatched * (feeJualPct / 100);
+    const modalMatched = nilaiBeliMatched + feeBeliMatched;
+    const netPL = nilaiJualMatched - feeBeliMatched - feeJualMatched - nilaiBeliMatched;
+    const roiPct = modalMatched > 0 ? (netPL / modalMatched) * 100 : 0;
+    text += `\n⚖️ PROYEKSI NET P/L:\n- Match Volume: ${matchedLots} Lot\n- Net P/L: ${formatIDR(netPL)} (${roiPct.toFixed(2)}%)\n`;
+  }
+
+  if (buySum.totalLots === 0 && sellSum.totalLots === 0) {
+    showToast('Kalkulator masih kosong.');
+    return;
+  }
+
+  navigator.clipboard.writeText(text).then(() => {
+    showToast('Ringkasan berhasil disalin ke clipboard!');
+  }).catch(() => {
+    showToast('Ringkasan berhasil dibuat.');
+  });
+}
+
+function applyCalcToJournal() {
+  const feeBeliPct = state ? state.feeBeliPct : 0.15;
+  const feeJualPct = state ? state.feeJualPct : 0.25;
+  const buySum = computeRowsSummary(calcBuyRows, feeBeliPct);
+  const sellSum = computeRowsSummary(calcSellRows, feeJualPct);
+
+  if (buySum.totalLots === 0 && sellSum.totalLots === 0) {
+    alert('Harap isi minimal 1 data harga dan lot pada kalkulator.');
+    return;
+  }
+
+  const newRow = blankRow();
+  if (buySum.avgPrice > 0) {
+    newRow['Harga Beli'] = Math.round(buySum.avgPrice * 100) / 100;
+  }
+  if (buySum.totalLots > 0) {
+    newRow['Lot'] = buySum.totalLots;
+  }
+  if (sellSum.avgPrice > 0) {
+    newRow['Harga Jual'] = Math.round(sellSum.avgPrice * 100) / 100;
+    if (!newRow['Lot'] && sellSum.totalLots > 0) {
+      newRow['Lot'] = sellSum.totalLots;
+    }
+  }
+
+  state.rows.push(newRow);
+  render();
+  saveState();
+  toggleCalcModal(false);
+  showToast('Hasil kalkulator berhasil ditambahkan ke baris jurnal baru!');
+}
+
+// ================= AUTH, PROFILE & RECOVERY MANAGEMENT =================
+let createProfileRecoveryType = 'question'; // 'question' | 'pin'
+let createGeneratedPin = '';
+let editProfileRecoveryType = 'question';
+let editGeneratedPin = '';
+let forgotPasswordProfileId = null;
+
+function generateRandomPIN() {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return 'JT-' + num;
+}
+
+function switchCreateRecoveryType(type) {
+  createProfileRecoveryType = type;
+  document.getElementById('recChoiceQuestion').classList.toggle('active', type === 'question');
+  document.getElementById('recChoicePin').classList.toggle('active', type === 'pin');
+  document.getElementById('recQuestionBox').style.display = type === 'question' ? 'block' : 'none';
+  document.getElementById('recPinBox').style.display = type === 'pin' ? 'block' : 'none';
+}
+
+function generateNewCreatePIN() {
+  createGeneratedPin = generateRandomPIN();
+  document.getElementById('newProfilePin').value = createGeneratedPin;
+}
+
+function copyCreatePIN() {
+  if (!createGeneratedPin) generateNewCreatePIN();
+  navigator.clipboard.writeText(createGeneratedPin).then(() => {
+    showToast('PIN Pemulihan disalin: ' + createGeneratedPin);
+  });
+}
+
+function switchEditRecoveryType(type) {
+  editProfileRecoveryType = type;
+  document.getElementById('editRecChoiceQuestion').classList.toggle('active', type === 'question');
+  document.getElementById('editRecChoicePin').classList.toggle('active', type === 'pin');
+  document.getElementById('editRecQuestionBox').style.display = type === 'question' ? 'block' : 'none';
+  document.getElementById('editRecPinBox').style.display = type === 'pin' ? 'block' : 'none';
+}
+
+function generateNewEditPIN() {
+  editGeneratedPin = generateRandomPIN();
+  document.getElementById('editRecoveryPin').value = editGeneratedPin;
+}
+
+function copyEditPIN() {
+  const pin = document.getElementById('editRecoveryPin').value;
+  if (pin && pin !== 'TERPASANG (TERKUNCI)') {
+    navigator.clipboard.writeText(pin).then(() => {
+      showToast('PIN Pemulihan disalin: ' + pin);
+    });
+  } else {
+    showToast('Klik Acak PIN terlebih dahulu untuk mengganti PIN baru.');
+  }
+}
+
+// ================= LAYAR LOGIN / PILIH PROFIL =================
+function renderAuthProfileList() {
+  const profiles = getProfiles();
+  document.getElementById('authLoginForm').style.display = 'none';
+  document.getElementById('authCreateForm').style.display = 'none';
+  document.getElementById('authForgotForm').style.display = 'none';
+  const box = document.getElementById('authProfileList');
+  box.style.display = 'block';
+
+  let html = `<div class="modal-header" style="border:none; margin-bottom:5px;"><h2>Pilih Profil</h2></div>`;
+  if (profiles.length === 0) {
+    html += `<p style="color:var(--text-muted); text-align:center;">Belum ada profil. Buat profil pertama Anda untuk mulai mencatat jurnal trading.</p>`;
+  } else {
+    html += `<div class="profile-list">` + profiles.map(p => `
+      <div class="profile-card" onclick="selectLoginProfile('${p.id}')">
+        <div class="profile-dot" style="background:${p.color}"></div>
+        <div style="font-weight:600;">${escapeHtml(p.name)}</div>
+      </div>
+    `).join('') + `</div>`;
+  }
+  html += `<button class="success" style="width:100%; margin-top:15px; padding:12px;" onclick="showCreateProfileForm()">+ Buat Profil Baru</button>`;
+  html += `<button class="secondary" style="width:100%; margin-top:8px; padding:12px; font-weight:600; display:flex; align-items:center; justify-content:center; gap:8px;" onclick="toggleCalcModal(true)"><span>🧮</span> Buka Kalkulator Saham</button>`;
+  box.innerHTML = html;
+}
+
+function selectLoginProfile(id) {
+  selectedLoginProfileId = id;
+  const p = getProfiles().find(x => x.id === id);
+  if (!p) return;
+  document.getElementById('authProfileList').style.display = 'none';
+  document.getElementById('authForgotForm').style.display = 'none';
+  const needsSetup = !p.passHash;
+  const formBox = document.getElementById('authLoginForm');
+  formBox.style.display = 'block';
+  formBox.innerHTML = `
+    <div class="modal-header" style="border:none; margin-bottom:5px;"><h2>${needsSetup ? 'Buat Password' : 'Masuk'} — ${escapeHtml(p.name)}</h2></div>
+    ${needsSetup ? `<p style="color:var(--text-muted); font-size:13px;">Profil ini belum punya password. Buat password 4-8 karakter untuk melindungi profil ini.</p>` : ''}
+    <input type="password" id="authPasswordInput" class="cell" maxlength="8" placeholder="Password (4-8 karakter)" style="text-align:center; font-size:18px; letter-spacing:4px; margin:10px 0;">
+    
+    ${!needsSetup ? `
+      <div style="text-align:center; margin: 2px 0 10px 0;">
+        <a href="javascript:void(0)" onclick="showForgotPasswordForm('${p.id}')" style="font-size:13px; color:var(--accent); text-decoration:none; font-weight:600;">Lupa Password?</a>
+      </div>
+    ` : ''}
+
+    <div id="authError" style="color: var(--loss); font-size:13px; margin-bottom:10px; min-height: 16px; text-align:center;"></div>
+    <button class="success" style="width:100%; padding:12px;" onclick="${needsSetup ? 'submitNewPassword()' : 'submitLogin()'}">${needsSetup ? 'Simpan & Masuk' : 'Masuk'}</button>
+    <button class="secondary" style="width:100%; margin-top:8px; padding:12px;" onclick="renderAuthProfileList()">← Kembali</button>
+  `;
+  const inp = document.getElementById('authPasswordInput');
+  inp.addEventListener('keydown', e => { if(e.key === 'Enter') { needsSetup ? submitNewPassword() : submitLogin(); } });
+  inp.focus();
+}
+
+function submitLogin() {
+  const val = document.getElementById('authPasswordInput').value;
+  const p = getProfiles().find(x => x.id === selectedLoginProfileId);
+  if (!p) return;
+  if (simpleHash(val) !== p.passHash) {
+    document.getElementById('authError').textContent = 'Password salah. Coba lagi.';
+    document.getElementById('authPasswordInput').value = '';
+    document.getElementById('authPasswordInput').focus();
+    return;
+  }
+  loginToProfile(p.id);
+}
+
+function submitNewPassword() {
+  const val = document.getElementById('authPasswordInput').value;
+  const err = document.getElementById('authError');
+  if (val.length < 4 || val.length > 8) { err.textContent = 'Password harus 4-8 karakter.'; return; }
+  const profiles = getProfiles();
+  const p = profiles.find(x => x.id === selectedLoginProfileId);
+  if (!p) return;
+  p.passHash = simpleHash(val);
+  saveProfiles(profiles);
+  loginToProfile(p.id);
+}
+
+function showCreateProfileForm() {
+  document.getElementById('authProfileList').style.display = 'none';
+  document.getElementById('authLoginForm').style.display = 'none';
+  document.getElementById('authForgotForm').style.display = 'none';
+  const box = document.getElementById('authCreateForm');
+  box.style.display = 'block';
+
+  createProfileRecoveryType = 'question';
+  createGeneratedPin = generateRandomPIN();
+
+  box.innerHTML = `
+    <div class="modal-header" style="border:none; margin-bottom:5px;"><h2>Buat Profil Baru</h2></div>
+    <label style="display:block; margin:10px 0 5px; color:var(--text-muted); font-size:13px;">Nama Profil</label>
+    <input type="text" id="newProfileName" class="cell" maxlength="20" placeholder="Nama Anda...">
+    
+    <label style="display:block; margin:10px 0 5px; color:var(--text-muted); font-size:13px;">Warna Aksen</label>
+    <input type="color" id="newProfileColor" class="cell" value="#cbfb45">
+    
+    <label style="display:block; margin:10px 0 5px; color:var(--text-muted); font-size:13px;">Password (4-8 karakter)</label>
+    <input type="password" id="newProfilePass" class="cell" maxlength="8" placeholder="Password">
+    
+    <label style="display:block; margin:10px 0 5px; color:var(--text-muted); font-size:13px;">Ulangi Password</label>
+    <input type="password" id="newProfilePass2" class="cell" maxlength="8" placeholder="Ulangi password">
+
+    <!-- Opsi Pemulihan -->
+    <div style="margin-top:15px; padding-top:12px; border-top:1px solid var(--border-color);">
+      <label style="display:block; font-weight:600; color:var(--text-main); font-size:13px; margin-bottom:4px;">Pilih Opsi Pemulihan Akun (Reset Password):</label>
+      <small class="muted" style="margin-bottom:8px;">Pilih salah satu metode untuk pemulihan jika lupa password.</small>
+      <div class="recovery-choice-container">
+        <button type="button" class="recovery-choice-btn active" id="recChoiceQuestion" onclick="switchCreateRecoveryType('question')">❓ Pertanyaan Keamanan</button>
+        <button type="button" class="recovery-choice-btn" id="recChoicePin" onclick="switchCreateRecoveryType('pin')">🔑 Recovery PIN</button>
+      </div>
+
+      <div id="recQuestionBox">
+        <select id="newProfileQuestion" class="cell" style="margin-bottom:8px; font-size:13px;">
+          <option value="Apa nama hewan peliharaan pertama Anda?">Apa nama hewan peliharaan pertama Anda?</option>
+          <option value="Di kota mana Anda dilahirkan?">Di kota mana Anda dilahirkan?</option>
+          <option value="Apa nama sekolah dasar (SD) pertama Anda?">Apa nama sekolah dasar (SD) pertama Anda?</option>
+          <option value="Apa makanan favorit masa kecil Anda?">Apa makanan favorit masa kecil Anda?</option>
+          <option value="Apa nama jalan tempat Anda dibesarkan?">Apa nama jalan tempat Anda dibesarkan?</option>
+        </select>
+        <input type="text" id="newProfileAnswer" class="cell" placeholder="Ketik jawaban rahasia Anda...">
+      </div>
+
+      <div id="recPinBox" style="display:none;">
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input type="text" id="newProfilePin" class="cell" readonly value="${createGeneratedPin}" style="font-weight:bold; letter-spacing:2px; text-align:center;">
+          <button type="button" class="secondary" style="padding:8px 12px; font-size:12px; white-space:nowrap;" onclick="generateNewCreatePIN()">⚡ Acak</button>
+          <button type="button" class="secondary" style="padding:8px 12px; font-size:12px; white-space:nowrap;" onclick="copyCreatePIN()">📋 Salin</button>
+        </div>
+        <small class="muted">Salin dan simpan PIN ini baik-baik.</small>
+      </div>
+    </div>
+
+    <div id="createError" style="color: var(--loss); font-size:13px; margin:10px 0; min-height:16px; text-align:center;"></div>
+    <button class="success" style="width:100%; padding:12px;" onclick="submitCreateProfile()">Buat & Masuk</button>
+    <button class="secondary" style="width:100%; margin-top:8px; padding:12px;" onclick="renderAuthProfileList()">← Kembali</button>
+  `;
+  document.getElementById('newProfileName').focus();
+}
+
+function submitCreateProfile() {
+  const name = document.getElementById('newProfileName').value.trim().substring(0, 20);
+  const color = document.getElementById('newProfileColor').value;
+  const pass = document.getElementById('newProfilePass').value;
+  const pass2 = document.getElementById('newProfilePass2').value;
+  const err = document.getElementById('createError');
+
+  if (!name) { err.textContent = 'Nama profil wajib diisi.'; return; }
+  if (pass.length < 4 || pass.length > 8) { err.textContent = 'Password harus 4-8 karakter.'; return; }
+  if (pass !== pass2) { err.textContent = 'Password tidak sama.'; return; }
+
+  let recoveryType = createProfileRecoveryType;
+  let recoveryQuestion = '';
+  let recoveryHash = '';
+
+  if (recoveryType === 'question') {
+    recoveryQuestion = document.getElementById('newProfileQuestion').value;
+    const ans = document.getElementById('newProfileAnswer').value.trim();
+    if (!ans) { err.textContent = 'Jawaban pertanyaan keamanan wajib diisi.'; return; }
+    recoveryHash = simpleHash(ans.toLowerCase());
+  } else {
+    const pin = document.getElementById('newProfilePin').value.trim();
+    if (!pin) { err.textContent = 'Recovery PIN wajib ada.'; return; }
+    recoveryHash = simpleHash(pin.toUpperCase());
+  }
+
+  const profiles = getProfiles();
+  const id = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2,7);
+  profiles.push({
+    id, name, color,
+    passHash: simpleHash(pass),
+    recoveryType,
+    recoveryQuestion,
+    recoveryHash
+  });
+  saveProfiles(profiles);
+  localStorage.setItem(dataKey(id), JSON.stringify(makeDefaultState(name, color)));
+  loginToProfile(id);
+}
+
+// ================= ALUR LUPA PASSWORD & RESET PASSWORD =================
+function showForgotPasswordForm(id) {
+  forgotPasswordProfileId = id;
+  const p = getProfiles().find(x => x.id === id);
+  if (!p) return;
+
+  document.getElementById('authLoginForm').style.display = 'none';
+  document.getElementById('authProfileList').style.display = 'none';
+  const box = document.getElementById('authForgotForm');
+  box.style.display = 'block';
+
+  const hasRecovery = p.recoveryType && p.recoveryHash;
+  if (!hasRecovery) {
+    box.innerHTML = `
+      <div class="modal-header" style="border:none; margin-bottom:5px;"><h2>Pemulihan Akun — ${escapeHtml(p.name)}</h2></div>
+      <p style="color:var(--text-muted); font-size:13px; line-height:1.6;">Profil ini belum mengatur metode pemulihan. Anda dapat langsung mereset password baru sekarang.</p>
+      <button class="warning" style="width:100%; padding:12px; margin-top:15px;" onclick="showResetPasswordStep('${p.id}')">Reset Password Baru</button>
+      <button class="secondary" style="width:100%; margin-top:8px; padding:12px;" onclick="selectLoginProfile('${p.id}')">← Kembali</button>
+    `;
+    return;
+  }
+
+  if (p.recoveryType === 'pin') {
+    box.innerHTML = `
+      <div class="modal-header" style="border:none; margin-bottom:5px;"><h2>Pemulihan via PIN — ${escapeHtml(p.name)}</h2></div>
+      <p style="color:var(--text-muted); font-size:13px;">Masukkan Recovery PIN yang Anda dapatkan saat membuat profil:</p>
+      <input type="text" id="verifyRecoveryInput" class="cell" placeholder="Contoh: JT-8492" style="text-align:center; font-size:18px; font-weight:bold; letter-spacing:3px; margin:15px 0;">
+      <div id="forgotError" style="color: var(--loss); font-size:13px; margin-bottom:10px; min-height: 16px; text-align:center;"></div>
+      <button class="success" style="width:100%; padding:12px;" onclick="submitVerifyRecovery()">Verifikasi PIN</button>
+      <button class="secondary" style="width:100%; margin-top:8px; padding:12px;" onclick="selectLoginProfile('${p.id}')">← Kembali</button>
+    `;
+  } else {
+    box.innerHTML = `
+      <div class="modal-header" style="border:none; margin-bottom:5px;"><h2>Pemulihan Akun — ${escapeHtml(p.name)}</h2></div>
+      <p style="color:var(--text-muted); font-size:13px; margin-bottom:8px;">Jawab pertanyaan keamanan profil Anda:</p>
+      <div style="background:var(--bg-card); border:1px solid var(--border-color); padding:12px 14px; border-radius:12px; font-weight:600; color:var(--text-main); font-size:13px; margin-bottom:12px;">
+        ${escapeHtml(p.recoveryQuestion || 'Pertanyaan Keamanan')}
+      </div>
+      <input type="text" id="verifyRecoveryInput" class="cell" placeholder="Ketik jawaban Anda..." style="font-size:15px; margin-bottom:12px;">
+      <div id="forgotError" style="color: var(--loss); font-size:13px; margin-bottom:10px; min-height: 16px; text-align:center;"></div>
+      <button class="success" style="width:100%; padding:12px;" onclick="submitVerifyRecovery()">Verifikasi Jawaban</button>
+      <button class="secondary" style="width:100%; margin-top:8px; padding:12px;" onclick="selectLoginProfile('${p.id}')">← Kembali</button>
+    `;
+  }
+  const inp = document.getElementById('verifyRecoveryInput');
+  inp.addEventListener('keydown', e => { if(e.key === 'Enter') submitVerifyRecovery(); });
+  inp.focus();
+}
+
+function submitVerifyRecovery() {
+  const val = document.getElementById('verifyRecoveryInput').value.trim();
+  const err = document.getElementById('forgotError');
+  const p = getProfiles().find(x => x.id === forgotPasswordProfileId);
+  if (!p) return;
+
+  if (!val) { err.textContent = 'Harap isi input verifikasi.'; return; }
+
+  const checkHash = p.recoveryType === 'pin' ? simpleHash(val.toUpperCase()) : simpleHash(val.toLowerCase());
+  if (checkHash !== p.recoveryHash) {
+    err.textContent = p.recoveryType === 'pin' ? 'Recovery PIN salah. Coba lagi.' : 'Jawaban pertanyaan keamanan tidak cocok.';
+    return;
+  }
+
+  showResetPasswordStep(p.id);
+}
+
+function showResetPasswordStep(id) {
+  const p = getProfiles().find(x => x.id === id);
+  if (!p) return;
+  const box = document.getElementById('authForgotForm');
+  box.innerHTML = `
+    <div class="modal-header" style="border:none; margin-bottom:5px;"><h2>Buat Password Baru — ${escapeHtml(p.name)}</h2></div>
+    <p style="color:var(--text-muted); font-size:13px; margin-bottom:12px;">Verifikasi pemulihan berhasil. Silakan tentukan password baru Anda (4-8 karakter):</p>
+    <label style="display:block; margin:6px 0 3px; color:var(--text-muted); font-size:13px;">Password Baru</label>
+    <input type="password" id="resetNewPass" class="cell" maxlength="8" placeholder="Password baru (4-8 karakter)">
+    <label style="display:block; margin:8px 0 3px; color:var(--text-muted); font-size:13px;">Ulangi Password Baru</label>
+    <input type="password" id="resetNewPass2" class="cell" maxlength="8" placeholder="Ulangi password baru">
+    <div id="resetError" style="color: var(--loss); font-size:13px; margin:10px 0; min-height: 16px; text-align:center;"></div>
+    <button class="success" style="width:100%; padding:12px;" onclick="submitFinalResetPassword()">Simpan Password & Masuk</button>
+  `;
+  const inp = document.getElementById('resetNewPass');
+  inp.focus();
+}
+
+function submitFinalResetPassword() {
+  const p1 = document.getElementById('resetNewPass').value;
+  const p2 = document.getElementById('resetNewPass2').value;
+  const err = document.getElementById('resetError');
+  if (p1.length < 4 || p1.length > 8) { err.textContent = 'Password harus 4-8 karakter.'; return; }
+  if (p1 !== p2) { err.textContent = 'Konfirmasi password baru tidak cocok.'; return; }
+
+  const profiles = getProfiles();
+  const p = profiles.find(x => x.id === forgotPasswordProfileId);
+  if (!p) return;
+  p.passHash = simpleHash(p1);
+  saveProfiles(profiles);
+  showToast('Password berhasil diperbarui!');
+  loginToProfile(p.id);
+}
+
+function loginToProfile(id) {
+  currentProfileId = id;
+  sessionStorage.setItem(SESSION_KEY, id);
+  const p = getProfiles().find(x => x.id === id);
+  const raw = localStorage.getItem(dataKey(id));
+  state = raw ? JSON.parse(raw) : makeDefaultState(p ? p.name : 'User', p ? p.color : '#cbfb45');
+  if(state.theme === undefined) state.theme = 'neon';
+  if(state.feeBeliPct === undefined) state.feeBeliPct = 0.15;
+  if(state.feeJualPct === undefined) state.feeJualPct = 0.25;
+  applyTheme();
+  document.getElementById('authOverlay').style.display = 'none';
+  document.getElementById('appContainer').style.display = 'block';
+  render();
+}
+
+function logoutProfile() {
+  sessionStorage.removeItem(SESSION_KEY);
+  currentProfileId = null;
+  state = null;
+  document.getElementById('appContainer').style.display = 'none';
+  document.getElementById('authOverlay').style.display = 'flex';
+  renderAuthProfileList();
+}
+
+function deleteCurrentProfile() {
+  if (!confirm('Hapus profil ini beserta seluruh datanya? Tindakan ini tidak bisa dibatalkan.')) return;
+  const profiles = getProfiles().filter(x => x.id !== currentProfileId);
+  saveProfiles(profiles);
+  localStorage.removeItem(dataKey(currentProfileId));
+  logoutProfile();
+}
+
+// Fungsi Apply Theme CSS Vars
+function applyTheme() {
+  const t = THEMES[state.theme] || THEMES['neon'];
+  for(let k in t) document.documentElement.style.setProperty(k, t[k]);
+  
+  // Mengatur ulang warna body text pada saat pergantian tema
+  if(state.theme === 'earthy') {
+     document.documentElement.style.setProperty('--text-main', '#2d312e');
+  } else {
+     document.documentElement.style.setProperty('--text-main', THEMES[state.theme]['--text-main']);
+  }
+}
+
+function updateAppConfig(key, val) {
+  if (key === 'theme') {
+    state.theme = val;
+    applyTheme();
+  } else if (key === 'feeBeliPct' || key === 'feeJualPct') {
+    state[key] = parseFloat(val) || 0;
+  }
+  render();
+}
+
+function toggleModal(show) {
+  document.getElementById('masterModal').style.display = show ? 'flex' : 'none';
+  if(show) {
+    document.getElementById('themeSelect').value = state.theme || 'neon';
+    document.getElementById('feeBeliInput').value = state.feeBeliPct;
+    document.getElementById('feeJualInput').value = state.feeJualPct;
+    renderMasters();
+  }
+}
+
+function toggleProfileModal(show) {
+  document.getElementById('profileModal').style.display = show ? 'flex' : 'none';
+  if(show) {
+    document.getElementById('editProfileName').value = state.userName || 'User';
+    document.getElementById('editProfileColor').value = state.profileColor || THEMES[state.theme]['--accent'];
+    document.getElementById('editProfileOldPass').value = '';
+    document.getElementById('editProfilePass').value = '';
+    document.getElementById('editProfilePass2').value = '';
+    
+    const profiles = getProfiles();
+    const p = profiles.find(x => x.id === currentProfileId);
+    const recType = (p && p.recoveryType) ? p.recoveryType : 'question';
+    switchEditRecoveryType(recType);
+
+    if (recType === 'question' && p && p.recoveryQuestion) {
+      document.getElementById('editRecoveryQuestion').value = p.recoveryQuestion;
+    }
+    document.getElementById('editRecoveryAnswer').value = '';
+
+    if (recType === 'pin') {
+      editGeneratedPin = '';
+      document.getElementById('editRecoveryPin').value = (p && p.recoveryHash) ? 'TERPASANG (TERKUNCI)' : '';
+    }
+  }
+}
+
+function saveProfile() {
+  let newName = document.getElementById('editProfileName').value.trim();
+  let newColor = document.getElementById('editProfileColor').value;
+  if(newName.length > 20) newName = newName.substring(0, 20);
+  state.userName = newName || 'User';
+  state.profileColor = newColor || THEMES[state.theme]['--accent'];
+
+  const profiles = getProfiles();
+  const p = profiles.find(x => x.id === currentProfileId);
+
+  const oldPass = document.getElementById('editProfileOldPass').value;
+  const newPass = document.getElementById('editProfilePass').value;
+  const newPass2 = document.getElementById('editProfilePass2').value;
+
+  if (newPass || newPass2 || oldPass) {
+    if (p && p.passHash) {
+      if (!oldPass) { alert('Harap masukkan password saat ini (lama) untuk mengganti password.'); return; }
+      if (simpleHash(oldPass) !== p.passHash) { alert('Password lama salah.'); return; }
+    }
+    if (newPass.length < 4 || newPass.length > 8) { alert('Password baru harus 4-8 karakter.'); return; }
+    if (newPass !== newPass2) { alert('Konfirmasi password baru tidak cocok.'); return; }
+    if (p) p.passHash = simpleHash(newPass);
+  }
+
+  // Update recovery options if filled
+  if (p) {
+    p.name = state.userName;
+    p.color = state.profileColor;
+
+    if (editProfileRecoveryType === 'question') {
+      const q = document.getElementById('editRecoveryQuestion').value;
+      const ans = document.getElementById('editRecoveryAnswer').value.trim();
+      p.recoveryType = 'question';
+      p.recoveryQuestion = q;
+      if (ans) {
+        p.recoveryHash = simpleHash(ans.toLowerCase());
+      }
+    } else if (editProfileRecoveryType === 'pin') {
+      p.recoveryType = 'pin';
+      if (editGeneratedPin) {
+        p.recoveryHash = simpleHash(editGeneratedPin.toUpperCase());
+      }
+    }
+  }
+
+  saveProfiles(profiles);
+  toggleProfileModal(false);
+  renderUserProfile();
+  saveState();
+  showToast('Perubahan profil berhasil disimpan.');
+}
+
+function renderUserProfile() {
+  document.getElementById('userProfileDisplay').innerText = `${state.userName}`;
+  document.getElementById('userNameSpan').innerText = `${state.userName}`;
+  document.documentElement.style.setProperty('--profile-color', state.profileColor || 'var(--accent)');
+}
+
+function calc(row){
+  const buy = parseFloat(row['Harga Beli'])||0;
+  const lot = parseFloat(row['Lot'])||0;
+  const sell = parseFloat(row['Harga Jual'])||0;
+  const nilaiBeli = buy * lot * 100;
+  
+  let fb = row['Fee Beli'] !== undefined && row['Fee Beli'] !== '' ? parseFloat(row['Fee Beli']) : nilaiBeli * (state.feeBeliPct / 100);
+  const modal = nilaiBeli + fb;
+
+  const nilaiJual = sell * lot * 100;
+  let fj = row['Fee Jual'] !== undefined && row['Fee Jual'] !== '' ? parseFloat(row['Fee Jual']) : nilaiJual * (state.feeJualPct / 100);
+
+  let pl = 0; let plp = 0; let status = 'Open';
+
+  if(row['Harga Jual'] && lot > 0) {
+    pl = nilaiJual - fb - fj - nilaiBeli;
+    plp = modal ? (pl/modal)*100 : 0;
+    status = pl>0 ? 'Profit' : (pl<0 ? 'Loss' : 'Break Even');
+  } else if (modal > 0) {
+    status = 'Open';
+  }
+  
+  const bulan = row['Tgl Exit'] ? String(row['Tgl Exit']).slice(0,7) : (row['Tgl Entry'] ? String(row['Tgl Entry']).slice(0,7) : '');
+
+  return {
+    'Nilai Beli (Rp)': nilaiBeli, 'Modal (Rp)': modal, 'Nilai Jual (Rp)': nilaiJual,
+    'P/L Bersih (Rp)': pl, 'P/L (%)': plp, 'Status': status, 'Bulan': bulan,
+    'calcFeeBeli': fb, 'calcFeeJual': fj
+  };
+}
+
+function formatIDR(val) { return 'Rp ' + Math.round(val || 0).toLocaleString('id-ID'); }
+
+function render(){
+  if(!state || !currentProfileId) return;
+  renderUserProfile();
+  renderStats();
+  renderJournal();
+  renderPortfolio();
+  drawGrowthChart();
+  saveState();
+}
+
+function formatRibuan(input) {
+  let val = input.value.replace(/\D/g, '');
+  if(val !== '') input.value = parseInt(val, 10).toLocaleString('id-ID');
+  else input.value = '';
+}
+
+function updateModalAwalText(val) {
+  let cleanVal = val.replace(/\D/g, '');
+  state.modalAwal = parseFloat(cleanVal) || 0;
+  render();
+}
+
+// Handler realtime untuk input Base Capital.
+// Dipanggil pada setiap keystroke (oninput) alih-alih menunggu blur (onchange),
+// dan TIDAK memanggil render() penuh (yang menghancurkan & membangun ulang <input>
+// setiap kali sehingga fokus & isi ketikan yang belum tersimpan bisa "kembali"
+// ke nilai lama). Sebagai gantinya kita: format tampilan, simpan cursor,
+// update state, render ulang bagian yang bergantung pada modalAwal, lalu
+// kembalikan fokus & posisi cursor ke input yang sama.
+function handleBaseCapitalInput(input) {
+  const cursorPos = input.selectionStart;
+  const prevLength = input.value.length;
+
+  formatRibuan(input);
+
+  const newLength = input.value.length;
+  const newCursorPos = Math.max(0, cursorPos + (newLength - prevLength));
+
+  let cleanVal = input.value.replace(/\D/g, '');
+  state.modalAwal = parseFloat(cleanVal) || 0;
+
+  // Update realtime tanpa merender ulang seluruh kartu stats dari nol
+  renderStats();
+  renderPortfolio();
+  drawGrowthChart();
+  saveState();
+
+  // Kembalikan fokus & posisi kursor karena renderStats() membangun ulang DOM input ini
+  const el = document.getElementById('baseCapitalInput');
+  if (el) {
+    el.focus();
+    el.setSelectionRange(newCursorPos, newCursorPos);
+  }
+}
+
+function renderStats(){
+  const rows = state.rows.map(r => ({...r, ...calc(r)}));
+  const closed = rows.filter(r => r.Status === 'Profit' || r.Status === 'Loss' || r.Status === 'Break Even');
+  const winRate = closed.length > 0 ? (rows.filter(r=>r.Status==='Profit').length / closed.length * 100) : 0;
+  
+  const realizedPL = closed.reduce((a, r) => a + r['P/L Bersih (Rp)'], 0);
+  
+  let totalModalAktif = 0;
+  rows.forEach(r => {
+    if (r.Status === 'Open' && r['Kode Saham']) totalModalAktif += r['Modal (Rp)'] || 0;
+  });
+  
+  const sisaCash = (state.modalAwal + realizedPL) - totalModalAktif;
+  
+  // Penyesuaian warna teks cerdas agar tetap terlihat kontras di setiap background tema
+  const colorCap = state.theme === 'earthy' ? '#ffffff' : (state.theme === 'neon' ? '#09090b' : '#18191b');
+  const colorCash = state.theme === 'earthy' ? '#2d312e' : (state.theme === 'neon' ? '#09090b' : '#18191b');
+  const textColor = state.theme === 'neon' ? '#09090b' : (state.theme === 'earthy' ? '#2d312e' : '#18191b');
+
+  let statsHTML = `
+    <div class="stat" style="background: var(--accent);">
+      <div class="label" style="color: ${colorCap};">Base Capital</div>
+      <div style="display:flex; align-items:center; justify-content:center; gap: 4px; margin-top:6px;">
+        <span style="color:${colorCap}; font-weight:700; font-size:26px; letter-spacing:-1px;">Rp</span>
+        <input type="text" id="baseCapitalInput" style="margin-top:0; width:75%; background: transparent; border:none; color: ${colorCap}; border-radius:0; outline:none; font-size: 26px; font-weight: 700; letter-spacing: -1px; text-align: center;" value="${state.modalAwal.toLocaleString('id-ID')}" oninput="handleBaseCapitalInput(this)">
+      </div>
+    </div>
+    <div class="stat" style="background: var(--accent-mint);">
+      <div class="label" style="color: ${colorCash};">Available Cash</div>
+      <div class="value" style="color: ${colorCash};">${formatIDR(sisaCash)}</div>
+    </div>
+    <div class="stat" style="background: var(--accent-green);">
+      <div class="label" style="color: ${textColor};">Completed Trades</div>
+      <div class="value" style="color: ${textColor};">${closed.length}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Win Rate</div>
+      <div class="value">${winRate.toFixed(1)}%</div>
+    </div>
+    <div class="stat">
+      <div class="label">Realized P/L</div>
+      <div class="value ${realizedPL >= 0 ? 'text-profit' : 'text-loss'}">${formatIDR(realizedPL)}</div>
+    </div>
+  `;
+  document.getElementById('stats').innerHTML = statsHTML;
+}
+
+function updateMarketPrice(ticker, val) {
+  state.marketPrices[ticker] = parseFloat(val) || 0;
+  render();
+}
+
+function renderPortfolio(){
+  const portfolioData = {};
+  let totalModalAktif = 0;
+  let totalUnrealized = 0;
+
+  state.rows.forEach(r => {
+    const c = calc(r);
+    if(c.Status === 'Open' && r['Kode Saham']){
+      const t = r['Kode Saham'];
+      const lot = parseFloat(r['Lot'])||0;
+      const modal = c['Modal (Rp)']||0;
+      const nilaiBeli = c['Nilai Beli (Rp)']||0;
+      
+      if(!portfolioData[t]) portfolioData[t] = { ticker: t, lot:0, modal:0, nilaiBeli:0 };
+      portfolioData[t].lot += lot;
+      portfolioData[t].modal += modal;
+      portfolioData[t].nilaiBeli += nilaiBeli;
+      totalModalAktif += modal;
+    }
+  });
+
+  const tbody = document.getElementById('portfolioTableBody');
+  tbody.innerHTML = '';
+  const chartData = [];
+
+  Object.values(portfolioData).forEach(p => {
+    if(p.lot <= 0) return;
+    const avgPrice = p.nilaiBeli / (p.lot * 100);
+    const mPrice = state.marketPrices[p.ticker] || avgPrice; 
+    
+    const grossValue = mPrice * p.lot * 100;
+    const estFeeJual = grossValue * (state.feeJualPct / 100);
+    const unrealized = grossValue - estFeeJual - p.modal;
+    const unrealizedPct = (unrealized / p.modal) * 100;
+    
+    totalUnrealized += unrealized;
+    chartData.push({ label: p.ticker, value: p.modal });
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="font-weight:bold; color:var(--accent);">${escapeHtml(p.ticker)}</td>
+      <td>${p.lot.toLocaleString('id-ID')}</td>
+      <td>${formatIDR(avgPrice)}</td>
+      <td>${formatIDR(p.modal)}</td>
+      <td><input type="number" class="cell" style="width:100px; padding:6px;" placeholder="Price..." value="${state.marketPrices[p.ticker] || ''}" onchange="updateMarketPrice('${p.ticker}', this.value)"></td>
+      <td class="${unrealized >= 0 ? 'text-profit' : 'text-loss'} font-bold">${formatIDR(unrealized)}</td>
+      <td class="${unrealized >= 0 ? 'text-profit' : 'text-loss'} font-bold">${unrealizedPct.toFixed(2)}%</td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  const realizedPL = state.rows.reduce((sum, r) => {
+    const c = calc(r);
+    return (c.Status === 'Profit' || c.Status === 'Loss') ? sum + c['P/L Bersih (Rp)'] : sum;
+  }, 0);
+
+  const ekuitasSekarang = state.modalAwal + realizedPL + totalUnrealized;
+
+  if(chartData.length === 0){
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 20px; color: var(--text-muted);">Tidak ada posisi saham yang terbuka.</td></tr>';
+  } else {
+    tbody.innerHTML += `
+      <tr class="summary-row">
+        <td colspan="3" style="text-align:right;">TOTAL MODAL AKTIF</td>
+        <td colspan="4">${formatIDR(totalModalAktif)}</td>
+      </tr>
+      <tr class="summary-row">
+        <td colspan="5" style="text-align:right;">TOTAL UNREALIZED P/L</td>
+        <td colspan="2" class="${totalUnrealized >= 0 ? 'text-profit' : 'text-loss'}">${formatIDR(totalUnrealized)}</td>
+      </tr>
+      <tr class="summary-row">
+        <td colspan="5" style="text-align:right;">TOTAL REALIZED P/L (Histori)</td>
+        <td colspan="2" class="${realizedPL >= 0 ? 'text-profit' : 'text-loss'}">${formatIDR(realizedPL)}</td>
+      </tr>
+      <tr class="summary-row">
+        <td colspan="5" style="text-align:right; color:var(--text-main);">ESTIMASI TOTAL EKUITAS</td>
+        <td colspan="2" style="color:var(--text-main); font-size:15px;">${formatIDR(ekuitasSekarang)}</td>
+      </tr>
+    `;
+  }
+
+  const cash = (state.modalAwal + realizedPL) - totalModalAktif;
+  if (cash > 0) chartData.push({ label: 'CASH', value: cash });
+  
+  drawPieChart('portfolioChart', chartData);
+}
+
+// ================= GRAFIK =================
+function drawGrowthChart() {
+  const canvas = document.getElementById('growthChart');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const tMain = THEMES[state.theme];
+  const colorMuted = tMain['--text-muted'];
+  const colorBorder = tMain['--border-color'];
+  const colorProfit = tMain['--profit'];
+  const colorLoss = tMain['--loss'];
+
+  const monthlyPL = {};
+  state.rows.forEach(r => {
+    const c = calc(r);
+    if ((c.Status === 'Profit' || c.Status === 'Loss' || c.Status === 'Break Even') && c.Bulan) {
+      if(!monthlyPL[c.Bulan]) monthlyPL[c.Bulan] = 0;
+      monthlyPL[c.Bulan] += c['P/L Bersih (Rp)'];
+    }
+  });
+
+  const months = Object.keys(monthlyPL).sort();
+  if(months.length === 0) {
+    ctx.fillStyle = colorMuted; ctx.font = '13px "DM Sans", Inter'; ctx.textAlign = 'center';
+    ctx.fillText('Belum ada histori trade terselesaikan.', canvas.width/2, canvas.height/2);
+    return;
+  }
+
+  let currentCap = state.modalAwal;
+  const chartData = [];
+  months.forEach(m => {
+    currentCap += monthlyPL[m];
+    chartData.push({ label: m, value: currentCap, pl: monthlyPL[m] });
+  });
+
+  let minVal = Math.min(state.modalAwal, ...chartData.map(d => d.value));
+  let maxVal = Math.max(state.modalAwal, ...chartData.map(d => d.value));
+  const diff = maxVal - minVal || state.modalAwal * 0.1; 
+  minVal -= diff * 0.1; maxVal += diff * 0.1;
+
+  const paddingLeft = 70; const paddingBottom = 40; const paddingTop = 20; const paddingRight = 20;
+  const w = canvas.width - paddingLeft - paddingRight;
+  const h = canvas.height - paddingBottom - paddingTop;
+
+  ctx.beginPath();
+  ctx.strokeStyle = colorBorder; ctx.lineWidth = 1;
+  ctx.moveTo(paddingLeft, paddingTop); ctx.lineTo(paddingLeft, canvas.height - paddingBottom);
+  ctx.lineTo(canvas.width - paddingRight, canvas.height - paddingBottom);
+  ctx.stroke();
+
+  const barWidth = Math.min(40, w / chartData.length - 10);
+  chartData.forEach((d, i) => {
+    const x = paddingLeft + 10 + i * (w / chartData.length) + ((w/chartData.length - barWidth)/2);
+    const yRatio = (d.value - minVal) / (maxVal - minVal);
+    const barHeight = yRatio * h;
+    const y = canvas.height - paddingBottom - barHeight;
+
+    ctx.fillStyle = d.pl >= 0 ? colorProfit : colorLoss;
+    ctx.fillRect(x, y, barWidth, barHeight);
+
+    ctx.fillStyle = colorMuted; ctx.font = '11px "DM Sans", Inter'; ctx.textAlign = 'center';
+    ctx.fillText(d.label, x + barWidth/2, canvas.height - paddingBottom + 15);
+  });
+
+  ctx.fillStyle = colorMuted; ctx.textAlign = 'right';
+  ctx.fillText(formatIDR(maxVal), paddingLeft - 10, paddingTop + 5);
+  ctx.fillText(formatIDR(minVal), paddingLeft - 10, canvas.height - paddingBottom);
+}
+
+function drawPieChart(canvasId, data){
+  const canvas = document.getElementById(canvasId);
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if(data.length === 0) return;
+  const total = data.reduce((s, d) => s + d.value, 0);
+  if(total <= 0) return;
+
+  const neonColors = ['#cbfb45', '#a5f3fc', '#fca5a5', '#fde047', '#c084fc', '#6ee7b7'];
+  const yellowColors = ['#e7ce71', '#addbbb', '#c7e2b7', '#e67575', '#a498dc', '#83b8d1'];
+  const earthyColors = ['#789382', '#e6ece8', '#d9776c', '#e2d3a3', '#8590a3', '#b4c9b9'];
+  
+  let colors = neonColors;
+  if(state.theme === 'yellow') colors = yellowColors;
+  if(state.theme === 'earthy') colors = earthyColors;
+  
+  const cashColor = state.theme === 'neon' ? '#27272a' : (state.theme === 'yellow' ? '#313338' : '#e2e0d8');
+  const strokeColor = state.theme === 'neon' ? '#1c1c1f' : (state.theme === 'yellow' ? '#222327' : '#ffffff');
+  const fontColor = state.theme === 'earthy' ? '#2d312e' : (state.theme === 'neon' ? '#ffffff' : '#f5f5f5');
+
+  let startAngle = 0;
+  const cx = canvas.width / 2 - 50; const cy = canvas.height / 2;
+  const radius = Math.min(cx, cy) - 20;
+
+  data.forEach((d, i) => {
+    const sliceAngle = (d.value / total) * 2 * Math.PI;
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, radius, startAngle, startAngle + sliceAngle);
+    ctx.closePath();
+    ctx.fillStyle = d.label === 'CASH' ? cashColor : colors[i % colors.length];
+    ctx.fill(); ctx.strokeStyle = strokeColor; ctx.lineWidth = 4; ctx.stroke();
+    startAngle += sliceAngle;
+  });
+
+  let lx = canvas.width - 110; let ly = 30;
+  ctx.textAlign = 'left'; ctx.font = '12px "DM Sans", Inter';
+  data.forEach((d, i) => {
+    ctx.fillStyle = d.label === 'CASH' ? cashColor : colors[i % colors.length];
+    ctx.fillRect(lx, ly, 12, 12);
+    ctx.fillStyle = fontColor;
+    const percent = ((d.value / total) * 100).toFixed(1);
+    ctx.fillText(`${d.label} (${percent}%)`, lx + 20, ly + 10);
+    ly += 20;
+  });
+}
+
+function getColClass(h) {
+  if(h === 'No') return 'col-no'; if(h === 'Kode Saham') return 'col-kode';
+  if(h === 'P/L Bersih (Rp)') return 'col-plbersih'; if(h === 'Strategi/Setup') return 'col-strategi';
+  if(['Modal (Rp)','Nilai Beli (Rp)','Nilai Jual (Rp)'].includes(h)) return 'col-modal';
+  if(h.includes('Alasan')) return 'col-alasan'; return 'col-standard';
+}
+
+function renderJournal(){
+  const table = document.getElementById('journalTable');
+  table.innerHTML = '';
+  const thead = document.createElement('thead');
+  thead.innerHTML = '<tr>' + JOURNAL_HEADERS.map(h => `<th class="${getColClass(h)}">${h}</th>`).join('') + '<th class="col-aksi">Aksi</th></tr>';
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  state.rows.forEach((row, idx) => {
+    const c = calc(row);
+    const tr = document.createElement('tr');
+
+    JOURNAL_HEADERS.forEach(h => {
+      const td = document.createElement('td');
+      td.className = getColClass(h);
+      const val = (h in c) ? c[h] : (row[h]||'');
+
+      if(['No','Nilai Beli (Rp)','Modal (Rp)','Nilai Jual (Rp)','P/L Bersih (Rp)','P/L (%)','Bulan'].includes(h)){
+        td.innerHTML = `<input class="cell auto" readonly value="${escapeAttr(h==='No'?idx+1:formatVal(h,val))}">`;
+      } else if (h === 'Status') {
+        const tCls = val === 'Profit' ? 'status-profit' : (val === 'Loss' ? 'status-loss' : 'status-open');
+        td.innerHTML = `<span class="${tCls}" style="display:block; text-align:center;">${val}</span>`;
+      } else if (h === 'Fee Beli' || h === 'Fee Jual') {
+        const raw = row[h] !== undefined ? row[h] : '';
+        const def = h === 'Fee Beli' ? c['calcFeeBeli'] : c['calcFeeJual'];
+        td.innerHTML = `<input type="number" class="cell" step="any" placeholder="${Math.round(def)}" value="${escapeAttr(raw)}" onchange="updateRow(${idx},'${h}',this.value)">`;
+      } else if(['Kode Saham','Sektor','Strategi/Setup','Psikologi Saat Entry','Rating Trade'].includes(h)) {
+        const key = h.split(' ')[0] === 'Strategi/Setup' ? 'Strategi' : (h.split(' ')[0]==='Psikologi'?'Psikologi': (h.split(' ')[0]==='Rating'?'Rating':h));
+        td.innerHTML = `<select class="cell" onchange="updateRow(${idx},'${h}',this.value)"><option value="">-</option>` +
+          (state.masters[key]||[]).map(v => `<option ${String(row[h]||'')===String(v)?'selected':''}>${escapeHtml(v)}</option>`).join('') + `</select>`;
+      } else if(h.includes('Alasan')) {
+        td.innerHTML = `<textarea class="cell" placeholder="..." onchange="updateRow(${idx},'${h}',this.value)">${escapeHtml(row[h]||'')}</textarea>`;
+      } else if(h.includes('Tgl')) {
+        td.innerHTML = `<input type="date" class="cell" value="${escapeAttr(row[h]||'')}" onchange="updateRow(${idx},'${h}',this.value)">`;
+      } else {
+        td.innerHTML = `<input type="number" class="cell" value="${escapeAttr(row[h]||'')}" onchange="updateRow(${idx},'${h}',this.value)">`;
+      }
+      tr.appendChild(td);
+    });
+
+    const tdAksi = document.createElement('td');
+    tdAksi.className = 'col-aksi';
+    tdAksi.innerHTML = `<button class="danger" style="padding:6px 12px; font-size: 12px;" onclick="removeRow(${idx})">Hapus</button>`;
+    tr.appendChild(tdAksi);
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+}
+
+function formatVal(h, v) {
+  if(['Modal (Rp)','Nilai Beli (Rp)','Nilai Jual (Rp)','P/L Bersih (Rp)'].includes(h)) return formatIDR(v);
+  if(h === 'P/L (%)') return (v||0).toFixed(2)+'%';
+  return v ?? '';
+}
+
+function updateRow(i, k, v) { state.rows[i][k] = v; render(); }
+function addRow() { state.rows.push(blankRow()); render(); }
+function removeRow(i) {
+  if(confirm('Hapus baris ini?')) {
+    state.rows.splice(i, 1);
+    if(!state.rows.length) state.rows.push(blankRow());
+    render();
+  }
+}
+
+function renderMasters() {
+  const c = document.getElementById('masters');
+  c.innerHTML = '';
+  masterOrder.forEach(k => {
+    const box = document.createElement('div'); box.className = 'listbox';
+    box.innerHTML = `<h3 style="color:var(--text-main); border-bottom:1px solid var(--border-color); padding-bottom:8px;">${k}</h3>`;
+    (state.masters[k]||[]).forEach((v, i) => {
+      box.innerHTML += `<div class="list-item"><input value="${escapeAttr(v)}" onchange="updateMaster('${k}',${i},this.value)"><button class="danger" style="padding:4px 10px;" onclick="removeMaster('${k}',${i})">×</button></div>`;
+    });
+    box.innerHTML += `<div class="list-item"><input style="padding:6px;" placeholder="Add item..." onkeydown="if(event.key==='Enter'){addInline('${k}',this.value);this.value=''}"><button class="success" style="padding:4px 10px;" onclick="addInline('${k}',this.previousElementSibling.value);this.previousElementSibling.value=''">+</button></div>`;
+    c.appendChild(box);
+  });
+  document.getElementById('newMasterType').innerHTML = masterOrder.map(k => `<option>${k}</option>`).join('');
+}
+function updateMaster(k, i, v) { state.masters[k][i] = v; saveState(); }
+function removeMaster(k, i) { state.masters[k].splice(i, 1); renderMasters(); saveState(); render(); }
+function addInline(k, v) {
+  if(!v.trim()) return;
+  if(!state.masters[k].includes(v.trim())) state.masters[k].push(v.trim());
+  renderMasters(); saveState(); render();
+}
+function addMasterValue() {
+  addInline(document.getElementById('newMasterType').value, document.getElementById('newMasterValue').value);
+  document.getElementById('newMasterValue').value = '';
+}
+
+function exportJson() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], {type: 'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'jurnal_trading_data.json'; a.click();
+}
+function importFile(ev) {
+  const f = ev.target.files[0]; if(!f) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      state = JSON.parse(e.target.result);
+      const profiles = getProfiles();
+      const p = profiles.find(x => x.id === currentProfileId);
+      if (p) {
+        if (state.userName) p.name = state.userName;
+        if (state.profileColor) p.color = state.profileColor;
+        saveProfiles(profiles);
+      }
+      applyTheme(); render(); alert('Impor berhasil!');
+    }
+    catch(err) { alert('Format file tidak valid!'); }
+  };
+  reader.readAsText(f); ev.target.value = '';
+}
+function downloadXlsx() {
+  const html = `<html><head><meta charset="utf-8"></head><body><table border="1">
+    <tr>${JOURNAL_HEADERS.map(h => `<th>${h}</th>`).join('')}</tr>
+    ${state.rows.map((r, i) => { const c = calc(r); return '<tr>'+JOURNAL_HEADERS.map(h => `<td>${escapeHtml(formatVal(h, h in c ? c[h] : (h==='No'?i+1:r[h]||'')))}</td>`).join('')+'</tr>'; }).join('')}
+  </table></body></html>`;
+  const blob = new Blob([html], {type: 'application/vnd.ms-excel'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'jurnal_trading.xls'; a.click();
+}
+function resetAll() {
+  if(confirm('Reset semua data pada profil ini? (Profil lain tidak terpengaruh)')) {
+    localStorage.removeItem(dataKey(currentProfileId));
+    const p = getProfiles().find(x => x.id === currentProfileId);
+    state = makeDefaultState(p ? p.name : 'User', p ? p.color : '#cbfb45');
+    applyTheme(); render();
+  }
+}
+
+function escapeHtml(s) { return String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'); }
+function escapeAttr(s) { return escapeHtml(s).replaceAll("'",'&#39;'); }
+
+// ================= INIT APLIKASI (AUTH GATE) =================
+(function initApp(){
+  migrateLegacyIfNeeded();
+  const savedId = sessionStorage.getItem(SESSION_KEY);
+  const profiles = getProfiles();
+  if (savedId && profiles.find(p => p.id === savedId)) {
+    loginToProfile(savedId);
+  } else {
+    document.getElementById('appContainer').style.display = 'none';
+    document.getElementById('authOverlay').style.display = 'flex';
+    renderAuthProfileList();
+  }
+})();
+</script>
+</body>
+</html>

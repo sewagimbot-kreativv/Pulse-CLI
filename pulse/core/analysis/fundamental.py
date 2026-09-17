@@ -295,3 +295,74 @@ class FundamentalAnalyzer:
             })
 
         return summary
+
+
+def get_valuation_archetype(ticker: str, sector: str = "") -> dict[str, str]:
+    """
+    Menentukan arketipe valuasi emiten (PBV vs PER Centric) berdasarkan industri & struktur asetnya.
+    Standar Institusional:
+    - PBV-Centric: Bank, Multifinance, Asuransi, Properti, Industri Berat, Shipping, Hotel, Mining, REIT.
+    - PER-Centric: Consumer, Food & Beverage, Farmasi, Teknologi, Telekomunikasi, Ritel, Layanan Kesehatan.
+    """
+    t = ticker.upper().strip()
+    s = (sector or "").lower()
+
+    # Known ticker mapping overrides
+    PBV_TICKERS = {
+        # Banks & Financials
+        "BBCA", "BBRI", "BMRI", "BBNI", "BRIS", "BBTN", "BDMN", "BNGA", "PNBN", "NISP", "MEGA", "ARTO", "BTPN",
+        # Mining, Energy & Oil
+        "ADRO", "PTBA", "ITMG", "ANTM", "INCO", "MDKA", "TINS", "MEDC", "ENRG", "ELSA", "PGAS", "AKRA", "BUMI", "BRMS", "MBMA", "CUAN", "AMMN",
+        # Petrochem & Industrial Heavy
+        "BRPT", "TPIA", "INKP", "TKIM", "SMGR", "INTP", "ASII", "UNTR", "HEXA", "KBLI",
+        # Property & Real Estate
+        "CTRA", "BSDE", "PWON", "SMRA", "ASRI", "LPKR", "DILD", "PANI",
+        # Shipping & Logistics
+        "SMDR", "TMAS", "HATM", "BIRD", "IPCM", "HAIS", "PSSI",
+        # Hotel & Construction
+        "PANR", "SHID", "WIKA", "ADHI", "PTPP", "TOTL",
+    }
+
+    PER_TICKERS = {
+        # Consumer & F&B
+        "ICBP", "INDF", "MYOR", "UNVR", "CMRY", "ROTI", "ULTJ", "CLEO", "HMSP", "GGRM", "WIIM",
+        # Pharma & Healthcare
+        "KLBF", "KAEF", "IRRA", "SIDO", "MIKA", "SILO", "HEAL", "PRDA",
+        # Tech & Digital
+        "GOTO", "BUKA", "EMTK", "SCMA", "MTDL", "BELI", "DNET",
+        # Telco & Tower
+        "TLKM", "ISAT", "EXCL", "TOWR", "TBIG", "MTEL",
+        # Retail
+        "ACES", "MAPI", "MAPA", "AMRT", "MIDI", "RALS", "LPPF", "ERAA",
+    }
+
+    if t in PBV_TICKERS:
+        is_pbv = True
+    elif t in PER_TICKERS:
+        is_pbv = False
+    else:
+        # Check keyword in sector/subsector
+        pbv_keywords = [
+            "bank", "financial", "finance", "insurance", "asuransi", "propert", "real estate",
+            "mine", "mining", "tambang", "coal", "oil", "gas", "energi", "energy",
+            "shipping", "pelayaran", "transport", "logistik", "industrial", "semen", "cement",
+            "metal", "mineral", "hotel", "reit", "infrastructure", "infrastruktur", "konstruksi"
+        ]
+        is_pbv = any(k in s for k in pbv_keywords)
+
+    if is_pbv:
+        return {
+            "archetype": "ASSET_DRIVEN",
+            "primary_metric": "PBV",
+            "secondary_metric": "PER",
+            "focus_formula": "PBV + ROE / NAV / Cycle",
+            "reason": "Nilai buku aset, cadangan komoditas/land bank, dan neraca modal adalah inti bisnis emiten.",
+        }
+    else:
+        return {
+            "archetype": "EARNINGS_DRIVEN",
+            "primary_metric": "PER",
+            "secondary_metric": "PBV",
+            "focus_formula": "PER + ROE / EV-EBITDA / FCF",
+            "reason": "Daya menghasilkan laba (earning power), kekuatan brand, dan perputaran kas lebih menentukan daripada aset fisik.",
+        }

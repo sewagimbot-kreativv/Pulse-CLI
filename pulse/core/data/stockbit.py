@@ -48,20 +48,42 @@ class StockbitClient:
         self._token: str | None = None
         self._token_loaded_at: float | None = None
 
+    @staticmethod
+    def clean_and_repair_token(token: str | None) -> str | None:
+        """Sanitize token, trim whitespace, and repair truncated RS256 signature if needed."""
+        if not token:
+            return None
+        token = token.strip().replace("\r", "").replace("\n", "")
+        if not token.startswith("eyJ"):
+            return token
+
+        parts = token.split(".")
+        if len(parts) == 3:
+            sig = parts[2]
+            # RS256 2048-bit signature in base64url has 342 characters (341 characters indicates 1 missing character)
+            if len(sig) == 341:
+                log.info("Detected truncated JWT signature (341 chars). Auto-repairing by appending 'w'.")
+                token = f"{parts[0]}.{parts[1]}.{sig}w"
+        return token
+
     def _load_token(self) -> str | None:
         """Load access token from environment variable or secrets file.
 
         Priority:
-        1. STOCKBIT_TOKEN environment variable (recommended)
+        1. STOCKBIT_TOKEN environment variable (if valid/not expired)
         2. secrets.json file
         """
         # Priority 1: Environment variable
-        env_token = os.getenv("STOCKBIT_TOKEN")
+        env_token = self.clean_and_repair_token(os.getenv("STOCKBIT_TOKEN"))
         if env_token:
-            log.debug("Using token from STOCKBIT_TOKEN environment variable")
-            self._token = env_token
-            self._token_loaded_at = time.time()
-            return self._token
+            expiry = self.get_token_expiry(env_token)
+            if expiry is None or expiry > datetime.now():
+                log.debug("Using valid token from STOCKBIT_TOKEN environment variable")
+                self._token = env_token
+                self._token_loaded_at = time.time()
+                return self._token
+            else:
+                log.warning(f"STOCKBIT_TOKEN env variable is expired (expired at {expiry}). Checking secrets file...")
 
         # Priority 2: Secrets file
         if not self.secrets_file.exists():
@@ -71,10 +93,20 @@ class StockbitClient:
         try:
             with open(self.secrets_file) as f:
                 data = json.load(f)
-                self._token = data.get("access_token")
-                self._token_loaded_at = data.get("updated_at")
-                log.debug(f"Using token from {self.secrets_file}")
-                return self._token
+                file_token = self.clean_and_repair_token(data.get("access_token"))
+                if file_token:
+                    expiry = self.get_token_expiry(file_token)
+                    if expiry is None or expiry > datetime.now():
+                        self._token = file_token
+                        self._token_loaded_at = data.get("updated_at", time.time())
+                        os.environ["STOCKBIT_TOKEN"] = file_token
+                        log.debug(f"Using valid token from {self.secrets_file}")
+                        return self._token
+                    else:
+                        log.warning(f"Token in {self.secrets_file} is expired (expired at {expiry})")
+                        self._token = file_token
+                        return self._token
+                return None
         except Exception as e:
             log.error(f"Error loading token: {e}")
             return None
@@ -88,6 +120,7 @@ class StockbitClient:
 
         self._token = token
         self._token_loaded_at = time.time()
+        os.environ["STOCKBIT_TOKEN"] = token
         log.info(f"Token saved to {self.secrets_file}")
 
     def set_token(self, token: str, save: bool = True) -> bool:
@@ -100,10 +133,14 @@ class StockbitClient:
         Returns:
             True if token is valid and set successfully
         """
+        token = self.clean_and_repair_token(token)
         # Validate token format
         if not token or not token.startswith("eyJ"):
             log.error("Invalid token format. Token should be a JWT starting with 'eyJ'")
             return False
+
+        # Reset last status code on new token set
+        StockbitClient._last_status_code = 200
 
         # Check token expiry
         expiry = self.get_token_expiry(token)
@@ -113,6 +150,7 @@ class StockbitClient:
 
         self._token = token
         self._token_loaded_at = time.time()
+        os.environ["STOCKBIT_TOKEN"] = token
 
         if save:
             self._save_token(token)
@@ -181,7 +219,8 @@ class StockbitClient:
         source = "environment" if env_token and env_token == self._token else "file"
 
         expiry = self.get_token_expiry()
-        is_valid = expiry is None or expiry > datetime.now()
+        last_code = getattr(StockbitClient, "_last_status_code", 200)
+        is_valid = (expiry is None or expiry > datetime.now()) and last_code != 401
         hours_remaining = None
         if expiry:
             hours_remaining = (expiry - datetime.now()).total_seconds() / 3600
@@ -231,14 +270,36 @@ class StockbitClient:
             return AccDistType.NEUTRAL
 
     def _parse_broker_type(self, broker_code: str, raw_type: str | None = None) -> BrokerType:
-        """Determine broker type."""
+        """
+        Determine broker type.
+        Wajib akurat: Broker ritel massal seperti YP, BQ, KK, DR, RG, PD, XC, AZ, KI, XL
+        TIDAK boleh diklasifikasikan sebagai Asing/Smart Money, melainkan Ritel/Lokal.
+        Big Fund Asing murni: AK, BK, ZP, YU, AI, RX, KZ, CS, MS, BB, ML.
+        """
+        code = broker_code.upper().strip()
+        from pulse.utils.constants import MAJOR_BROKERS, BROKER_TYPES
+
+        # Jika ada di list eksplisit BIG FUND ASING
+        if code in MAJOR_BROKERS.get("FOREIGN_BIG", []):
+            return BrokerType.ASING
+
+        # Jika ada di list eksplisit RETAIL atau LOCAL
+        if code in MAJOR_BROKERS.get("RETAIL", []) or code in MAJOR_BROKERS.get("LOCAL_BIG", []):
+            return BrokerType.LOKAL
+
+        if code in BROKER_TYPES:
+            return BrokerType(BROKER_TYPES[code])
+
         if raw_type:
             if "asing" in raw_type.lower():
+                # Filter pengaman: jika bursa memberi label asing tapi aslinya sekuritas ritel / lokal market maker
+                if code in ("YP", "BQ", "KK", "DR", "RG", "AZ", "XA", "HD", "AG", "CP", "DU", "GI"):
+                    return BrokerType.LOKAL
                 return BrokerType.ASING
             elif "lokal" in raw_type.lower():
                 return BrokerType.LOKAL
 
-        return BrokerType(BROKER_TYPES.get(broker_code, "Unknown"))
+        return BrokerType.UNKNOWN
 
     def _clean_number(self, value: Any) -> float:
         """Clean and convert number from API response."""
@@ -276,7 +337,7 @@ class StockbitClient:
 
         return BrokerTransaction(
             broker_code=broker_code,
-            broker_name=BROKER_CODES.get(broker_code),
+            broker_name=BROKER_CODES.get(broker_code) or f"{broker_code} Sekuritas",
             broker_type=self._parse_broker_type(broker_code, raw_type),
             buy_lot=buy_lot,
             buy_value=buy_value,
@@ -318,6 +379,8 @@ class StockbitClient:
         params = {
             "start_date": start_date,
             "end_date": end_date,
+            "from": start_date,
+            "to": end_date,
             "transaction_type": "TRANSACTION_TYPE_NET",
             "market_board": "MARKET_BOARD_REGULER",
             "investor_type": "INVESTOR_TYPE_ALL",
@@ -347,6 +410,90 @@ class StockbitClient:
         except Exception as e:
             log.error(f"Error fetching broker summary for {ticker}: {e}")
             return None
+
+    async def get_company_keystats(self, ticker: str) -> dict[str, Any]:
+        """
+        Fetch fundamental key stats and financial ratios for a stock from Stockbit.
+
+        Args:
+            ticker: Stock ticker (e.g. "ANTM")
+
+        Returns:
+            Dict containing key ratios (PE, PB, ROE, ROA, DER, Dividend Yield, Cashflow, Net Income, etc.)
+        """
+        if not self.is_authenticated:
+            return {}
+
+        ticker = ticker.upper().strip()
+        url = f"https://exodus.stockbit.com/keystats/{ticker}"
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.get(url, headers=self._get_headers())
+                StockbitClient._last_status_code = response.status_code
+
+                if response.status_code != 200:
+                    log.warning(f"Failed to fetch keystats for {ticker}: HTTP {response.status_code}")
+                    return {}
+
+                data = response.json()
+                keystats = {}
+                for group in data.get("data", {}).get("closure_fin_items_results", []):
+                    for item in group.get("fin_name_results", []):
+                        name = item.get("fitem_name")
+                        val = item.get("fitem_value")
+                        if name and val is not None:
+                            keystats[name] = val
+
+                return keystats
+        except Exception as e:
+            log.error(f"Error fetching keystats for {ticker}: {e}")
+            return {}
+
+    async def get_key_ratios(self, ticker: str) -> dict[str, Any]:
+        """
+        Fetch and parse clean key financial ratios for a stock from Stockbit.
+        """
+        raw = await self.get_company_keystats(ticker)
+        if not raw:
+            return {}
+
+        def _clean_float(val_str: str | None) -> float | None:
+            if not val_str or val_str in ["-", "N/A", "null"]:
+                return None
+            try:
+                cleaned = val_str.replace("%", "").replace(",", "").strip()
+                return float(cleaned)
+            except Exception:
+                return None
+
+        pe_ratio = _clean_float(raw.get("Current PE Ratio (TTM)")) or _clean_float(raw.get("Current PE Ratio (Annualised)"))
+        pb_ratio = _clean_float(raw.get("Current Price to Book Value"))
+        roe = _clean_float(raw.get("Return on Equity (TTM)"))
+        roa = _clean_float(raw.get("Return on Assets (TTM)"))
+        npm = _clean_float(raw.get("Net Profit Margin (Quarter)"))
+        der = _clean_float(raw.get("Debt to Equity Ratio (Quarter)"))
+        current_ratio = _clean_float(raw.get("Current Ratio (Quarter)"))
+        dividend_yield = _clean_float(raw.get("Dividend Yield"))
+        eps = _clean_float(raw.get("Current EPS (TTM)"))
+        bvps = _clean_float(raw.get("Current Book Value Per Share"))
+
+        return {
+            "pe_ratio": pe_ratio,
+            "pb_ratio": pb_ratio,
+            "roe": roe,
+            "roa": roa,
+            "npm": npm,
+            "debt_to_equity": der,
+            "current_ratio": current_ratio,
+            "dividend_yield": dividend_yield,
+            "eps": eps,
+            "bvps": bvps,
+            "cash_from_ops": raw.get("Cash From Operations (TTM)"),
+            "net_income_ttm": raw.get("Net Income (TTM)"),
+            "revenue_ttm": raw.get("Revenue (TTM)"),
+            "raw_keystats": raw,
+        }
 
     def _parse_broker_summary(self, ticker: str, data: dict[str, Any]) -> BrokerSummary | None:
         """Parse raw API response into BrokerSummary."""
@@ -386,13 +533,21 @@ class StockbitClient:
                 )
 
             # Calculate foreign flow
-            foreign_net_buy = sum(
-                b.net_value for b in top_buyers if b.broker_type == BrokerType.ASING
-            ) - sum(b.net_value for b in top_sellers if b.broker_type == BrokerType.ASING)
+            foreign_buy_val = sum(
+                b.buy_value for b in top_buyers if b.broker_type == BrokerType.ASING
+            )
+            foreign_sell_val = sum(
+                s.sell_value for s in top_sellers if s.broker_type == BrokerType.ASING
+            )
+            foreign_net_buy = foreign_buy_val - foreign_sell_val
 
-            foreign_net_lot = sum(
-                b.net_lot for b in top_buyers if b.broker_type == BrokerType.ASING
-            ) - sum(abs(b.net_lot) for b in top_sellers if b.broker_type == BrokerType.ASING)
+            foreign_buy_lot = sum(
+                b.buy_lot for b in top_buyers if b.broker_type == BrokerType.ASING
+            )
+            foreign_sell_lot = sum(
+                s.sell_lot for s in top_sellers if s.broker_type == BrokerType.ASING
+            )
+            foreign_net_lot = foreign_buy_lot - foreign_sell_lot
 
             # Calculate totals
             total_buy = sum(b.buy_value for b in top_buyers)
@@ -495,6 +650,8 @@ class StockbitClient:
                 params = {
                     "start_date": date_str,
                     "end_date": date_str,
+                    "from": date_str,
+                    "to": date_str,
                     "transaction_type": "TRANSACTION_TYPE_NET",
                     "market_board": "MARKET_BOARD_REGULER",
                     "investor_type": "INVESTOR_TYPE_ALL",

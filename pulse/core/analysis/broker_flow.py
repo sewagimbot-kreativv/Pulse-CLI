@@ -67,6 +67,23 @@ class BrokerFlowAnalyzer:
         if summary.bandar:
             analysis["bandar_activity"] = self._analyze_bandar(summary)
 
+        # Bandar Avg Cost & CR3 calculation via BandarmologyAnalyzer
+        try:
+            from pulse.core.analysis.bandarmology.bandarmology import BandarmologyAnalyzer, TradeData
+            analyzer = BandarmologyAnalyzer()
+            trade_data = TradeData.from_broker_summary(summary)
+            b_avg = analyzer.calculate_bandar_avg_cost(trade_data)
+            cr3 = analyzer.calculate_concentration_ratio(trade_data)
+            eval_metrics = analyzer.evaluate_phase_and_signals(trade_data, cr3, b_avg)
+
+            analysis["bandar_activity"]["bandar_avg"] = b_avg
+            analysis["bandar_activity"]["cr3"] = cr3
+            analysis["bandar_activity"]["safety_zone"] = eval_metrics.get("safety_zone")
+            analysis["bandar_activity"]["price_diff_pct"] = eval_metrics.get("price_diff_pct")
+            analysis["bandar_activity"]["recommendation"] = eval_metrics.get("recommendation")
+        except Exception as e:
+            log.warning(f"Failed to calculate bandar avg metrics in BrokerFlowAnalyzer: {e}")
+
         # Top broker analysis
         analysis["top_brokers"] = self._analyze_top_brokers(summary)
 

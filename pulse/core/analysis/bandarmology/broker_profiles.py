@@ -32,74 +32,80 @@ class BrokerInfo(BaseModel):
 
 BROKER_PROFILES = {
     # =========================================================================
-    # SMART MONEY FOREIGN - Institusi asing besar, biasanya directional
-    # Follow big funds, pension funds, hedge funds
+    # SMART MONEY FOREIGN - Institusi asing besar, murni big funds
+    # AK (UBS), BK (JPMorgan), ZP (Maybank), YU (CGS), AI (UOB), RX (Macquarie),
+    # KZ (CLSA), CS (Credit Suisse), MS (Morgan Stanley)
     # =========================================================================
     "SMART_MONEY_FOREIGN": {
-        "codes": ["AK", "BK", "KZ", "MS", "GR", "LG", "CS", "DX", "ML", "DB"],
+        "codes": ["AK", "BK", "ZP", "YU", "AI", "RX", "KZ", "CS", "MS", "BB", "ML"],
         "names": {
-            "AK": "UBS Sekuritas",
-            "BK": "J.P. Morgan Sekuritas",
-            "KZ": "Credit Suisse Sekuritas",
-            "MS": "Morgan Stanley Sekuritas",
-            "GR": "Citi Sekuritas",
-            "LG": "Deutsche Sekuritas",
-            "CS": "CLSA Sekuritas",
-            "DX": "BNP Paribas Sekuritas",
+            "AK": "UBS Sekuritas Indonesia",
+            "BK": "J.P. Morgan Sekuritas Indonesia",
+            "ZP": "Maybank Sekuritas Indonesia",
+            "YU": "CGS International Sekuritas Indonesia",
+            "AI": "UOB Kay Hian Sekuritas",
+            "RX": "Macquarie Sekuritas Indonesia",
+            "KZ": "CLSA Sekuritas Indonesia",
+            "CS": "Credit Suisse Sekuritas Indonesia",
+            "MS": "Morgan Stanley Sekuritas Indonesia",
+            "BB": "Verdhana Sekuritas Indonesia",
             "ML": "Merrill Lynch Sekuritas",
-            "DB": "Deutsche Bank Sekuritas",
         },
         "weight": 1.5,  # Higher weight in scoring - most reliable signal
-        "description": "Institusi asing besar, usually follow big funds. Strong directional signal.",
+        "description": "Institusi asing besar, big funds & pension funds. Strong directional signal.",
     },
     # =========================================================================
-    # BANDAR / GORENGAN - Sering terlibat pump & dump
-    # Hati-hati dengan pola distribusi terselubung
+    # BANDAR / GORENGAN - Sering terlibat pump & dump & akumulasi terpusat lokal
     # =========================================================================
     "BANDAR_GORENGAN": {
-        "codes": ["SQ", "MG", "EP", "DR", "BZ", "AI"],
+        "codes": ["SQ", "MG", "EP"],
         "names": {
-            "SQ": "Sinarmas Sekuritas",
-            "MG": "Maybank Sekuritas",
+            "SQ": "BCA Sekuritas",
+            "MG": "Semesta Indovest Sekuritas",
             "EP": "MNC Sekuritas",
-            "DR": "Danpac Sekuritas",
-            "BZ": "Jasa Utama Capital",
-            "AI": "Artha Sekuritas",
         },
         "weight": 0.8,  # Lower trust weight
-        "description": "Sering terlibat gorengan. Watch for distribution patterns.",
+        "description": "Sering terlibat gorengan & akumulasi terpusat. Watch for distribution patterns.",
     },
     # =========================================================================
     # RETAIL - Platform investor ritel
-    # Biasanya late to the party, bisa jadi contrarian indicator
+    # YP, BQ, KK, DR, PD, KI, YO, XC, RG, XL (Stockbit - platform ritel)
     # =========================================================================
     "RETAIL": {
-        "codes": ["XA", "AZ", "KI", "YO", "ZP"],
+        "codes": ["PD", "KI", "YO", "YP", "XC", "XL", "BQ", "KK", "DR", "RG", "AZ", "XA"],
         "names": {
-            "XA": "Indo Premier (IPOT)",
-            "AZ": "Stockbit Sekuritas",
+            "PD": "Indo Premier (IPOT)",
             "KI": "Phintraco Sekuritas",
             "YO": "Yuanta Sekuritas",
-            "ZP": "Maybank Sekuritas (Maybank Indonesia)",
+            "YP": "Mirae Asset Sekuritas",
+            "XC": "Ajaib Sekuritas",
+            "XL": "Stockbit Sekuritas",
+            "BQ": "Korea Investment and Sekuritas",
+            "KK": "Phillip Sekuritas Indonesia",
+            "DR": "RHB Sekuritas Indonesia",
+            "RG": "Profindo Sekuritas Indonesia",
+            "AZ": "Sucor Sekuritas",
+            "XA": "Woori Korindo Sekuritas",
         },
         "weight": 0.5,  # Contrarian indicator - retail often wrong
-        "description": "Retail platforms. Often late, can be contrarian signal.",
+        "description": "Retail platforms & mass accounts. Often late or crowd sentiment.",
     },
     # =========================================================================
     # LOCAL INSTITUTIONAL - Institusi lokal
     # Dana kelolaan besar, more informed than retail
     # =========================================================================
     "LOCAL_INSTITUTIONAL": {
-        "codes": ["CC", "NI", "OD", "TP", "IF", "AG", "DH", "PG"],
+        "codes": ["CC", "NI", "OD", "LG", "IF", "GR", "DH", "RF", "HP"],
         "names": {
             "CC": "Mandiri Sekuritas",
             "NI": "BNI Sekuritas",
-            "OD": "Henan Putihrai Sekuritas",
-            "TP": "Trimegah Sekuritas",
-            "IF": "Sucor Sekuritas",
-            "AG": "Panin Sekuritas",
-            "DH": "Danareksa Sekuritas",
-            "PG": "Mandiri Sekuritas (Retail)",
+            "OD": "Danareksa Sekuritas",
+            "LG": "Trimegah Sekuritas",
+            "IF": "Samuel Sekuritas",
+            "GR": "Panin Sekuritas",
+            "DH": "Sinarmas Sekuritas",
+            "RF": "Buana Sekuritas",
+            "HP": "Henan Putihrai",
         },
         "weight": 1.0,  # Normal weight
         "description": "Local institutional brokers. Managed funds, pension, insurance.",
@@ -109,14 +115,9 @@ BROKER_PROFILES = {
     # Net position matters more than gross volume
     # =========================================================================
     "MARKET_MAKER": {
-        "codes": ["YU", "RX", "PD", "FG", "KK", "RG"],
+        "codes": ["CP"],
         "names": {
-            "YU": "Mirae Asset Sekuritas",
-            "RX": "Macquarie Sekuritas",
-            "PD": "CGS International Sekuritas",
-            "FG": "Asia Kapitalindo Sekuritas",
-            "KK": "Phillip Sekuritas",
-            "RG": "RHB Sekuritas",
+            "CP": "KB Valbury Sekuritas",
         },
         "weight": 0.7,  # Net position matters more
         "description": "Market makers. Often on both sides. Watch net position.",

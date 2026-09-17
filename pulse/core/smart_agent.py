@@ -563,8 +563,18 @@ class SmartAgent:
             return None
 
     async def _fetch_fundamental(self, ticker: str) -> dict[str, Any] | None:
-        """Fetch fundamental data."""
+        """Fetch fundamental data from Stockbit API (with yfinance fallback)."""
         try:
+            from pulse.core.data.stockbit import StockbitClient
+
+            sb_client = StockbitClient()
+            if sb_client.is_authenticated:
+                sb_ratios = await sb_client.get_key_ratios(ticker)
+                if sb_ratios and (sb_ratios.get("pe_ratio") is not None or sb_ratios.get("pb_ratio") is not None):
+                    log.info(f"Successfully fetched Stockbit key ratios for {ticker}")
+                    return sb_ratios
+
+            # Fallback to yfinance
             from pulse.core.data.yfinance import YFinanceFetcher
 
             fetcher = YFinanceFetcher()

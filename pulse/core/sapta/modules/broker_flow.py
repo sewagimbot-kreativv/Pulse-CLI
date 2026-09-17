@@ -202,12 +202,22 @@ class BrokerFlowModule(BaseModule):
         # Details
         details = f"Broker Flow: {result.accumulation_phase.value}, SM Net: {result.smart_money_net_total / 1e9:.1f}B"
 
-        # Raw features for ML
+        # Extract top 5 buyers and sellers broker codes
+        top_buyers = []
+        top_sellers = []
+        if hasattr(result, "top_buyers") and result.top_buyers:
+            top_buyers = [getattr(b, "broker_code", str(b)) for b in result.top_buyers[:5] if getattr(b, "broker_code", None)]
+        if hasattr(result, "top_sellers") and result.top_sellers:
+            top_sellers = [getattr(s, "broker_code", str(s)) for s in result.top_sellers[:5] if getattr(s, "broker_code", None)]
+
+        # Raw features for ML & explainability
         raw_features = {
             "broker_flow_available": True,
             "smart_money_net": result.smart_money_net_total,
             "retail_net": result.retail_net_total,
             "foreign_net": result.foreign_net_total,
+            "top_buyers": top_buyers,
+            "top_sellers": top_sellers,
             "accumulation_streak": result.accumulation_streak,
             "phase": result.accumulation_phase.value,
             "flow_momentum_score": result.flow_momentum_score,

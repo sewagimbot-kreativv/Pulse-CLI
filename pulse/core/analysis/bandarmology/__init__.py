@@ -15,6 +15,12 @@ from pulse.core.analysis.bandarmology.models import (
     PatternAlert,
 )
 from pulse.core.analysis.bandarmology.patterns import PatternDetector
+from pulse.core.analysis.bandarmology.whale import (
+    WhaleActivity,
+    WhaleDetector,
+    WhalePersona,
+    WhaleStatus,
+)
 
 __all__ = [
     "BandarmologyEngine",
@@ -28,4 +34,9 @@ __all__ = [
     "BandarmologyResult",
     "CumulativeFlow",
     "PatternAlert",
+    "WhaleActivity",
+    "WhaleDetector",
+    "WhalePersona",
+    "WhaleStatus",
 ]
+

@@ -1,8 +1,12 @@
-"""Bandarmology Engine - Main orchestrator for comprehensive broker flow analysis."""
-
+import asyncio
+import sys
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Dict, Tuple, Any
 
+from pulse.core.analysis.bandarmology.bandarmology import (
+    BandarmologyAnalyzer,
+    TradeData,
+)
 from pulse.core.analysis.bandarmology.broker_profiles import (
     BrokerProfile,
     BrokerProfiler,
@@ -16,11 +20,22 @@ from pulse.core.analysis.bandarmology.models import (
     PatternSeverity,
 )
 from pulse.core.analysis.bandarmology.patterns import PatternDetector
+from pulse.core.analysis.bandarmology.whale import (
+    WhaleActivity,
+    WhaleDetector,
+    WhalePersona,
+    WhaleStatus,
+)
 from pulse.core.models import SignalType, BrokerSummary
 from pulse.utils.formatters import format_currency
 from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
+
+# In-Memory RAM Cache untuk Bandarmology EOD (0ms overhead pada repeat call di sesi yang sama)
+if not hasattr(sys, "_pulse_bm_ram_cache"):
+    sys._pulse_bm_ram_cache = {}
+_BM_RAM_CACHE: Dict[str, Tuple[str, Any]] = sys._pulse_bm_ram_cache
 
 
 class BandarmologyEngine:
@@ -33,12 +48,16 @@ class BandarmologyEngine:
     - Pattern recognition
     - Broker profiling and composition
     - Markup readiness scoring
+    - Bandar Avg Cost & Concentration Ratio (CR3 %)
+    - Whale Detector & Short-Trading Trap Analysis
     """
 
     def __init__(self):
         self.flow_tracker = FlowTracker()
         self.pattern_detector = PatternDetector()
         self.profiler = BrokerProfiler()
+        self.bandar_analyzer = BandarmologyAnalyzer()
+        self.whale_detector = WhaleDetector()
 
     async def analyze(
         self,
@@ -58,6 +77,16 @@ class BandarmologyEngine:
             BandarmologyResult with complete analysis
         """
         ticker = ticker.upper().strip()
+
+        # In-Memory RAM Cache check (TTL: hari ini, 0ms latency)
+        today_ymd = datetime.now().strftime("%Y-%m-%d")
+        cache_key = f"{ticker}_{days}_{end_date or today_ymd}"
+        if cache_key in _BM_RAM_CACHE:
+            c_date, c_res = _BM_RAM_CACHE[cache_key]
+            if c_date == today_ymd:
+                log.debug(f"Returning RAM-cached bandarmology result for {ticker}")
+                return c_res
+
         log.info(f"Starting bandarmology analysis for {ticker} ({days} days)")
 
         # Fetch historical data
@@ -73,8 +102,73 @@ class BandarmologyEngine:
         # Calculate broker composition
         broker_composition = self.flow_tracker.calculate_broker_composition(summaries)
 
-        # Detect accumulation phase
-        phase = self.flow_tracker.detect_accumulation_phase(cumulative_flow)
+        # Fetch market cap & technical indicators for Dow Matrix integration (CMF + Price Action)
+        market_cap_val = 0.0
+        cmf_val = None
+        curr_price = 0.0
+        is_breakout = False
+        is_breakdown = False
+        try:
+            from pulse.core.data.yfinance import YFinanceFetcher as StockFetcher
+            stock_obj = await StockFetcher().fetch_stock(ticker)
+            if stock_obj:
+                curr_price = stock_obj.current_price or 0.0
+                if stock_obj.market_cap:
+                    market_cap_val = float(stock_obj.market_cap)
+        except Exception:
+            pass
+
+        kalman_fv = None
+        kalman_stretch = None
+        kalman_bandar_diff = None
+        try:
+            from pulse.core.analysis.technical import TechnicalAnalyzer
+            tech_res = await TechnicalAnalyzer().analyze(ticker)
+            if tech_res:
+                cmf_val = tech_res.cmf_20
+                if tech_res.trend and tech_res.trend.value == "Bullish" and tech_res.rsi_14 and tech_res.rsi_14 > 50:
+                    is_breakout = True
+                elif tech_res.trend and tech_res.trend.value == "Bearish" and tech_res.rsi_14 and tech_res.rsi_14 < 45:
+                    is_breakdown = True
+                kalman_fv = getattr(tech_res, "kalman_estimate", None)
+                if not curr_price and getattr(tech_res, "close", None):
+                    curr_price = float(tech_res.close)
+                if kalman_fv and curr_price > 0:
+                    kalman_stretch = ((curr_price - kalman_fv) / kalman_fv) * 100.0
+        except Exception as e:
+            log.debug(f"Technical CMF/Trend fetch skipped in bandarmology engine for {ticker}: {e}")
+
+        # Pre-calculate Bandar Avg & CR3 for unified phase detection
+        bandar_avg_val = None
+        cr3_val = None
+        safety_zone_val = None
+        price_diff_val = None
+        try:
+            latest_summary = summaries[-1] if summaries else None
+            if latest_summary:
+                trade_data = TradeData.from_broker_summary(latest_summary, stock_info=stock_obj if 'stock_obj' in locals() else None, streak=max(1, cumulative_flow.current_streak))
+                bandar_avg_val = self.bandar_analyzer.calculate_bandar_avg_cost(trade_data)
+                cr3_val = self.bandar_analyzer.calculate_concentration_ratio(trade_data)
+                eval_metrics = self.bandar_analyzer.evaluate_phase_and_signals(trade_data, cr3_val, bandar_avg_val)
+                safety_zone_val = eval_metrics.get("safety_zone")
+                price_diff_val = eval_metrics.get("price_diff_pct")
+        except Exception as e:
+            log.warning(f"Failed to calculate bandar avg metrics in engine for {ticker}: {e}")
+
+        if bandar_avg_val and kalman_fv and kalman_fv > 0:
+            kalman_bandar_diff = ((bandar_avg_val - kalman_fv) / kalman_fv) * 100.0
+
+        # Detect accumulation phase with unified Dow Matrix (Market Cap + CMF + Price Action + CR3 + Bandar Avg)
+        phase = self.flow_tracker.detect_accumulation_phase(
+            cumulative_flow,
+            market_cap=market_cap_val,
+            cmf_val=cmf_val,
+            is_breakout=is_breakout,
+            is_breakdown=is_breakdown,
+            cr3=cr3_val or 0.0,
+            bandar_avg=bandar_avg_val or 0.0,
+            price=curr_price,
+        )
 
         # Detect patterns
         pattern_alerts = self.pattern_detector.detect_all_patterns(summaries, cumulative_flow)
@@ -123,7 +217,34 @@ class BandarmologyEngine:
             else 0
         )
 
-        return BandarmologyResult(
+        # Whale Detector Analysis
+        whale_activity = self.whale_detector.analyze(
+            summaries=summaries,
+            current_price=curr_price,
+            market_cap=market_cap_val,
+            live_foreign_net=cumulative_flow.total_foreign_net if cumulative_flow else 0.0,
+            cmf_val=cmf_val,
+        )
+
+        # Apply Whale penalties to markup readiness score if short trap or symmetric crossing
+        if whale_activity.short_trading_risk:
+            markup_readiness_score = max(10, markup_readiness_score - 20)
+            confidence = max(20, confidence - 15)
+            if whale_activity.short_trading_warning:
+                risks.append(f"WHALE RISK: {whale_activity.short_trading_warning}")
+
+        if whale_activity.symmetric_crossing_detected:
+            markup_readiness_score = max(10, markup_readiness_score - 15)
+            confidence = max(20, confidence - 10)
+            if whale_activity.symmetric_crossing_details:
+                risks.append(f"WHALE RISK: {whale_activity.symmetric_crossing_details}")
+
+        if whale_activity.status == WhaleStatus.MEGA_WHALE_ACCUMULATION:
+            insights.append(
+                f"WHALE SIGNAL: Terdeteksi {whale_activity.persona.value} memimpin akumulasi (Score: {whale_activity.score}/100)"
+            )
+
+        final_res = BandarmologyResult(
             ticker=ticker,
             analyzed_at=datetime.now(),
             period_days=len(summaries),
@@ -144,6 +265,14 @@ class BandarmologyEngine:
             accumulation_streak=cumulative_flow.current_streak,
             distribution_warning=distribution_warning,
             top5_consistency_score=top5_consistency,
+            bandar_avg=bandar_avg_val,
+            cr3=cr3_val,
+            safety_zone=safety_zone_val,
+            price_diff_pct=price_diff_val,
+            whale=whale_activity,
+            kalman_fair_value=kalman_fv,
+            kalman_stretch_pct=kalman_stretch,
+            kalman_bandar_diff_pct=kalman_bandar_diff,
             most_consistent_buyer=most_consistent_buyer,
             most_consistent_buyer_days=most_consistent_buyer_days,
             most_consistent_seller=most_consistent_seller,
@@ -153,6 +282,9 @@ class BandarmologyEngine:
             recommendation=recommendation,
             raw_summaries=summaries,
         )
+
+        _BM_RAM_CACHE[cache_key] = (today_ymd, final_res)
+        return final_res
 
     def _calculate_flow_momentum_score(
         self,
@@ -424,11 +556,11 @@ class BandarmologyEngine:
     async def scan_markup_ready(
         self,
         tickers: List[str],
-        min_score: int = 70,
+        min_score: int = 60,
         days: int = 10,
     ) -> List[BandarmologyResult]:
         """
-        Scan multiple stocks for markup-ready candidates.
+        Scan multiple stocks for markup-ready candidates using fast controlled concurrency.
 
         Args:
             tickers: List of stock tickers to scan
@@ -438,26 +570,60 @@ class BandarmologyEngine:
         Returns:
             List of BandarmologyResult for stocks meeting criteria
         """
-        results = []
+        sem = asyncio.Semaphore(5)
 
-        for ticker in tickers:
-            try:
-                result = await self.analyze(ticker, days)
+        async def _worker(t: str) -> Optional[BandarmologyResult]:
+            async with sem:
+                try:
+                    return await self.analyze(t, days)
+                except Exception as e:
+                    log.warning(f"Error analyzing {t}: {e}")
+                    return None
 
-                if result and result.markup_readiness_score >= min_score:
-                    results.append(result)
-                    log.info(
-                        f"{ticker}: Markup Score {result.markup_readiness_score}, "
-                        f"Phase: {result.accumulation_phase.value}"
-                    )
+        tasks = [_worker(t) for t in tickers]
+        all_results = await asyncio.gather(*tasks)
 
-            except Exception as e:
-                log.warning(f"Error analyzing {ticker}: {e}")
-                continue
-
-        # Sort by markup readiness score descending
+        results = [
+            r for r in all_results
+            if r and r.markup_readiness_score >= min_score
+        ]
         results.sort(key=lambda x: x.markup_readiness_score, reverse=True)
+        return results
 
+    async def scan_whale_ready(
+        self,
+        tickers: List[str],
+        min_score: int = 60,
+        days: int = 10,
+    ) -> List[BandarmologyResult]:
+        """
+        Scan multiple stocks for confirmed Whale Accumulation candidates using fast concurrency.
+        """
+        sem = asyncio.Semaphore(5)
+
+        async def _worker(t: str) -> Optional[BandarmologyResult]:
+            async with sem:
+                try:
+                    return await self.analyze(t, days)
+                except Exception as e:
+                    log.warning(f"Error analyzing {t} for whale scan: {e}")
+                    return None
+
+        tasks = [_worker(t) for t in tickers]
+        all_results = await asyncio.gather(*tasks)
+
+        results = []
+        for r in all_results:
+            if not r:
+                continue
+            w = getattr(r, "whale", None)
+            if w and w.score >= min_score:
+                results.append(r)
+
+        results.sort(
+            key=lambda x: getattr(x.whale, "score", 0) if getattr(x, "whale", None) else x.markup_readiness_score,
+            reverse=True,
+        )
         return results
 
     def format_report(
@@ -490,6 +656,57 @@ class BandarmologyEngine:
         lines.append(f"CONFIDENCE: {result.confidence}%")
         lines.append("")
 
+        # Whale Detector Section
+        lines.append("-" * 65)
+        lines.append("WHALE DETECTOR")
+        lines.append("-" * 65)
+        if getattr(result, "whale", None):
+            w = result.whale
+            lines.append(f"  Session Status  : {w.session_label}")
+
+            status_emojis = {
+                "Mega Whale Accumulation": "🐋",
+                "Active Whale Present": "🐬",
+                "Short-Trading Trap Risk": "⚠️",
+                "Whale Symmetric Crossing (Pindah Kantong)": "🔄",
+                "Whale Dumping / Exit": "🚨",
+                "Neutral / No Significant Whale": "⚪",
+            }
+            s_emoji = status_emojis.get(w.status.value if hasattr(w.status, "value") else str(w.status), "🐋")
+            w_status_val = w.status.value if hasattr(w.status, "value") else str(w.status)
+            w_persona_val = w.persona.value if hasattr(w.persona, "value") else str(w.persona)
+            lines.append(f"  Whale Status    : {s_emoji} {w_status_val} (Score: {w.score}/100)")
+            lines.append(f"  Whale Persona   : {w_persona_val}")
+
+            if w.whale_brokers:
+                wb_str = ", ".join(w.whale_broker_names[:3])
+                lines.append(f"  Key Whales      : {wb_str}")
+                lines.append(f"  Whale Inflow    : {format_currency(w.whale_net_value)} ({w.whale_inflow_share_pct:.1f}% Top 5 Inflow)")
+            else:
+                lines.append("  Key Whales      : Tidak ada broker dominan di atas batas minimum")
+
+            lines.append(f"  Absorption Ratio: {w.absorption_label}")
+
+            if w.whale_avg_cost > 0:
+                diff_str = f" ({w.price_vs_whale_pct:+.1f}% vs Harga Saat Ini)"
+                lines.append(f"  Whale Avg Cost  : Rp {w.whale_avg_cost:,.0f}{diff_str}")
+                lines.append(f"  Safety Anchor   : Rp {w.safety_anchor:,.0f} (Defending Base)")
+
+            lines.append(f"  Whale Behavior  : {w.behavior_label}")
+
+            if w.symmetric_crossing_detected:
+                lines.append(f"  Crossing Anomaly: 🔄 DETECTED! {w.symmetric_crossing_details}")
+            else:
+                lines.append("  Crossing Anomaly: CLEAN (Tidak ada indikasi tukar lot simetris / pindah kantong)")
+
+            if w.short_trading_risk:
+                lines.append(f"  Short-Trading   : ⚠️ HIGH RISK! {w.short_trading_warning}")
+            else:
+                lines.append(f"  Short-Trading   : AMAN (Partisipasi XC/MG: {w.short_ab_share_pct:.1f}% Top 5 Inflow)")
+        else:
+            lines.append("  Whale Status    : Data broker intraday tidak tersedia / token expired")
+        lines.append("")
+
         # Flow Summary
         lines.append("-" * 65)
         lines.append("FLOW SUMMARY")
@@ -510,6 +727,18 @@ class BandarmologyEngine:
         if result.accumulation_streak != 0:
             streak_type = "Akumulasi" if result.accumulation_streak > 0 else "Distribusi"
             lines.append(f"  {streak_type} Streak: {abs(result.accumulation_streak)} hari")
+
+        if result.bandar_avg and result.bandar_avg > 0:
+            diff_str = f" ({result.price_diff_pct:+.1f}%)" if result.price_diff_pct is not None else ""
+            lines.append(f"  Bandar Avg Cost : Rp {result.bandar_avg:,.0f}{diff_str}")
+        if getattr(result, "kalman_fair_value", None) and result.kalman_fair_value > 0:
+            k_diff = f" (Stretch {result.kalman_stretch_pct:+.1f}%)" if result.kalman_stretch_pct is not None else ""
+            b_vs_k = f" | Bandar vs Fair Value {result.kalman_bandar_diff_pct:+.1f}%" if result.kalman_bandar_diff_pct is not None else ""
+            lines.append(f"  Kalman True FV  : Rp {result.kalman_fair_value:,.0f}{k_diff}{b_vs_k}")
+        if result.cr3 is not None and result.cr3 > 0:
+            lines.append(f"  CR3 %           : {result.cr3:.1f}%")
+        if result.safety_zone:
+            lines.append(f"  Safety Status   : {result.safety_zone}")
         lines.append("")
 
         # Broker Composition
@@ -625,18 +854,20 @@ class BandarmologyEngine:
             return "No stocks found matching criteria."
 
         lines = []
-        lines.append(f"{'=' * 65}")
+        lines.append(f"{'=' * 75}")
         lines.append(title)
-        lines.append(f"{'=' * 65}")
+        lines.append(f"{'=' * 75}")
         lines.append("")
-        lines.append(f"{'Ticker':<8} {'Markup':>8} {'Flow':>8} {'Phase':<20} {'Signal':<12}")
-        lines.append("-" * 65)
+        lines.append(f"{'Ticker':<7} {'Markup':>6} {'Whale':>6} {'Whale Status':<22} {'Phase':<18} {'Signal':<12}")
+        lines.append("-" * 75)
 
         for r in results:
-            phase_short = r.accumulation_phase.value[:18]
+            phase_short = r.accumulation_phase.value[:16]
+            w_score_str = f"{r.whale.score}%" if getattr(r, "whale", None) else "-"
+            w_status_str = r.whale.status.value[:20] if getattr(r, "whale", None) else "-"
             lines.append(
-                f"{r.ticker:<8} {r.markup_readiness_score:>7}% {r.flow_momentum_score:>7}% "
-                f"{phase_short:<20} {r.signal.value:<12}"
+                f"{r.ticker:<7} {r.markup_readiness_score:>5}% {w_score_str:>6} "
+                f"{w_status_str:<22} {phase_short:<18} {r.signal.value:<12}"
             )
 
         lines.append("")

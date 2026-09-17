@@ -17,6 +17,14 @@ fi
 
 source .venv/bin/activate
 
+# Clean up any orphan process running on port 8318 before starting
+EXISTING_PID=$(lsof -ti :8318 2>/dev/null)
+if [ -n "$EXISTING_PID" ]; then
+    echo "Cleaning up previous server instance (PID: $EXISTING_PID)..."
+    kill -9 $EXISTING_PID 2>/dev/null
+    sleep 0.5
+fi
+
 # Start the interactive chart web server in the background
 echo "Starting local chart host on http://localhost:8318..."
 python3 pulse/web/server.py > /dev/null 2>&1 &

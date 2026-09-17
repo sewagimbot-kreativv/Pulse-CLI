@@ -30,6 +30,7 @@ class SignalType(str, Enum):
     NEUTRAL = "Neutral"
     SELL = "Sell"
     STRONG_SELL = "Strong Sell"
+    AVOID = "Avoid"
 
 
 class TrendType(str, Enum):
@@ -235,15 +236,49 @@ class TechnicalIndicators(BaseModel):
 
     # Volume indicators
     obv: float | None = None
+    obv_trend: str | None = None
     vwap: float | None = None
     mfi_14: float | None = None
+    cmf_20: float | None = None
+    cmf_signal: str | None = None
     volume_sma_20: float | None = None
+    volume_ratio: float | None = None
+    volume_spike: str | None = None
+    confluence_veto: str | None = None  # "AVOID", "WARNING", "NONE"
+    negative_factors: list[str] = Field(default_factory=list)
 
-    # Support/Resistance
+    # Support/Resistance & Micro Structure (Dow / PAMS)
     support_1: float | None = None
     support_2: float | None = None
     resistance_1: float | None = None
     resistance_2: float | None = None
+    prev_higher_low: float | None = None  # Swing Low / Higher Low struktur pasar sebelumnya
+    is_pullback_confirmed: bool | None = None
+    is_heavy_dump: bool | None = None
+    pullback_condition: str | None = None
+    is_healthy_pullback: bool | None = None
+    pullback_new_high_confirmed: bool | None = None
+    pullback_confidence: int | None = None  # Skor probabilitas pullback (0 - 100)
+    pullback_tier: str | None = None  # "TIER 1 (HIGH CONFIDENCE)", "TIER 2 (MEDIUM)", "SPECULATIVE", "REJECTED (SIDEWAYS/DOWNTREND)"
+    pullback_divergence: str | None = None  # Deteksi Positif Divergen (Bullish Divergence MFI/OBV/CMF)
+    pullback_pattern: str | None = None  # Deteksi pola prioritas (Reclaim MA21, Hammer, dsb)
+
+    # Kalman Filter (Zero-Lag Equilibrium & Dynamic Band)
+    kalman_estimate: float | None = None
+    kalman_velocity: float | None = None
+    kalman_lower_band: float | None = None
+    kalman_upper_band: float | None = None
+    kalman_in_corridor: bool | None = None
+    kalman_sl: float | None = None  # Level SL dinamis berbasis batas Kalman State
+
+    # Fibonacci Retracement & Extension
+    fib_382: float | None = None
+    fib_500: float | None = None
+    fib_618: float | None = None
+    fib_786: float | None = None
+    fib_100: float | None = None
+    fib_127: float | None = None
+    fib_161: float | None = None
 
     # Signals
     trend: TrendType = TrendType.SIDEWAYS
@@ -262,6 +297,11 @@ class TechnicalIndicators(BaseModel):
             "ATR": self.atr_14,
             "Trend": self.trend.value,
             "Signal": self.signal.value,
+            "CMF": self.cmf_20,
+            "CMF Signal": self.cmf_signal,
+            "Confluence Veto": self.confluence_veto,
+            "Negative Factors": self.negative_factors,
+            "OBV Trend": self.obv_trend,
         }
 
 
@@ -402,11 +442,13 @@ class SectorAnalysis(BaseModel):
 
 
 class TradeQuality(str, Enum):
-    """Trade quality based on risk/reward ratio."""
+    """Trade quality based on risk/reward ratio and money flow guardrails."""
     EXCELLENT = "Excellent"  # RR >= 3.0
     GOOD = "Good"            # RR >= 2.0
     FAIR = "Fair"            # RR >= 1.5
     POOR = "Poor"            # RR < 1.5
+    AVOID = "Avoid"          # Distribution / Negative Confluence Veto
+    CAUTION = "Caution"      # CMF Warning / Weak Confirmation
 
 
 class TradeValidity(str, Enum):
@@ -423,7 +465,14 @@ class TradingPlan(BaseModel):
 
     # Entry
     entry_price: float
-    entry_type: str = "market"  # "market" | "limit" | "breakout"
+    current_market_price: float | None = None
+    entry_type: str = "market"  # "market" | "limit" | "breakout" | "pullback"
+    entry_note: str | None = None
+    entry_zone_low: float | None = None
+    entry_zone_high: float | None = None
+    pullback_status: str | None = None       # "TERKONFIRMASI" | "BELUM TERKONFIRMASI" | "HEAVY DUMP"
+    pullback_condition: str | None = None    # "Ada peluang beli jika [bertahan di atas Rp X & volume surut]"
+    reversal_alert: str | None = None        # "🔥 DOUBLE EXTREME REVERSAL" atau "⚠️ DOUBLE EXTREME OVERBOUGHT"
 
     # Take Profit Levels (graduated exit strategy)
     tp1: float                          # Conservative - nearest resistance
@@ -433,10 +482,14 @@ class TradingPlan(BaseModel):
     tp3: float | None = None         # Aggressive - extended target
     tp3_percent: float | None = None
 
-    # Stop Loss
+    # Stop Loss & Trailing Stop Levels
     stop_loss: float
     stop_loss_percent: float            # % loss from entry (negative)
-    stop_loss_method: str = "hybrid"    # "atr" | "support" | "percentage" | "hybrid"
+    stop_loss_method: str = "hybrid"    # "atr" | "support" | "percentage" | "kalman" | "higher_low" | "hybrid"
+    trailing_stop_scalp: float | None = None  # Level Trailing Stop Scalping (Previous Higher Low / Kalman Micro)
+    trailing_stop_swing: float | None = None  # Level Trailing Stop Swing (Kalman Lower Band / Support 1)
+    prev_higher_low: float | None = None      # Nilai Higher Low sebelumnya
+    kalman_sl: float | None = None            # Nilai Stop Loss berbasis Kalman State
 
     # Risk/Reward Analysis
     risk_amount: float                  # Entry - SL (per share)
@@ -466,3 +519,6 @@ class TradingPlan(BaseModel):
     # Notes and Strategy
     notes: list[str] = Field(default_factory=list)
     execution_strategy: list[str] = Field(default_factory=list)
+
+    # Tactical Exit Plan (for AVOID / CAUTION Veto Mode)
+    exit_tactical: dict[str, Any] | None = None

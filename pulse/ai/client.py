@@ -12,49 +12,95 @@ from pulse.utils.logger import get_logger
 log = get_logger(__name__)
 
 
+import re
+
+def sanitize_ai_output(text: str) -> str:
+    """
+    Sanitize AI output by mapping Chinese/CJK terms to Indonesian/English equivalents
+    and stripping any remaining CJK/Hanzi characters.
+    """
+    if not text:
+        return ""
+
+    cjk_mappings = {
+        "外资": "Asing",
+        "买入": "Net Buy",
+        "卖出": "Net Sell",
+        "主力": "Smart Money",
+        "散户": "Retail",
+        "机构": "Institusi",
+        "看多": "Bullish",
+        "看空": "Bearish",
+        "震荡": "Sideways",
+        "突破": "Breakout",
+        "回调": "Pullback",
+        "支撑": "Support",
+        "阻力": "Resistance",
+        "资金": "Money Flow",
+    }
+
+    for zh, target in cjk_mappings.items():
+        text = text.replace(zh, target)
+
+    # Remove any remaining CJK Unified Ideographs (\u4e00-\u9fff)
+    text = re.sub(r'[\u4e00-\u9fff]+', '', text)
+    text = text.replace('""', '').replace('" "', ' ')
+    return text
+
+
 class AIClient:
     """AI client for stock analysis using CLIProxyAPI."""
 
     def refresh_config(self) -> None:
         """Refresh configuration from settings and environment."""
         import os
-        provider = getattr(settings.ai, "provider", "google").lower()
-        
+
+        provider = (
+            os.getenv("PULSE_AI__PROVIDER")
+            or getattr(settings.ai, "provider", "google")
+        ).lower().strip()
+
+        model = (
+            os.getenv("PULSE_AI__DEFAULT_MODEL")
+            or os.getenv("DEFAULT_MODEL")
+            or getattr(settings.ai, "default_model", None)
+        )
+
         if provider == "deepseek":
             self.base_url = "https://api.deepseek.com/v1"
             self.api_key = (
-                getattr(settings.ai, "deepseek_api_key", None)
-                or os.getenv("PULSE_AI__DEEPSEEK_API_KEY")
+                os.getenv("PULSE_AI__DEEPSEEK_API_KEY")
                 or os.getenv("DEEPSEEK_API_KEY")
+                or getattr(settings.ai, "deepseek_api_key", None)
             )
-            self.model = settings.ai.default_model
-            if self.model not in ["deepseek-chat", "deepseek-reasoner"]:
-                self.model = "deepseek-chat"
+            self.model = model or "deepseek-chat"
         elif provider == "google":
             self.base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
             self.api_key = (
-                getattr(settings.ai, "gemini_api_key", None)
-                or os.getenv("PULSE_AI__GEMINI_API_KEY")
+                os.getenv("PULSE_AI__GEMINI_API_KEY")
                 or os.getenv("GEMINI_API_KEY")
                 or os.getenv("GOOGLE_API_KEY")
+                or getattr(settings.ai, "gemini_api_key", None)
             )
-            self.model = settings.ai.default_model
-            if not self.model.startswith("gemini-"):
-                self.model = "gemini-2.5-flash"
+            self.model = model if (model and "gemini" in model.lower()) else "gemini-2.5-flash"
         elif provider == "sumopod":
             self.base_url = "https://ai.sumopod.com/v1"
             self.api_key = (
-                getattr(settings.ai, "sumopod_api_key", None)
-                or os.getenv("PULSE_AI__SUMOPOD_API_KEY")
+                os.getenv("PULSE_AI__SUMOPOD_API_KEY")
                 or os.getenv("SUMOPOD_API_KEY")
+                or getattr(settings.ai, "sumopod_api_key", None)
             )
-            self.model = settings.ai.default_model
-            if not self.model or self.model.startswith("gemini-") or self.model.startswith("deepseek-"):
-                self.model = "gpt-4o-mini"
+            env_model = os.getenv("PULSE_AI__DEFAULT_MODEL")
+            if env_model and env_model not in ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-1.5-flash"]:
+                self.model = env_model
+            elif model and not model.startswith("gemini-"):
+                self.model = model
+            else:
+                self.model = "MiniMax-M2.7-highspeed"
         else:
             self.base_url = settings.ai.base_url
             self.api_key = settings.ai.api_key
-            self.model = settings.ai.default_model
+            self.model = model or settings.ai.default_model
 
         self.temperature = settings.ai.temperature
         self.max_tokens = settings.ai.max_tokens
@@ -134,14 +180,18 @@ class AIClient:
         message: str,
         system_prompt: str | None = None,
         use_history: bool = True,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         """
-        Send a chat message and get a response.
+        Send a chat message and get response.
 
         Args:
             message: User message
             system_prompt: Optional system prompt
             use_history: Whether to include conversation history
+            temperature: Optional override temperature (e.g. 0.1 for strict precision)
+            max_tokens: Optional override max tokens (e.g. 6144 to prevent truncation)
 
         Returns:
             AI response text
@@ -167,15 +217,23 @@ class AIClient:
         # Add current message
         messages.append({"role": "user", "content": user_msg})
 
+        eff_temp = temperature if temperature is not None else self.temperature
+        eff_max_tokens = max_tokens if max_tokens is not None else self.max_tokens
+
         try:
             response = await self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
+                temperature=eff_temp,
+                max_tokens=eff_max_tokens,
             )
 
-            assistant_message = response.choices[0].message.content or ""
+            raw_choice = response.choices[0]
+            assistant_message = sanitize_ai_output(raw_choice.message.content or "")
+            if getattr(raw_choice, "finish_reason", None) == "length":
+                log.warning(f"Response hit token limit (length) on model {self.model}")
+                if not assistant_message.endswith("───"):
+                    assistant_message += "\n\n*(Catatan: Sebagian analisis terpotong batas token provider. Gunakan model ⚡ Performance (DeepSeek-V4) untuk kelengkapan maksimal)*"
 
             # Update history
             if use_history:
@@ -277,7 +335,25 @@ class AIClient:
 
         prompts = StockAnalysisPrompts()
 
-        if analysis_type == "technical":
+        # Banking sector detection
+        BANK_TICKERS = {
+            "BBCA", "BMRI", "BBNI", "BBRI", "BRIS", "BBTN", "BDMN", "BTPN", 
+            "BNGA", "BNLI", "ARTO", "AGRO", "BBYB", "BJBR", "BJTM", 
+            "PNBN", "NISP", "MEGA", "BABP", "BACA", "BBHI", "BINA", "DNAR", 
+            "MASB", "NOBU"
+        }
+        
+        stock_sector = str(data.get("stock", {}).get("sector", "") or "").lower()
+        is_bank = (
+            ticker.upper() in BANK_TICKERS 
+            or "bank" in stock_sector 
+            or "financial" in stock_sector 
+            or "perbankan" in stock_sector
+        )
+
+        if is_bank and analysis_type in ["comprehensive", "banking"]:
+            system_prompt = prompts.get_banking_prompt()
+        elif analysis_type == "technical":
             system_prompt = prompts.get_technical_prompt()
         elif analysis_type == "fundamental":
             system_prompt = prompts.get_fundamental_prompt()
@@ -293,6 +369,8 @@ class AIClient:
             message=user_message,
             system_prompt=system_prompt,
             use_history=False,
+            temperature=0.1,  # Strict precision mode for master template consistency
+            max_tokens=6144,   # High token limit to ensure complete report without truncation
         )
 
     async def get_recommendation(
@@ -353,3 +431,123 @@ Format respons sebagai JSON dengan struktur:
             log.warning(f"Failed to parse recommendation JSON: {e}")
 
         return {"raw_response": response}
+
+    async def analyze_image(
+        self,
+        image_input: bytes | str,
+        prompt: str | None = None,
+        mime_type: str = "image/png",
+    ) -> str:
+        """
+        Analyze an image (file path or bytes) using Multimodal AI Vision model.
+        """
+        import base64
+        import os
+        from pulse.ai.prompts import StockAnalysisPrompts
+
+        if prompt is None:
+            prompt = StockAnalysisPrompts.get_vision_screener_prompt()
+
+        # Load image bytes if file path given
+        if isinstance(image_input, str):
+            if not os.path.exists(image_input):
+                raise FileNotFoundError(f"Image file not found: {image_input}")
+            
+            # Detect mime type from extension
+            ext = image_input.lower().split('.')[-1]
+            if ext in ['jpg', 'jpeg']:
+                mime_type = 'image/jpeg'
+            elif ext == 'webp':
+                mime_type = 'image/webp'
+            elif ext == 'gif':
+                mime_type = 'image/gif'
+            else:
+                mime_type = 'image/png'
+
+            with open(image_input, "rb") as f:
+                image_bytes = f.read()
+        else:
+            image_bytes = image_input
+
+        base64_img = base64.b64encode(image_bytes).decode("utf-8")
+        image_url = f"data:{mime_type};base64,{base64_img}"
+
+        # Vision model fallback to gemini-2.5-flash for vision requests if provider is google
+        vision_model = self.model
+        if "gemini" in vision_model.lower() or "google" in self.base_url.lower():
+            vision_model = "gemini-2.5-flash"
+
+        log.info(f"Sending Vision request using model {vision_model} ({len(image_bytes)} bytes)")
+
+        try:
+            response = await self.client.chat.completions.create(
+                model=vision_model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": image_url},
+                            },
+                        ],
+                    }
+                ],
+                temperature=0.1,
+                max_tokens=2048,
+            )
+
+            raw_text = response.choices[0].message.content or ""
+            return sanitize_ai_output(raw_text)
+
+        except Exception as e:
+            log.error(f"Error in analyze_image Vision call: {e}")
+            raise e
+
+    async def extract_tickers_from_screenshot(
+        self,
+        image_input: bytes | str,
+    ) -> dict:
+        """
+        Extract stock tickers and visual observations from a screenshot.
+        Returns a dict with 'tickers', 'observations', and 'summary'.
+        """
+        import json
+        import re
+
+        raw_res = await self.analyze_image(image_input)
+        
+        # Parse JSON output from Vision AI
+        parsed = {"tickers": [], "observations": [], "summary": raw_res}
+        try:
+            json_match = re.search(r"```json\s*([\s\S]*?)\s*```", raw_res)
+            if json_match:
+                json_str = json_match.group(1)
+            else:
+                json_match_raw = re.search(r"\{[\s\S]*\}", raw_res)
+                json_str = json_match_raw.group() if json_match_raw else ""
+
+            if json_str:
+                data = json.loads(json_str)
+                if isinstance(data, dict):
+                    parsed["tickers"] = data.get("tickers", [])
+                    parsed["observations"] = data.get("observations", [])
+                    parsed["summary"] = data.get("summary", raw_res)
+        except Exception as e:
+            log.warning(f"Failed to parse vision JSON output: {e}")
+
+        # Fallback regex extraction of 4-letter uppercase tickers if list empty
+        if not parsed["tickers"]:
+            found = set(re.findall(r'\b[A-Z]{4}\b', raw_res))
+            # Filter out common non-ticker 4-letter words and app names
+            stopwords = {
+                "HTTP", "JSON", "POST", "DATA", "DATE", "FLOW", "BUY", "SELL", "HIGH", "LOW",
+                "OPEN", "GAIN", "LOSS", "LOTS", "VOL", "INFO", "COST", "SAFE", "DIFF", "BULL",
+                "BEAR", "RISK", "IPOT", "AIMS", "PLTM", "FULL", "FAST", "LAST", "PREV", "NEWS"
+            }
+            parsed["tickers"] = list(found - stopwords)
+
+        # Upper case all tickers
+        parsed["tickers"] = [t.upper() for t in parsed["tickers"] if len(t) == 4 and t.isalpha()]
+        return parsed

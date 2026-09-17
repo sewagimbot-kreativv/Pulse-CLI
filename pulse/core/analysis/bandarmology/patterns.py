@@ -53,34 +53,43 @@ class PatternDetector:
         if crossing:
             alerts.append(crossing)
 
+        whale_crossing = self.detect_whale_symmetric_crossing(latest)
+        if whale_crossing:
+            alerts.append(whale_crossing)
+
+        short_trap = self.detect_short_trading_trap(latest)
+        if short_trap:
+            alerts.append(short_trap)
+
         dominasi = self.detect_dominasi(latest)
         if dominasi:
             alerts.append(dominasi)
 
-        retail_trap = self.detect_retail_trap(latest, cumulative_flow)
-        if retail_trap:
-            alerts.append(retail_trap)
+        if cumulative_flow:
+            retail_trap = self.detect_retail_trap(latest, cumulative_flow)
+            if retail_trap:
+                alerts.append(retail_trap)
 
-        smart_money = self.detect_smart_money_activity(latest, cumulative_flow)
-        if smart_money:
-            alerts.append(smart_money)
+            smart_money = self.detect_smart_money_activity(latest, cumulative_flow)
+            if smart_money:
+                alerts.append(smart_money)
 
-        # Multi-day patterns
-        consistency = self.detect_broker_consistency(cumulative_flow)
-        if consistency:
-            alerts.append(consistency)
+            # Multi-day patterns
+            consistency = self.detect_broker_consistency(cumulative_flow)
+            if consistency:
+                alerts.append(consistency)
 
-        volume_spike = self.detect_volume_spike(cumulative_flow)
-        if volume_spike:
-            alerts.append(volume_spike)
+            volume_spike = self.detect_volume_spike(cumulative_flow)
+            if volume_spike:
+                alerts.append(volume_spike)
 
-        markup_signal = self.detect_markup_signal(cumulative_flow)
-        if markup_signal:
-            alerts.append(markup_signal)
+            markup_signal = self.detect_markup_signal(cumulative_flow)
+            if markup_signal:
+                alerts.append(markup_signal)
 
-        distribution_warning = self.detect_distribution_warning(cumulative_flow)
-        if distribution_warning:
-            alerts.append(distribution_warning)
+            distribution_warning = self.detect_distribution_warning(cumulative_flow)
+            if distribution_warning:
+                alerts.append(distribution_warning)
 
         rotasi = self.detect_rotasi(summaries)
         if rotasi:
@@ -122,6 +131,106 @@ class PatternDetector:
                 description=f"Market maker crossing: {', '.join(crossing_brokers)}",
                 brokers_involved=list(crossing_brokers),
                 is_bullish=True,  # Neutral, normal MM activity
+            )
+
+        return None
+
+    def detect_whale_symmetric_crossing(self, summary: BrokerSummary) -> Optional[PatternAlert]:
+        """
+        Detect inter-whale symmetric lot crossing (Wash Trade / Pindah Kantong).
+        Two different brokers trading almost identical lot sizes (Delta <= 1.5%).
+        """
+        if not summary or not summary.top_buyers or not summary.top_sellers:
+            return None
+
+        total_buy_lot = sum(
+            abs(getattr(b, "buy_lot", 0) or getattr(b, "net_lot", 0))
+            for b in summary.top_buyers
+        ) or 1
+
+        for b in summary.top_buyers[:5]:
+            b_lot = abs(getattr(b, "buy_lot", 0) or getattr(b, "net_lot", 0))
+            b_val = abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+            if (b_lot / total_buy_lot) < 0.20:
+                continue
+            if b_lot < 2000 and b_val < 500_000_000:
+                continue
+
+            for s in summary.top_sellers[:5]:
+                if b.broker_code == s.broker_code:
+                    continue
+
+                s_lot = abs(getattr(s, "sell_lot", 0) or getattr(s, "net_lot", 0))
+                s_val = abs(getattr(s, "sell_value", 0.0) or getattr(s, "net_value", 0.0))
+                if s_lot < 2000 and s_val < 500_000_000:
+                    continue
+
+                max_lot = max(b_lot, s_lot)
+                if max_lot == 0:
+                    continue
+
+                lot_delta_pct = abs(b_lot - s_lot) / max_lot * 100.0
+
+                if lot_delta_pct <= 1.5:
+                    b_name = self.profiler.get_name(b.broker_code)
+                    s_name = self.profiler.get_name(s.broker_code)
+                    desc = (
+                        f"Pencocokan lot simetris: [{b.broker_code} - {b_name}] beli {b_lot:,.0f} lot "
+                        f"vs [{s.broker_code} - {s_name}] jual {s_lot:,.0f} lot (Δ {lot_delta_pct:.1f}%). "
+                        f"Potensi Crossing / Pindah Kantong / Wash Trade (Volume semu)."
+                    )
+                    return PatternAlert(
+                        pattern=BandarPattern.WHALE_CROSSING,
+                        severity=PatternSeverity.HIGH,
+                        description=desc,
+                        brokers_involved=[b.broker_code, s.broker_code],
+                        is_bullish=False,
+                    )
+
+        return None
+
+    def detect_short_trading_trap(self, summary: BrokerSummary) -> Optional[PatternAlert]:
+        """
+        Detect if short-trading enabled brokers (XC - Ajaib & MG - Semesta Indovest)
+        dominate buy side (>= 20% of top 5 buy value).
+        """
+        if not summary or not summary.top_buyers:
+            return None
+
+        short_brokers = {"XC", "MG"}
+        short_names = {"XC": "Ajaib", "MG": "Semesta Indovest"}
+
+        total_buy_val = sum(
+            abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+            for b in summary.top_buyers[:5]
+        )
+        if total_buy_val <= 0:
+            return None
+
+        short_buy_val = 0.0
+        active_codes = []
+        for b in summary.top_buyers:
+            code = getattr(b, "broker_code", "").upper().strip()
+            if code in short_brokers:
+                short_buy_val += abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+                active_codes.append(code)
+
+        if not active_codes:
+            return None
+
+        share_pct = (short_buy_val / total_buy_val) * 100.0
+        if share_pct >= 20.0:
+            names_str = ", ".join(f"{c} ({short_names.get(c, c)})" for c in set(active_codes))
+            desc = (
+                f"Peringatan Short-Trading Trap: Akumulasi beli didominasi {names_str} "
+                f"({share_pct:.1f}% Top 5). Waspada potensi aksi jual balik / guyuran mendadak."
+            )
+            return PatternAlert(
+                pattern=BandarPattern.SHORT_TRADING_TRAP,
+                severity=PatternSeverity.HIGH,
+                description=desc,
+                brokers_involved=list(set(active_codes)),
+                is_bullish=False,
             )
 
         return None

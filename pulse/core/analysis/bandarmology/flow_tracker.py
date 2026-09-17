@@ -45,7 +45,13 @@ class FlowTracker:
         Returns:
             List of BrokerSummary sorted by date (oldest first)
         """
-        return await self.client.fetch_historical(ticker, days, end_date)
+        ticker = ticker.upper().strip()
+        summaries = await self.client.fetch_historical(ticker, days, end_date)
+        if summaries:
+            return summaries
+
+        log.debug(f"Stockbit broker data unavailable for {ticker}.")
+        return []
 
     def calculate_daily_flow(self, summary: BrokerSummary) -> DailyFlow:
         """Calculate flow metrics for a single day."""
@@ -248,50 +254,85 @@ class FlowTracker:
             unknown_net=profile_nets[BrokerProfile.UNKNOWN],
         )
 
-    def detect_accumulation_phase(self, cumulative_flow: CumulativeFlow) -> AccumulationPhase:
+    def detect_accumulation_phase(
+        self,
+        cumulative_flow: CumulativeFlow,
+        market_cap: float = 0.0,
+        cmf_val: Optional[float] = None,
+        is_breakout: bool = False,
+        is_breakdown: bool = False,
+        cr3: float = 0.0,
+        bandar_avg: float = 0.0,
+        price: float = 0.0,
+    ) -> AccumulationPhase:
         """
-        Detect accumulation/distribution phase based on flow patterns.
+        Detect accumulation/distribution phase based on Dow Theory Matrix:
+        Price Action + Technical Money Flow (CMF/MFI) + Bandar Flow + CR3 + Foreign vs Retail.
 
         Phase detection logic:
-        - EARLY_ACCUMULATION: 2-3 days consistent buying
-        - MID_ACCUMULATION: 4-6 days
-        - LATE_ACCUMULATION: 7+ days, almost ready
-        - MARKUP_READY: All signals align
-        - DISTRIBUTION phases: reverse logic
+        - Big Cap (Market Cap >= 10T IDR): Requires min 7 days streak for Late Accumulation / Markup Ready.
+        - Mid/Small Cap (Market Cap < 10T IDR): CR3 Concentration (>65%), Posisi vs Bandar Avg, Foreign Flow Agregat.
         """
         streak = cumulative_flow.current_streak
         acc_days = cumulative_flow.accumulation_days
         dist_days = cumulative_flow.distribution_days
         total_days = cumulative_flow.period_days
 
-        # Check for markup ready conditions
-        if streak >= 5:
-            # Strong accumulation streak
-            smart_money_positive = cumulative_flow.total_smart_money_net > 0
-            retail_negative = cumulative_flow.total_retail_net < 0
+        # Tiered threshold based on Market Cap
+        is_big_cap = market_cap >= 10_000_000_000_000
+        min_streak_late = 7 if is_big_cap else 3
+        min_streak_mid = 4 if is_big_cap else 2
 
-            if smart_money_positive and retail_negative:
-                # Smart money buying, retail selling = contrarian bullish
+        smart_money_positive = cumulative_flow.total_smart_money_net > 0
+        foreign_positive = cumulative_flow.total_foreign_net > 0
+        retail_negative = cumulative_flow.total_retail_net < 0
+        has_stealth_inflow = cmf_val is not None and cmf_val > 0
+        has_massive_inflow = cmf_val is not None and cmf_val > 0.15
+        has_massive_outflow = cmf_val is not None and cmf_val < -0.10
+
+        is_above_bandar = (bandar_avg > 0 and price >= bandar_avg * 0.985) if (bandar_avg > 0 and price > 0) else False
+        is_highly_concentrated = (cr3 >= 65.0)
+
+        # 1. Markup Phase (Fase 2: Public Participation / Markup)
+        if is_breakout or (is_above_bandar and is_highly_concentrated) or (is_above_bandar and foreign_positive):
+            return AccumulationPhase.MARKUP
+        if streak >= min_streak_mid and has_massive_inflow and (smart_money_positive or foreign_positive):
+            return AccumulationPhase.MARKUP
+
+        # 2. Markdown Phase (Fase 4: Panic Phase / Markdown)
+        if is_breakdown or (streak <= -min_streak_mid and has_massive_outflow and not (smart_money_positive or foreign_positive)):
+            return AccumulationPhase.MARKDOWN
+
+        # 3. Markup Ready & Accumulation Phases (Fase 1: Accumulation)
+        if is_highly_concentrated or (foreign_positive and abs(cumulative_flow.total_foreign_net) > abs(cumulative_flow.total_retail_net)):
+            if is_above_bandar or has_stealth_inflow:
                 return AccumulationPhase.MARKUP_READY
-            elif streak >= 7:
+            elif streak >= min_streak_late or acc_days >= min_streak_late:
                 return AccumulationPhase.LATE_ACCUMULATION
             else:
                 return AccumulationPhase.MID_ACCUMULATION
 
-        # Accumulation phases
-        if streak >= 2:
-            if streak >= 7:
+        if streak >= min_streak_mid:
+            if (smart_money_positive and retail_negative and streak >= (min_streak_late - 2)) or (has_stealth_inflow and smart_money_positive):
+                return AccumulationPhase.MARKUP_READY
+            elif streak >= min_streak_late:
                 return AccumulationPhase.LATE_ACCUMULATION
-            elif streak >= 4:
+            else:
+                return AccumulationPhase.MID_ACCUMULATION
+
+        if streak >= 1 or has_stealth_inflow or foreign_positive:
+            if streak >= min_streak_late:
+                return AccumulationPhase.LATE_ACCUMULATION
+            elif streak >= min_streak_mid:
                 return AccumulationPhase.MID_ACCUMULATION
             else:
                 return AccumulationPhase.EARLY_ACCUMULATION
 
-        # Distribution phases (negative streak)
-        if streak <= -2:
-            if streak <= -7:
+        # 4. Distribution Phases (Fase 3: Distribution)
+        if (streak <= -1 or (cmf_val is not None and cmf_val < -0.05)) and not is_above_bandar and not is_highly_concentrated:
+            if streak <= -min_streak_late or (has_massive_outflow and retail_negative):
                 return AccumulationPhase.LATE_DISTRIBUTION
-            elif streak <= -4:
+            elif streak <= -min_streak_mid:
                 return AccumulationPhase.MID_DISTRIBUTION
             else:
                 return AccumulationPhase.EARLY_DISTRIBUTION
@@ -301,9 +342,9 @@ class FlowTracker:
             acc_ratio = acc_days / total_days
             dist_ratio = dist_days / total_days
 
-            if acc_ratio >= 0.7:
+            if acc_ratio >= 0.7 or is_highly_concentrated:
                 return AccumulationPhase.MID_ACCUMULATION
-            elif dist_ratio >= 0.7:
+            elif dist_ratio >= 0.7 and not is_above_bandar:
                 return AccumulationPhase.MID_DISTRIBUTION
 
         return AccumulationPhase.NEUTRAL

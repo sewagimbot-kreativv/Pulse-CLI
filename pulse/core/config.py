@@ -39,7 +39,6 @@ class AISettings(BaseSettings):
     # Available models from CLIProxyAPI
     available_models: dict[str, str] = Field(
         default={
-            "gemini-3-flash-preview": "Gemini 3 Flash Preview [Antigravity]",
             "gemini-2.5-flash": "Gemini 2.5 Flash [Antigravity]",
             "gemini-2.5-flash-lite": "Gemini 2.5 Flash Lite [Antigravity]",
             "gemini-claude-sonnet-4-5": "Claude Sonnet 4.5 [Antigravity]",
@@ -200,6 +199,11 @@ class Settings(BaseSettings):
         
         # Check provider-specific models
         provider_models = {
+            "qwen3.7-flash-2026-07-15": "Qwen 3.7 Flash [Sumopod]",
+            "deepseek-v4-flash": "DeepSeek V4 Flash [Sumopod]",
+            "deepseek-v4-flash-vision-exp": "DeepSeek V4 Flash Vision [Sumopod]",
+            "mimo-v2.5": "Mimo V2.5 [Sumopod]",
+            "MiniMax-M2.7-highspeed": "MiniMax M2.7 [Sumopod]",
             "deepseek-chat": "DeepSeek V3 (Chat)",
             "deepseek-reasoner": "DeepSeek R1 (Reasoner)",
             "gemini-2.5-flash": "Gemini 2.5 Flash",
@@ -225,11 +229,12 @@ class Settings(BaseSettings):
                 {"id": "gemini-1.5-pro", "name": "Gemini 1.5 Pro"}
             ]
         elif provider == "sumopod":
-            default_m = getattr(self.ai, "default_model", "gpt-4o-mini")
+            default_m = getattr(self.ai, "default_model", "deepseek-v4-flash")
             base_list = [
-                {"id": "gpt-4o-mini", "name": "gpt-4o-mini (Sumopod)"},
-                {"id": "gpt-4o", "name": "gpt-4o (Sumopod)"},
-                {"id": "claude-3-5-sonnet", "name": "claude-3-5-sonnet (Sumopod)"}
+                {"id": "qwen3.7-flash-2026-07-15", "name": "Qwen 3.7 Flash (Ultra Fast)"},
+                {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash (Performance)"},
+                {"id": "mimo-v2.5", "name": "Mimo V2.5 (Eco)"},
+                {"id": "MiniMax-M2.7-highspeed", "name": "MiniMax M2.7 (Highspeed)"},
             ]
             if default_m and not any(m["id"] == default_m for m in base_list):
                 base_list.insert(0, {"id": default_m, "name": f"{default_m} (Sumopod)"})

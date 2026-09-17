@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+        content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="FIOS Bot">
+    <meta name="theme-color" content="#070a0e">
+    <title>FIOS - Personal Trading Assistant</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+        rel="stylesheet">
+    <!-- TradingView Lightweight Charts CDN -->
+    <script src="https://unpkg.com/lightweight-charts@4.0.1/dist/lightweight-charts.standalone.production.js"></script>
+    <!-- Pulse Modular Stylesheet -->
+    <link rel="stylesheet" href="/css/styles.css">
+</head>
+
+<body>
+
+    <!-- 1. Fixed Icon-Based FIOS Sidebar (NO Numerics 1, 2, 3) -->
+    <aside class="fios-sidebar">
+        <div class="fios-sidebar-logo">
+            <div class="brand">FIOS</div>
+            <div class="sub">FINANCIAL INTELLIGENCE OPERATING SYSTEM</div>
+        </div>
+        <nav class="fios-sidebar-nav">
+            <a class="fios-nav-item active" id="nav-overview" onclick="switchNav('overview')" title="Overview Dashboard">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                    <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                </svg>
+                <span>Overview</span>
+            </a>
+            <a class="fios-nav-item" id="nav-assistant" onclick="switchNav('assistant')" title="FIOS Assistant AI">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                    <path d="M8 10h.01"></path>
+                    <path d="M12 10h.01"></path>
+                    <path d="M16 10h.01"></path>
+                </svg>
+                <span>FIOS Assistant</span>
+            </a>
+            <a class="fios-nav-item" id="nav-screener" onclick="switchNav('screener')" title="Batch Screener Engine">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+                </svg>
+                <span>Batch Screener</span>
+            </a>
+        </nav>
+        <div class="fios-sidebar-footer">
+            <button class="btn" onclick="toggleTheme()" style="background: transparent; border: 1px solid rgba(255,255,255,0.1); color: #929BA7; font-size: 0.72rem; padding: 6px 12px; border-radius: 20px; cursor: pointer; display: flex; align-items: center; gap: 6px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                </svg>
+                <span>Dark</span>
+            </button>
+        </div>
+    </aside>
+
+    <!-- Main Workspace Area (Padded 140px past fixed sidebar) -->
+    <div class="fios-main-wrapper">
+
+    <header>
+        <div class="logo-container">
+            <div class="logo-badge">FIOS</div>
+            <h1>Interactive Charts</h1>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px;">
+            <button class="btn" id="backup-github-btn" onclick="backupToGitHub()"
+                style="background-color: var(--card-color); border: 1px solid var(--border-color); color: var(--primary); display: flex; align-items: center; gap: 6px; font-size: 0.85rem; padding: 6px 12px; cursor: pointer;"
+                title="Backup code to GitHub">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                    <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                    <polyline points="7 3 7 8 15 8"></polyline>
+                </svg>
+                Backup GitHub
+            </button>
+            <button class="btn" id="settings-toggle-btn"
+                style="background-color: var(--bg-color); border: 1px solid var(--border-color); display: flex; align-items: center; gap: 8px; font-size: 0.85rem; padding: 6px 12px; cursor: pointer;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path
+                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z">
+                    </path>
+                </svg>
+                Settings
+            </button>
+        </div>
+    </header>
+
+    <!-- Drag & Drop Vision Upload Overlay -->
+    <div id="drag-drop-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(15, 23, 42, 0.88); backdrop-filter: blur(10px); z-index: 99999; flex-direction: column; align-items: center; justify-content: center; border: 4px dashed #a855f7; pointer-events: none;">
+        <span style="font-size: 4rem; margin-bottom: 16px;">📷</span>
+        <h2 style="color: #c084fc; font-weight: 700; font-size: 1.6rem; margin-bottom: 8px;">Lepaskan Screenshot di Sini
+        </h2>
+        <p style="color: var(--text-muted); font-size: 1rem;">AI Vision Multimodal akan otomatis mengekstrak ticker &
+            melakukan Batch Screening</p>
+    </div>
+
+    <main>
+        <div class="control-panel">
+            <div class="input-group">
+                <label for="ticker-input">Kode Saham (IDX)</label>
+                <div class="ticker-input-wrapper">
+                    <input type="text" id="ticker-input" placeholder="BBCA, BBRI, IHSG" value="IHSG">
+                    <button class="btn" id="load-btn">Load</button>
+                    <button class="btn" id="vision-btn"
+                        style="background: linear-gradient(135deg, #a855f7, #6366f1); color: #fff; margin-left: 6px;"
+                        title="Upload screenshot to batch screen stocks via AI Vision">📷 Vision Screen</button>
+                    <input type="file" id="vision-file-input" accept="image/*" style="display: none;">
+                </div>
+            </div>
+
+            <div class="input-group">
+                <label>Timeframe</label>
+                <div class="timeframe-selector">
+                    <button class="tf-btn" data-period="4h">4H</button>
+                    <button class="tf-btn" data-period="1mo">1M</button>
+                    <button class="tf-btn active" data-period="3mo">3M</button>
+                    <button class="tf-btn" data-period="6mo">6M</button>
+                    <button class="tf-btn" data-period="1y">1Y</button>
+                </div>
+            </div>
+
+            <div class="input-group" style="margin-left: auto;">
+                <label>Technical Indicators</label>
+                <div class="legend-indicator" style="flex-wrap: wrap; gap: 8px;">
+                    <div class="legend-item active" id="ind-ema" onclick="toggleIndicator('ema')"
+                        style="cursor: pointer;" title="EMA 21 & EMA 50">
+                        <span class="color-dot" style="background-color: #f0883e"></span>
+                        <span>EMA 21/50</span>
+                    </div>
+                    <div class="legend-item active" id="ind-bb1" onclick="toggleIndicator('bb1')"
+                        style="cursor: pointer;" title="Bollinger Bands (20, 0.7)">
+                        <span class="color-dot" style="background-color: #38bdf8"></span>
+                        <span>BB (20,0.7)</span>
+                    </div>
+                    <div class="legend-item active" id="ind-bb2" onclick="toggleIndicator('bb2')"
+                        style="cursor: pointer;" title="Bollinger Bands (20, 2.0)">
+                        <span class="color-dot" style="background-color: #fbbf24"></span>
+                        <span>BB (20,2.0)</span>
+                    </div>
+                    <div class="legend-item active" id="ind-rsi" onclick="toggleIndicator('rsi')"
+                        style="cursor: pointer;" title="RSI (14) Sub-chart (20-50-80)">
+                        <span class="color-dot" style="background-color: #f97316"></span>
+                        <span>RSI(14)</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="dashboard-grid" style="display: flex; flex-direction: column; gap: 24px;">
+            <!-- 0. LEVEL 1 HERO CARD: FIOS VIEW -->
+            <div class="fios-hero-card" id="fios-hero-card" style="background-color: var(--card-color); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px;">
+                <div style="display: flex; flex-direction: column;">
+                    <div style="font-size: 0.68rem; letter-spacing: 1px; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">FIOS VIEW</div>
+                    <div style="font-size: 1.5rem; font-weight: 700; color: #E7B83F; margin: 4px 0;" id="hero-thesis-title">ACCUMULATION</div>
+                    <div style="font-size: 0.8rem; color: var(--text-muted);" id="hero-thesis-sub">Early Markup Phase</div>
+                    <div style="display: flex; align-items: center; gap: 10px; margin-top: 12px;">
+                        <div style="width: 46px; height: 46px; border-radius: 50%; border: 3px solid #E7B83F; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; font-weight: 700; color: #E7E9EC;" id="hero-confidence-ring">74%</div>
+                        <span style="font-size: 0.75rem; color: var(--text-muted);">Confidence</span>
+                    </div>
+                </div>
+                <div style="display: flex; flex-direction: column; justify-content: center;">
+                    <div style="font-size: 0.68rem; letter-spacing: 1px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; margin-bottom: 6px;">FACTS & REASONING</div>
+                    <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;" id="hero-facts-prose">Smart money is accumulating. Price has reclaimed key levels, but markup confirmation is still required.</p>
+                </div>
+                <div style="display: flex; flex-direction: column; justify-content: center; gap: 6px;">
+                    <div style="font-size: 0.68rem; letter-spacing: 1px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; margin-bottom: 2px;">SIGNALS</div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span>Trend</span><span style="color: #2FD071; font-weight: 600;" id="hero-sig-trend">↑ Uptrend</span></div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span>Momentum</span><span style="color: #2FD071; font-weight: 600;" id="hero-sig-momentum">↑ Improving</span></div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span>Volume</span><span style="color: var(--text-muted);" id="hero-sig-volume">-- Normal</span></div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span>Volatility</span><span style="color: var(--text-muted);" id="hero-sig-volatility">-- Normal</span></div>
+                </div>
+                <div style="display: flex; flex-direction: column; justify-content: center; gap: 6px; font-family: 'JetBrains Mono', monospace;">
+                    <div style="font-size: 0.68rem; letter-spacing: 1px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; margin-bottom: 2px; font-family: sans-serif;">KEY LEVELS</div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span>Support</span><span id="hero-lvl-support">590</span></div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span>Pivot</span><span id="hero-lvl-pivot">625</span></div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span>Resistance</span><span id="hero-lvl-resistance">659</span></div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.82rem;"><span style="color: #FF4D4D; font-weight: 700;">Invalidation</span><span style="color: #FF4D4D; font-weight: 700;" id="hero-lvl-invalidation">&lt; 590</span></div>
+                </div>
+            </div>
+
+            <!-- 1. Main Chart Card -->
+            <div class="chart-card">
+                <div class="overlay" id="loading-overlay">
+                    <div class="spinner"></div>
+                    <div style="font-weight: 500;">Loading stock data...</div>
+                </div>
+
+                <div class="overlay" id="error-overlay">
+                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="12" y1="8" x2="12"></line>
+                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                    </svg>
+                    <div class="error-message" id="error-text">Failed to fetch data</div>
+                    <button class="btn" onclick="retryLoad()"
+                        style="background-color: var(--card-color); border: 1px solid var(--border-color)">Retry</button>
+                </div>
+
+                <div class="chart-header">
+                    <div class="chart-info">
+                        <div class="chart-ticker-name">
+                            <span class="chart-title-symbol" id="symbol-display">IHSG</span>
+                            <span class="chart-title-fullname" id="name-display">IDX Composite</span>
+                        </div>
+                    </div>
+                    <div class="price-metrics">
+                        <span class="current-price" id="price-display">Rp 0</span>
+                        <span class="price-change" id="change-display">0.00%</span>
+                    </div>
+                </div>
+
+                <div class="chart-container-wrapper">
+                    <div id="chart-container"></div>
+                </div>
+            </div>
+
+            <!-- Vision Multimodal Batch Screening Result Card (Material Design Style) -->
+            <div id="vision-result-card" class="vision-result-card" style="display: none;">
+                <div
+                    style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <span style="font-size: 1.3rem;">📷</span>
+                        <h3 style="font-size: 1.15rem; font-weight: 700; color: #c084fc; margin: 0;">AI Vision Batch
+                            Screening Dashboard</h3>
+                    </div>
+                    <button onclick="document.getElementById('vision-result-card').style.display='none'"
+                        style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+                </div>
+                <div id="vision-summary-text"
+                    style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 16px; font-style: italic;"></div>
+                <div class="vision-table-wrapper">
+                    <table
+                        style="width: 100%; border-collapse: collapse; font-size: 0.88rem; text-align: left; min-width: 900px;">
+                        <thead>
+                            <tr
+                                style="border-bottom: 1px solid rgba(255, 255, 255, 0.12); color: var(--text-muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.5px;">
+                                <th style="padding: 14px 10px;">Ticker</th>
+                                <th style="padding: 14px 8px; text-align: right;">Last</th>
+                                <th style="padding: 14px 8px; text-align: center;">Trend</th>
+                                <th style="padding: 14px 8px; text-align: center;">Loc</th>
+                                <th style="padding: 14px 8px; text-align: center;">Vol</th>
+                                <th style="padding: 14px 8px; text-align: center;">Total</th>
+                                <th style="padding: 14px 10px;">Dow phase & CR3</th>
+                                <th style="padding: 14px 10px;">Avg Bandar</th>
+                                <th style="padding: 14px 10px;">Valuation</th>
+                                <th style="padding: 14px 10px;">Entry & SL</th>
+                                <th style="padding: 14px 8px; text-align: center;">Keputusan</th>
+                            </tr>
+                        </thead>
+                        <tbody id="vision-table-body"></tbody>
+                    </table>
+                </div>
+                <div id="vision-cards-mobile" class="vision-cards-mobile"></div>
+            </div>
+
+            <!-- 2. Broker Summary & Bandarmologi Section (Sprint 3) - Directly Below Main Chart -->
+            <div class="bandarmology-card"
+                style="background-color: var(--card-color); border: 1px solid var(--border-color); border-radius: 16px; padding: 24px; box-shadow: 0 6px 30px rgba(0, 0, 0, 0.25);">
+                <div
+                    style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <div style="width: 10px; height: 10px; border-radius: 50%; background-color: var(--primary);">
+                        </div>
+                        <h3 style="font-size: 1.1rem; font-weight: 700; color: var(--text-main); margin: 0;">Broker Flow
+                            & Bandarmologi Summary (<span id="broker-symbol-display">ADMR</span>)</h3>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <span id="broker-phase-badge"
+                            style="padding: 6px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; background-color: rgba(46, 160, 67, 0.15); color: var(--success); border: 1px solid rgba(46, 160, 67, 0.3);">
+                            🔥 BIG ACCUMULATION
+                        </span>
+                        <span id="broker-score-badge"
+                            style="padding: 6px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; background-color: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);">
+                            Flow Score: 82.5/100
+                        </span>
+                        <span id="broker-avg-badge"
+                            style="padding: 6px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; background-color: rgba(234, 179, 8, 0.15); color: #eab308; border: 1px solid rgba(234, 179, 8, 0.3);">
+                            🏷️ Avg Bandar: -
+                        </span>
+                        <span id="broker-cr3-badge"
+                            style="padding: 6px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; background-color: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.3);">
+                            📊 CR3: -
+                        </span>
+                    </div>
+                </div>
+
+                <!-- 3-Column Layout: Pie Chart + Top 5 Buyers + Top 5 Sellers -->
+                <div
+                    style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; align-items: stretch;">
+                    <!-- Column 1: Broker Participation Pie Chart -->
+                    <div
+                        style="background-color: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-color); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 220px;">
+                        <div
+                            style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 10px;">
+                            Broker Participation</div>
+                        <canvas id="broker-pie-chart" width="130" height="130"></canvas>
+                        <div
+                            style="display: flex; justify-content: space-around; width: 100%; margin-top: 14px; font-size: 0.78rem; flex-wrap: wrap; gap: 8px;">
+                            <span style="color: #38bdf8; font-weight: 600;">● Foreign: <span
+                                    id="pct-foreign">71%</span></span>
+                            <span style="color: #a371f7; font-weight: 600;">● Domestic: <span
+                                    id="pct-domestic">14%</span></span>
+                            <span style="color: #f0883e; font-weight: 600;">● Retail: <span
+                                    id="pct-retail">15%</span></span>
+                        </div>
+                    </div>
+
+                    <!-- Column 2: Top 5 Buyers -->
+                    <div
+                        style="background-color: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-color); border-radius: 12px; padding: 18px;">
+                        <div
+                            style="font-size: 0.88rem; font-weight: 600; color: var(--success); margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
+                            <span>Top 5 Net Buyers</span>
+                            <span id="total-buy-val" style="font-size: 0.78rem; color: var(--text-muted);">Rp
+                                39.8B</span>
+                        </div>
+                        <div id="top-buyers-list" style="display: flex; flex-direction: column; gap: 8px;">
+                            <!-- JS injected buyer rows -->
+                        </div>
+                    </div>
+
+                    <!-- Column 3: Top 5 Sellers -->
+                    <div
+                        style="background-color: rgba(255, 255, 255, 0.02); border: 1px solid var(--border-color); border-radius: 12px; padding: 18px;">
+                        <div
+                            style="font-size: 0.88rem; font-weight: 600; color: var(--danger); margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
+                            <span>Top 5 Net Sellers</span>
+                            <span id="total-sell-val" style="font-size: 0.78rem; color: var(--text-muted);">Rp
+                                35.1B</span>
+                        </div>
+                        <div id="top-sellers-list" style="display: flex; flex-direction: column; gap: 8px;">
+                            <!-- JS injected seller rows -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2.5. FIOS ANALYSIS NARRATIVE (4 COLUMNS) -->
+            <div class="fios-analysis-card" id="fios-analysis-card" style="background-color: var(--card-color); border: 1px solid var(--border-color); border-radius: 12px; padding: 20px;">
+                <div style="font-size: 0.78rem; letter-spacing: 1px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; margin-bottom: 16px;">FIOS ANALYSIS</div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px;">
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 700; color: #E7B83F; margin-bottom: 8px;">Key Takeaway</div>
+                        <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.5;" id="narrative-takeaway">ASSA menunjukkan akumulasi oleh broker besar dengan flow asing yang positif. Harga berada di atas EMA50 dan mendekati resistance kuat. Konfirmasi breakout di atas Rp 660 akan menguatkan fase markup.</p>
+                    </div>
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 700; color: #2FD071; margin-bottom: 8px;">Bull Case</div>
+                        <ul style="font-size: 0.82rem; color: var(--text-muted); padding-left: 16px; line-height: 1.6;" id="narrative-bullcase">
+                            <li>Foreign flow net buy</li>
+                            <li>Broker accumulation increasing</li>
+                            <li>Price above key moving averages</li>
+                            <li>Sector sentiment improving</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 700; color: #FF4D4D; margin-bottom: 8px;">Risk / Invalidation</div>
+                        <ul style="font-size: 0.82rem; color: var(--text-muted); padding-left: 16px; line-height: 1.6;" id="narrative-risk">
+                            <li>Breakdown below Rp 590</li>
+                            <li>Foreign flow reversal</li>
+                            <li>High concentration (CR3 &gt; 60%)</li>
+                            <li>Weak market breadth</li>
+                        </ul>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 8px; font-family: 'JetBrains Mono', monospace;">
+                        <div style="font-size: 0.85rem; font-weight: 700; color: var(--text-main); margin-bottom: 4px; font-family: sans-serif;">Potential Scenario</div>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.8rem;"><span style="color: #2FD071; font-weight: 600;">Bullish Scenario</span><span id="scen-bull">660 – 690</span></div>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.8rem;"><span style="color: #E7B83F; font-weight: 600;">Neutral Scenario</span><span id="scen-neut">590 – 660</span></div>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.8rem;"><span style="color: #FF4D4D; font-weight: 600;">Bearish Scenario</span><span id="scen-bear">550 – 590</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. FIOS AI Command Center Card (Separated cleanly by 24px gap) -->
+            <div class="bot-card">
+                <div class="bot-header">
+                    <div class="bot-title">
+                        <span class="pulse-indicator"></span>
+                        <span>FIOS Personal Assistant</span>
+                    </div>
+                    <button class="btn btn-sm" onclick="clearBotChat()"
+                        style="background-color: transparent; border: 1px solid var(--border-color); padding: 4px 8px; font-size: 0.8rem; cursor: pointer; color: var(--text-muted);">Clear</button>
+                </div>
+                <div class="bot-messages" id="bot-messages">
+                    <div class="message welcome">
+                        Halo! Saya <b>FIOS</b>, asisten intelijen pasar modal Anda.
+                        <br>Gunakan alur analisis sistematis di bawah (Langkah 1 ➔ 5):
+                        <br><code>1. Makro</code> ➔ <code>2. Fast Radar</code> ➔ <code>3. Dow</code> ➔ <code>4. Bandar</code> ➔ <code>5. AI Verdict</code>
+                    </div>
+                </div>
+                <div class="quick-commands">
+                    <button class="quick-cmd-btn" onclick="toggleCommandPalette(true)"
+                        style="background: rgba(46, 160, 67, 0.18); border: 1px solid var(--primary); color: #3fb950; font-weight: 600;"
+                        title="Buka daftar perintah lengkap (⌘K / Ctrl+K)">⚡ Perintah (⌘K)</button>
+                    <button class="quick-cmd-btn" onclick="runQuickCommand('overview')"
+                        style="background: linear-gradient(135deg, rgba(88, 166, 255, 0.15), rgba(163, 113, 247, 0.15)); border: 1px solid #58a6ff; color: #58a6ff; font-weight: 600;"
+                        title="Langkah 1: Konteks Makro, Sovereign Risk & Sentimen IHSG">🌅 1. Makro</button>
+                    <button class="quick-cmd-btn" onclick="runQuickCommand('fast')"
+                        style="background: rgba(234, 179, 8, 0.15); border: 1px solid #eab308; color: #eab308; font-weight: 600;"
+                        title="Langkah 2: Radar Peluang Cepat Scalp & 1-Day Swing (< 2.5s)">⚡ 2. Fast Radar</button>
+                    <button class="quick-cmd-btn" onclick="runQuickCommand('dow')"
+                        style="border-color: rgba(234, 179, 8, 0.4); color: #eab308;"
+                        title="Langkah 3: Verifikasi 4 Fase Siklus Akumulasi/Markup">🟡 3. Dow Phase</button>
+                    <button class="quick-cmd-btn" onclick="runQuickCommand('bandar')"
+                        style="border-color: rgba(210, 153, 34, 0.4); color: #d29922;"
+                        title="Langkah 4: Lacak Aliran Dana Bandar & Big Fund Asing">💼 4. Bandar</button>
+                    <button class="quick-cmd-btn" onclick="runQuickCommand('analyze')"
+                        style="background: rgba(46, 160, 67, 0.15); border: 1px solid #3fb950; color: #3fb950; font-weight: 600;"
+                        title="Langkah 5: Vonis Taktis & Keputusan Manajer Investasi">🧠 5. AI Verdict</button>
+                </div>
+                <div class="agent-selector-wrapper">
+                    <div class="agent-trigger-bar" onclick="toggleAgentDropdown(event)"
+                        title="Klik untuk ganti mode AI Agent">
+                        <span
+                            style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted); display: flex; align-items: center; gap: 4px;">⚡
+                            Agent:</span>
+                        <div class="agent-active-badge">
+                            <span class="agent-dot"></span>
+                            <span id="active-agent-label">Performance</span>
+                            <span style="font-size: 0.65rem; margin-left: 2px; opacity: 0.8;">▼</span>
+                        </div>
+                    </div>
+                    <div class="agent-dropdown-menu" id="agent-dropdown-menu" style="display: none;">
+                        <button class="agent-dropdown-item active" id="agent-opt-perf"
+                            onclick="selectAgentModel('perf', 'deepseek-v4-flash')">
+                            <span class="agent-dot"></span> ⚡ Performance (DeepSeek-V4)
+                        </button>
+                        <button class="agent-dropdown-item" id="agent-opt-qwen"
+                            onclick="selectAgentModel('qwen', 'qwen3.7-flash-2026-07-15')">
+                            <span class="agent-dot"></span> 🚀 Flash (Qwen-3.7)
+                        </button>
+                        <button class="agent-dropdown-item" id="agent-opt-xmi"
+                            onclick="selectAgentModel('xmi', 'mimo-v2.5')">
+                            <span class="agent-dot"></span> 🌱 XMI (mimo-v2.5)
+                        </button>
+                        <button class="agent-dropdown-item" id="agent-opt-mm27"
+                            onclick="selectAgentModel('mm27', 'MiniMax-M2.7-highspeed')">
+                            <span class="agent-dot"></span> 🤑 MM2.7 (MiniMax-M2.7)
+                        </button>
+                    </div>
+                </div>
+                <div class="bot-input-container">
+                    <input type="text" id="bot-input" placeholder="Tulis pesan atau /perintah..."
+                        onkeypress="handleBotInputKeypress(event)">
+                    <button class="btn" id="bot-send-btn" onclick="sendBotMessage()">Kirim</button>
+                    <button class="cancel-btn" id="bot-cancel-btn" style="display: none;" onclick="cancelBotMessage()">⏹ Batal</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        FIOS - Financial Intelligence
+
+        <i style="color: var(--text-muted);">See clearly. Decide intelligently. Compound quietly.</i>
+    </footer>
+
+    <!-- Settings Drawer Backdrop -->
+    <div class="drawer-backdrop" id="settings-backdrop"></div>
+
+    <!-- Settings Drawer -->
+    <div class="settings-drawer" id="settings-drawer">
+        <div class="drawer-header">
+            <div class="drawer-title">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path
+                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z">
+                    </path>
+                </svg>
+                <span>Configuration Settings</span>
+            </div>
+            <button class="close-btn" id="settings-close-btn">&times;</button>
+        </div>
+
+        <div class="settings-section">
+            <div class="settings-section-title">Stockbit Integration</div>
+            <div class="form-group">
+                <label for="sb-token-input">Daily Access Token (JWT)</label>
+                <div class="input-with-icon">
+                    <input type="password" id="sb-token-input" placeholder="Enter eyJ... token">
+                    <button class="input-icon-btn" type="button" onclick="togglePasswordVisibility('sb-token-input')">
+                        <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                            viewBox="0 0 24 24">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </button>
+                </div>
+                <div class="status-badge" id="sb-status-container">
+                    <span class="status-dot" id="sb-status-dot"></span>
+                    <span id="sb-status-text">Status: Loading...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="settings-section">
+            <div class="settings-section-title">LLM AI Configuration</div>
+
+            <div class="form-group">
+                <label>Select AI Provider</label>
+                <div class="provider-selector">
+                    <div class="provider-option" id="prov-google" onclick="setAIProvider('google')">Google AI</div>
+                    <div class="provider-option" id="prov-deepseek" onclick="setAIProvider('deepseek')">DeepSeek</div>
+                    <div class="provider-option" id="prov-sumopod" onclick="setAIProvider('sumopod')">Sumopod</div>
+                </div>
+            </div>
+
+            <div class="form-group" id="gemini-key-group">
+                <label for="gemini-key-input">Gemini API Key</label>
+                <div class="input-with-icon">
+                    <input type="password" id="gemini-key-input" placeholder="Enter Gemini API Key">
+                    <button class="input-icon-btn" type="button" onclick="togglePasswordVisibility('gemini-key-input')">
+                        <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                            viewBox="0 0 24 24">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </button>
+                </div>
+                <div class="status-badge" id="gemini-status-container" style="margin-top: 4px;">
+                    <span class="status-dot" id="gemini-status-dot"></span>
+                    <span id="gemini-status-text">Status: Key Missing</span>
+                </div>
+            </div>
+
+            <div class="form-group" id="deepseek-key-group" style="display: none;">
+                <label for="deepseek-key-input">DeepSeek API Key</label>
+                <div class="input-with-icon">
+                    <input type="password" id="deepseek-key-input" placeholder="Enter DeepSeek API Key">
+                    <button class="input-icon-btn" type="button"
+                        onclick="togglePasswordVisibility('deepseek-key-input')">
+                        <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                            viewBox="0 0 24 24">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </button>
+                </div>
+                <div class="status-badge" id="deepseek-status-container" style="margin-top: 4px;">
+                    <span class="status-dot" id="deepseek-status-dot"></span>
+                    <span id="deepseek-status-text">Status: Key Missing</span>
+                </div>
+            </div>
+
+            <div class="form-group" id="sumopod-key-group" style="display: none;">
+                <label for="sumopod-key-input">Sumopod API Key</label>
+                <div style="display: flex; gap: 8px;">
+                    <div class="input-with-icon" style="flex: 1;">
+                        <input type="password" id="sumopod-key-input" placeholder="Enter Sumopod API Key (sk-...)">
+                        <button class="input-icon-btn" type="button"
+                            onclick="togglePasswordVisibility('sumopod-key-input')">
+                            <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor"
+                                stroke-width="2" viewBox="0 0 24 24">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                        </button>
+                    </div>
+                    <button class="btn" type="button" id="detect-sumopod-btn" onclick="fetchSumopodModels()"
+                        style="padding: 8px 12px; font-size: 0.8rem; white-space: nowrap; background: #38bdf8; color: #000; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">
+                        ⚡ Detect Agents
+                    </button>
+                </div>
+                <div class="status-badge" id="sumopod-status-container" style="margin-top: 4px;">
+                    <span class="status-dot" id="sumopod-status-dot"></span>
+                    <span id="sumopod-status-text">Status: Key Missing</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="model-select">Active Model / Agent</label>
+                <select class="form-select" id="model-select"
+                    onchange="currentModel = this.value; updateActiveAgentStatus();"></select>
+                <div id="model-warning"
+                    style="font-size: 0.8rem; color: var(--danger); margin-top: 4px; display: none;">
+                    * Please enter the API key above to enable models.
+                </div>
+                <div class="status-badge" id="active-agent-status-container"
+                    style="margin-top: 6px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); padding: 6px 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px;">
+                    <span class="status-dot active" id="active-agent-dot"></span>
+                    <span id="active-agent-text" style="color: #38bdf8; font-weight: 600; font-size: 0.85rem;">Active
+                        Agent: Loading...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="settings-section">
+            <div class="settings-section-title">Bollinger Bands Custom Settings</div>
+
+            <div style="font-size: 0.85rem; font-weight: 600; color: #38bdf8; margin-bottom: 4px;">BB 1 (Primary Band)
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Length</label>
+                    <input type="number" id="bb1-len" value="20" min="1" max="200"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Mult</label>
+                    <input type="number" id="bb1-mult" value="0.7" step="0.1" min="0.1" max="10"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Offset</label>
+                    <input type="number" id="bb1-offset" value="0" step="1"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+            </div>
+
+            <div style="font-size: 0.85rem; font-weight: 600; color: #fbbf24; margin-top: 10px; margin-bottom: 4px;">BB
+                2 (Secondary Band)</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Length</label>
+                    <input type="number" id="bb2-len" value="20" min="1" max="200"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Mult</label>
+                    <input type="number" id="bb2-mult" value="2.0" step="0.1" min="0.1" max="10"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Offset</label>
+                    <input type="number" id="bb2-offset" value="0" step="1"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+            </div>
+        </div>
+
+        <button class="btn" id="save-settings-btn" style="width: 100%; margin-top: 16px; padding: 12px;">Save
+            Configurations</button>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast" id="toast">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"
+            id="toast-icon">
+            <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+        <span id="toast-message">Settings saved successfully!</span>
+    </div>
+
+    <!-- Floating Scroll Navigation Buttons (Top & Bottom) -->
+    <div class="floating-scroll-nav" id="floating-scroll-nav">
+        <button class="scroll-btn" onclick="scrollToTop()" title="Kembali ke atas layar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="18 15 12 9 6 15"></polyline>
+            </svg>
+        </button>
+        <button class="scroll-btn" onclick="scrollToBottom()" title="Ke bawah layar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+        </button>
+    </div>
+
+    <!-- Command Shortcuts Palette Modal & Backdrop -->
+    <div class="cmd-backdrop" id="cmd-backdrop" onclick="toggleCommandPalette(false)"></div>
+
+    <div class="cmd-palette-modal" id="cmd-palette-modal">
+        <div class="cmd-header">
+            <div class="cmd-search-row">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.5"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="text" class="cmd-search-input" id="cmd-search-input"
+                    placeholder="Ketik untuk mencari perintah... (misal: dow, bandar, gems, plan)"
+                    oninput="filterCommands(this.value)">
+                <button class="cmd-close-btn" onclick="toggleCommandPalette(false)" title="Tutup (Esc)">&times;</button>
+            </div>
+            <div class="cmd-categories">
+                <button class="cmd-cat-btn active" onclick="filterCommandCategory('all', this)">✨ Semua</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('dow', this)">🟡 Dow Theory</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('bandar', this)">💼 Bandar & Flow</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('screener', this)">📈 Screener</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('technical', this)">📊 Teknikal</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('market', this)">🌅 Market</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('util', this)">⚙️ Utility</button>
+            </div>
+        </div>
+
+        <div class="cmd-list" id="cmd-list">
+            <!-- Sleeper Frequency Anomaly Screener Card (Shortcut Target) -->
+            <div class="cmd-card featured" data-cat="screener dow" onclick="insertCommandText('/sleeper', true)" style="border: 1px solid var(--primary); background: rgba(16, 185, 129, 0.08);">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">⚡</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span style="font-weight: 700; color: var(--primary);">🎯 Sleeper Freq Anomaly Screener (Confidence > 60%)</span>
+                            <span class="cmd-syntax-badge" style="background: var(--primary); color: #000; font-weight: bold;">⌘K /sleeper</span>
+                        </div>
+                        <div class="cmd-card-desc">Saring emiten sepi/unwatched yang mengalami lonjakan frekuensi & order splitting institusi tepat saat harga masih diam.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn" style="background: var(--primary); color: #000; font-weight: 700;">Jalankan ⚡</span></div>
+            </div>
+
+            <!-- Dow Theory Commands -->
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow scan trending', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🔥</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Scan Trending Stockbit / Live Market</span>
+                            <span class="cmd-syntax-badge">/dow scan trending</span>
+                        </div>
+                        <div class="cmd-card-desc">Petakan saham paling ramai ditransaksikan & trending di Stockbit/Bursa ke 4 fase Dow.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow scan anomali_val', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">💥</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Scan Anomali Value vs 20-Day</span>
+                            <span class="cmd-syntax-badge">/dow scan anomali_val</span>
+                        </div>
+                        <div class="cmd-card-desc">Deteksi lonjakan nilai transaksi harian (> 1.5x turnover 20d) untuk menangkap early inflow.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow scan anomali_freq', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">⚡</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Scan Anomali Freq/Vol vs 20-Day</span>
+                            <span class="cmd-syntax-badge">/dow scan anomali_freq</span>
+                        </div>
+                        <div class="cmd-card-desc">Deteksi lonjakan frekuensi & volume harian (> 1.8x rata-rata 20d) pada saham yang baru bangun.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow scan gems', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🟡</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Scan 4 Fase Hidden Gems</span>
+                            <span class="cmd-syntax-badge">/dow scan gems</span>
+                        </div>
+                        <div class="cmd-card-desc">Petakan seluruh saham lapis 2 & hidden gems ke 4 fase Dow Theory (Akumulasi, Markup, Distribusi, Markdown).</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow scan lq45', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🏛️</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Scan 4 Fase LQ45</span>
+                            <span class="cmd-syntax-badge">/dow scan lq45</span>
+                        </div>
+                        <div class="cmd-card-desc">Petakan 45 saham bluechip LQ45 ke dalam 4 fase Dow Theory lengkap.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow akumulasi gems', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">💎</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Screen Fase Akumulasi Senyap</span>
+                            <span class="cmd-syntax-badge">/dow akumulasi gems</span>
+                        </div>
+                        <div class="cmd-card-desc">Cari saham second/third-liner yang sedang diakumulasi diam-diam oleh Smart Money.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow markup gems', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🚀</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Screen Fase Siap / Sedang Markup</span>
+                            <span class="cmd-syntax-badge">/dow markup gems</span>
+                        </div>
+                        <div class="cmd-card-desc">Cari saham yang siap breakout (Markup Ready) atau sedang trending up kencang.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow distribusi gems', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">⚠️</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Screen Fase Distribusi / Retail Trap</span>
+                            <span class="cmd-syntax-badge">/dow distribusi gems</span>
+                        </div>
+                        <div class="cmd-card-desc">Deteksi tanda bahaya saham yang mulai ditinggalkan bandar sementara retail masih beli.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="dow" onclick="insertCommandText('/dow ', false)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🎯</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Analisis Dow Saham Tunggal</span>
+                            <span class="cmd-syntax-badge">/dow &lt;TICKER&gt;</span>
+                        </div>
+                        <div class="cmd-card-desc">Cek detail fase Dow, Smart Money net, Bandar Avg, CR3, dan CMF-20 saham spesifik.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Ketik</span></div>
+            </div>
+
+            <!-- Bandarmology Commands -->
+            <div class="cmd-card" data-cat="bandar" onclick="insertCommandText('/bandar scan lq45', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">💼</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Scan Markup-Ready Bandarmology</span>
+                            <span class="cmd-syntax-badge">/bandar scan lq45</span>
+                        </div>
+                        <div class="cmd-card-desc">Scan saham dengan skor kesiapan markup tertinggi berbasis akumulasi multi-hari.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="bandar" onclick="insertCommandText('/bandar ', false)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🕵️‍♂️</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Analisis Bandarmology Multi-Hari</span>
+                            <span class="cmd-syntax-badge">/bandar &lt;TICKER&gt; [hari]</span>
+                        </div>
+                        <div class="cmd-card-desc">Laporan broker flow multi-hari, komposisi broker profil, dan konsistensi Top Buyer.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Ketik</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="bandar" onclick="insertCommandText('/broker ', false)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">📊</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Broker Summary Harian</span>
+                            <span class="cmd-syntax-badge">/broker &lt;TICKER&gt;</span>
+                        </div>
+                        <div class="cmd-card-desc">Ringkasan transaksi broker hari ini, Foreign Net, dan Top 5 Net Buyers/Sellers.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Ketik</span></div>
+            </div>
+
+            <!-- Screener & FIOS Commands -->
+            <div class="cmd-card" data-cat="screener" onclick="insertCommandText('/scan lq45', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">📈</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Overall FIOS Screener (LQ45)</span>
+                            <span class="cmd-syntax-badge">/scan lq45</span>
+                        </div>
+                        <div class="cmd-card-desc">Funnel 5-tahap penyaringan saham terbaik dengan Risk:Reward minimal 1:2.0.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="screener" onclick="insertCommandText('/scan idx80', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🧭</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Overall FIOS Screener (IDX80)</span>
+                            <span class="cmd-syntax-badge">/scan idx80</span>
+                        </div>
+                        <div class="cmd-card-desc">Penyaringan 80 saham teratas untuk mencari kandidat setup swing trade berkualitas.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="screener" onclick="insertCommandText('/fios ', false)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">⚡</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>FIOS Pre-Markup Detection</span>
+                            <span class="cmd-syntax-badge">/fios &lt;TICKER&gt;</span>
+                        </div>
+                        <div class="cmd-card-desc">Evaluasi skor SAPTA dan deteksi kompresi pegas sebelum ledakan harga.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Ketik</span></div>
+            </div>
+
+            <!-- Teknikal & Trading Plan Commands -->
+            <div class="cmd-card" data-cat="technical" onclick="insertCommandText('/teknikal ', false)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">📐</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Teknikal & Trading Plan Realistis</span>
+                            <span class="cmd-syntax-badge">/teknikal &lt;TICKER&gt;</span>
+                        </div>
+                        <div class="cmd-card-desc">Analisis indikator tren, RSI, MACD, support/resist, dan level SL/TP1/TP2 terukur.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Ketik</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="technical" onclick="insertCommandText('/tahp ', false)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">📱</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Mobile Ultra-Concise Trading Plan</span>
+                            <span class="cmd-syntax-badge">/tahp &lt;TICKER&gt;</span>
+                        </div>
+                        <div class="cmd-card-desc">Format ultra-ringkas (max 10 baris) khusus layar HP dengan 3-dot signal & broker flow.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Ketik</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="technical" onclick="insertCommandText('/plan ', false)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">⚖️</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Kalkulator Trading Plan & Ukuran Lot</span>
+                            <span class="cmd-syntax-badge">/plan &lt;TICKER&gt; [modal]</span>
+                        </div>
+                        <div class="cmd-card-desc">Hitung otomatis batasan risiko akun, rasio Risk:Reward, dan alokasi modal maksimal.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Ketik</span></div>
+            </div>
+
+            <!-- Market & General Overview Commands -->
+            <div class="cmd-card" data-cat="market" onclick="insertCommandText('/overview', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🌅</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>FIOS Morning Brew (Standard)</span>
+                            <span class="cmd-syntax-badge">/overview</span>
+                        </div>
+                        <div class="cmd-card-desc">Ringkasan pagi IHSG, Rupiah, Komoditas, dan katalis harian (maksimal 20 baris).</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="market" onclick="insertCommandText('/ovhp', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">☕</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Ultra-Short Morning Brief (HP)</span>
+                            <span class="cmd-syntax-badge">/ovhp</span>
+                        </div>
+                        <div class="cmd-card-desc">Kopi pagi kilat (maksimal 10 baris / 500 karakter) untuk membaca sentimen dalam 30 detik.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <div class="cmd-card" data-cat="market" onclick="insertCommandText('/ihsg', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">📊</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Status Indeks IHSG</span>
+                            <span class="cmd-syntax-badge">/ihsg</span>
+                        </div>
+                        <div class="cmd-card-desc">Kondisi terkini pergerakan Indeks Harga Saham Gabungan dan pasar global.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+
+            <!-- Utility Commands -->
+            <div class="cmd-card" data-cat="util" onclick="insertCommandText('/clear', true)">
+                <div class="cmd-card-left">
+                    <span class="cmd-card-icon">🧹</span>
+                    <div class="cmd-card-info">
+                        <div class="cmd-card-title">
+                            <span>Bersihkan Riwayat Chat</span>
+                            <span class="cmd-syntax-badge">/clear</span>
+                        </div>
+                        <div class="cmd-card-desc">Hapus pesan percakapan di kontainer chat bot untuk memulai sesi baru yang bersih.</div>
+                    </div>
+                </div>
+                <div class="cmd-card-action"><span class="cmd-use-btn">Jalankan</span></div>
+            </div>
+        </div>
+
+        <div class="cmd-footer">
+            <span>💡 <b>Tip:</b> Tekan <code>Esc</code> untuk menutup · Tekan <code>⌘K</code> atau <code>Ctrl+K</code> kapan saja untuk membuka</span>
+            <span style="color: #2ea043; font-weight: 600;">FIOS Pulse-CLI</span>
+        </div>
+    </div>
+
+
+    </div> <!-- End fios-main-wrapper -->
+
+    <!-- Pulse Modular Frontend & Global Orchestrator -->
+    <script src="/js/chart.js?v=20260909_fast_v2"></script>
+    <script src="/js/broker.js?v=20260909_fast_v2"></script>
+    <script src="/js/screener.js?v=20260909_fast_v2"></script>
+    <script src="/js/settings.js?v=20260909_fast_v2"></script>
+    <script src="/js/terminal.js?v=20260909_fast_v2"></script>
+    <script src="/js/orchestrator.js?v=20260909_fast_v2"></script>
+</body>
+</html>

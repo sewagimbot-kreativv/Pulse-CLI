@@ -53,15 +53,24 @@ class TradingPlanGenerator:
         entry_price: float | None = None,
         risk_percent: float = DEFAULT_RISK_PERCENT,
         sl_method: str = "hybrid",
+        stock: Any = None,
+        technical: Any = None,
+        bandar_avg_cost: float | None = None,
+        kalman_atr: dict | None = None,
     ) -> TradingPlan | None:
         """
         Generate complete trading plan for a ticker.
+        Mendukung injeksi objek pre-calculated (Calculate Once, Consume Everywhere).
         
         Args:
             ticker: Stock ticker (e.g., "BBCA")
             entry_price: Custom entry price (None = use current price)
             risk_percent: Risk percentage per trade (default 2%)
             sl_method: Stop loss method ("atr", "support", "percentage", "hybrid")
+            stock: Pre-fetched Stock object
+            technical: Pre-calculated TechnicalIndicators object
+            bandar_avg_cost: Pre-calculated modal bandar
+            kalman_atr: Pre-calculated Kalman-ATR stretch & churning context
             
         Returns:
             TradingPlan object or None if data unavailable
@@ -69,23 +78,123 @@ class TradingPlanGenerator:
         log.info(f"Generating trading plan for {ticker}")
 
         try:
-            # Fetch stock data
-            stock = await self.fetcher.fetch_stock(ticker)
+            # Fetch stock data if not provided
+            if stock is None:
+                stock = await self.fetcher.fetch_stock(ticker)
             if not stock:
                 log.warning(f"No stock data for {ticker}")
                 return None
 
-            # Fetch technical indicators
-            technical = await self.analyzer.analyze(ticker)
+            # Fetch technical indicators if not provided
+            if technical is None:
+                technical = await self.analyzer.analyze(ticker)
             if not technical:
                 log.warning(f"No technical data for {ticker}")
                 return None
 
-            # Use current price if no entry specified
-            entry = entry_price or stock.current_price
-            if not entry or entry <= 0:
-                log.warning(f"Invalid entry price for {ticker}")
+            # Market price
+            current_market_price = stock.current_price
+            if not current_market_price or current_market_price <= 0:
+                log.warning(f"Invalid stock price for {ticker}")
                 return None
+
+            # Check Bandar Avg Cost anchor confluence only if not provided
+            if bandar_avg_cost is None:
+                try:
+                    from pulse.core.data.stockbit import StockbitClient
+                    from pulse.core.analysis.bandarmology.bandarmology import BandarmologyAnalyzer, TradeData
+                    bs_client = StockbitClient()
+                    summary = await bs_client.fetch_broker_summary(ticker)
+                    if summary:
+                        t_data = TradeData.from_broker_summary(summary, stock_info=stock)
+                        bandar_avg_cost = BandarmologyAnalyzer().calculate_bandar_avg_cost(t_data)
+                except Exception as e:
+                    log.debug(f"Could not fetch bandar avg for trading plan: {e}")
+
+            # Penentuan Entry Price & Entry Type (Optimal Pullback / Retest / Custom)
+            entry_type = "market"
+            entry_note = "Harga Pasar (Immediate Execution)"
+
+            if entry_price is not None and entry_price > 0:
+                entry = self._round_to_idx_tick(entry_price)
+                entry_type = "limit"
+                if entry < current_market_price:
+                    diff_pct = ((current_market_price - entry) / current_market_price) * 100
+                    entry_note = f"Custom Limit Order (-{diff_pct:.1f}% di bawah market, Antrean Beli)"
+                elif entry > current_market_price:
+                    diff_pct = ((entry - current_market_price) / current_market_price) * 100
+                    entry_note = f"Custom Breakout Target (+{diff_pct:.1f}% di atas market, Buy on Breakout)"
+                else:
+                    entry_note = "Custom Limit Order (Sesuai Harga Pasar)"
+            else:
+                # Kumpulkan kandidat level pullback/retest di bawah harga pasar
+                candidates = []
+                if technical.support_1 and 0.92 * current_market_price <= technical.support_1 < current_market_price:
+                    candidates.append((technical.support_1, "Support 1 / FVG Retest"))
+                if getattr(technical, "vwap", None) and 0.94 * current_market_price <= technical.vwap < current_market_price:
+                    candidates.append((technical.vwap, "VWAP Retest"))
+                if technical.sma_20 and 0.93 * current_market_price <= technical.sma_20 < current_market_price:
+                    candidates.append((technical.sma_20, "Pullback SMA 20"))
+                if bandar_avg_cost and 0.92 * current_market_price <= bandar_avg_cost < current_market_price:
+                    candidates.append((bandar_avg_cost, "Modal Bandar Avg"))
+                if getattr(technical, "fib_382", None) and 0.94 * current_market_price <= technical.fib_382 < current_market_price:
+                    candidates.append((technical.fib_382, "Fibonacci 0.382"))
+                if getattr(technical, "fib_500", None) and 0.93 * current_market_price <= technical.fib_500 < current_market_price:
+                    candidates.append((technical.fib_500, "Fibonacci 0.500"))
+                if kalman_atr and kalman_atr.get("lower_stretch_band") and 0.92 * current_market_price <= kalman_atr["lower_stretch_band"] < current_market_price:
+                    candidates.append((kalman_atr["lower_stretch_band"], "Kalman-ATR Demand Band"))
+
+                if candidates:
+                    best_lvl, best_source = max(candidates, key=lambda x: x[0])
+                    dist_to_demand = ((current_market_price - best_lvl) / current_market_price) * 100
+                    if dist_to_demand >= 1.2:
+                        entry = self._round_to_idx_tick(best_lvl)
+                        entry_type = "pullback"
+                        entry_note = f"Pullback {best_source} (-{dist_to_demand:.1f}% di bawah market, Hindari Chasing)"
+                    else:
+                        entry = current_market_price
+                        entry_type = "market"
+                        entry_note = f"Di Area Demand Zone ({best_source}) — Akumulasi Bertahap"
+                else:
+                    entry = current_market_price
+                    entry_type = "market"
+                    entry_note = "Harga Pasar (Immediate Execution)"
+
+                # Evaluasi Status Konfirmasi Pullback & Anti-Falling Knife
+                is_pb_confirmed = getattr(technical, "is_pullback_confirmed", True)
+                is_heavy_dump = getattr(technical, "is_heavy_dump", False)
+                is_healthy_pb = getattr(technical, "is_healthy_pullback", False)
+                pb_condition = getattr(technical, "pullback_condition", None)
+                pb_tier = getattr(technical, "pullback_tier", None)
+                pb_status = pb_tier or "NORMAL"
+
+                if is_heavy_dump:
+                    pb_status = "HEAVY DUMP (Dilarang Entry)"
+                    entry_note = f"⛔ WASPADA HEAVY DUMP: Volume buangan tinggi ({getattr(technical, 'volume_ratio', 1.0):.1f}x) & candle tutup di dasar. Dilarang menangkap pisau jatuh!"
+                elif pb_tier == "REJECTED (SIDEWAYS/DOWNTREND)":
+                    pb_status = "DITOLAK (TREN SIDEWAYS / DOWNTREND)"
+                    entry_note = "⛔ DITOLAK: Tren Sideways / Downtrend di bawah garis SMA. Tidak ada reward yang setimpal."
+                elif entry_type == "pullback" and not is_pb_confirmed:
+                    pb_status = "BELUM TERKONFIRMASI (WASPADA PISAU JATUH)"
+                    entry_note = f"Kondisional (Waspada Pisau Jatuh): {pb_condition or f'Menunggu konfirmasi 1 candle New High di atas Rp {entry:,.0f}.'}"
+                    if not pb_condition:
+                        pb_condition = f"Ada peluang beli jika muncul konfirmasi 1 candle New High di atas Rp {entry:,.0f}."
+                elif entry_type == "pullback" and is_pb_confirmed:
+                    pb_status = pb_tier if pb_tier and "TIER" in pb_tier else "PULLBACK SEHAT (TERKONFIRMASI NEW HIGH)"
+                    entry_note = pb_condition or f"🎯 Pullback Sehat Terkonfirmasi: Rebound valid dengan konfirmasi candle New High di area demand Rp {entry:,.0f}."
+
+            # Deteksi Double Statistical Extremity (Kalman-ATR Stretch + Bollinger Bands Breach)
+            reversal_alert = None
+            if kalman_atr and kalman_atr.get("double_extreme_oversold"):
+                reversal_alert = kalman_atr.get("double_extreme_oversold_reason")
+                if entry_type == "pullback":
+                    pb_status = "DOUBLE EXTREME REVERSAL (PELUANG REBOUND)"
+                entry_note = f"🔥 DOUBLE EXTREME REVERSAL: Tembus Lower BB (Rp {kalman_atr.get('lower_bb', 0):,.0f}) & Stretch {kalman_atr.get('stretch_pct', 0):.1f}% di bawah Kalman. Probabilitas rebound 57%-60%!"
+            elif kalman_atr and kalman_atr.get("double_extreme_overbought"):
+                reversal_alert = kalman_atr.get("double_extreme_overbought_reason")
+                entry_note = f"⚠️ DOUBLE EXTREME OVERBOUGHT (RISIKO REVERSAL): Tembus Upper BB & Stretch +{kalman_atr.get('stretch_pct', 0):.1f}% Kalman. Dilarang beli di pucuk (~59% drop risk)!"
+            elif kalman_atr and kalman_atr.get("churning_warning"):
+                entry_note = f"⚠️ WASPADA CHURNING INTRADAY (+{kalman_atr.get('stretch_pct', 0):.1f}% vs Fair Value)! Dilarang FOMO, tunggu retest demand."
 
             # Get key technical values
             atr = technical.atr_14 or (entry * 0.02)  # Fallback: 2% of price
@@ -94,21 +203,48 @@ class TradingPlanGenerator:
             resistance_1 = technical.resistance_1 or (entry * 1.03)
             resistance_2 = technical.resistance_2 or (entry * 1.06)
 
-            # Calculate Stop Loss
+            # Jika entry berada di bawah atau sangat dekat dengan support_1, sesuaikan support_1 agar SL tetap di bawah entry
+            if support_1 >= entry * 0.99:
+                support_1 = support_2 if (support_2 and support_2 < entry * 0.99) else (entry * 0.97)
+            if bandar_avg_cost and bandar_avg_cost < entry and bandar_avg_cost > entry * 0.8:
+                support_1 = max(support_1, bandar_avg_cost * 0.98)
+
+            # Ambil level struktur mikro (Higher Low) dan Kalman State
+            prev_hl_val = getattr(technical, "prev_higher_low", None)
+            kalman_sl_val = getattr(technical, "kalman_sl", None)
+            if not kalman_sl_val and kalman_atr and kalman_atr.get("kalman_fair_value"):
+                k_est = kalman_atr["kalman_fair_value"]
+                kalman_sl_val = k_est - (0.5 * atr)
+
+            # Calculate Stop Loss dengan konfluensi Higher Low dan Kalman
             stop_loss, sl_method_used = self._calculate_stop_loss(
                 entry=entry,
                 support_1=support_1,
                 support_2=support_2,
                 atr=atr,
                 method=sl_method,
+                kalman_sl=kalman_sl_val,
+                prev_higher_low=prev_hl_val,
             )
 
-            # Calculate Take Profit levels
+            # Hitung Trailing Stop Dinamis (LV Trailing Stop untuk Scalping & Swing)
+            k_lower_band = getattr(technical, "kalman_lower_band", None) or (kalman_atr.get("lower_stretch_band") if kalman_atr else None)
+            ts_scalp, ts_swing = self._calculate_trailing_stops(
+                entry=entry,
+                current_price=current_market_price,
+                stop_loss=stop_loss,
+                prev_higher_low=prev_hl_val,
+                kalman_sl=kalman_sl_val,
+                kalman_lower_band=k_lower_band,
+                support_1=support_1,
+                atr=atr,
+            )
+
+            # Calculate Take Profit levels grounded in technical analysis (Fibonacci, R1/R2, Swing Highs, BEI Ticks)
             tp1, tp2, tp3 = self._calculate_take_profits(
                 entry=entry,
-                resistance_1=resistance_1,
-                resistance_2=resistance_2,
-                atr=atr,
+                stop_loss=stop_loss,
+                technical=technical,
             )
 
             # Calculate percentages
@@ -126,14 +262,17 @@ class TradingPlanGenerator:
             rr_tp1 = reward_tp1 / risk_amount if risk_amount > 0 else 0
             rr_tp2 = reward_tp2 / risk_amount if reward_tp2 and risk_amount > 0 else None
 
-            # Assess trade quality
-            trade_quality = self._assess_trade_quality(rr_tp1)
+            # Assess trade quality with technical money flow guardrail
+            trade_quality = self._assess_trade_quality(rr_tp1, technical=technical)
 
-            # Determine confidence based on multiple factors
+            # Determine confidence based on multiple factors with pullback confirmation calibration
             confidence = self._calculate_confidence(
                 technical=technical,
                 rr_ratio=rr_tp1,
                 trade_quality=trade_quality,
+                entry_type=entry_type,
+                is_pullback_confirmed=is_pb_confirmed,
+                is_heavy_dump=is_heavy_dump,
             )
 
             # Determine validity/timeframe
@@ -152,13 +291,29 @@ class TradingPlanGenerator:
                 tp1=tp1,
                 tp2=tp2,
                 stop_loss=stop_loss,
+                technical=technical,
+                entry_type=entry_type,
+                current_market_price=current_market_price,
+                entry_note=entry_note,
             )
+
+            # Generate realistic tactical exit plan for Veto / Exit Mode
+            exit_tactical = None
+            if trade_quality in (TradeQuality.AVOID, TradeQuality.CAUTION):
+                exit_tactical = self._calculate_exit_tactical_plan(
+                    entry=entry,
+                    stop_loss=stop_loss,
+                    technical=technical,
+                    bandar_avg=bandar_avg_cost,
+                )
 
             return TradingPlan(
                 ticker=ticker,
                 generated_at=datetime.now(),
                 entry_price=round(entry, 0),
-                entry_type="market",
+                current_market_price=round(current_market_price, 0),
+                entry_type=entry_type,
+                entry_note=entry_note,
                 tp1=round(tp1, 0),
                 tp1_percent=round(tp1_percent, 2),
                 tp2=round(tp2, 0) if tp2 else None,
@@ -185,13 +340,70 @@ class TradingPlanGenerator:
                 support_2=round(support_2, 0),
                 resistance_1=round(resistance_1, 0),
                 resistance_2=round(resistance_2, 0),
+                trailing_stop_scalp=round(ts_scalp, 0) if ts_scalp else None,
+                trailing_stop_swing=round(ts_swing, 0) if ts_swing else None,
+                prev_higher_low=round(prev_hl_val, 0) if prev_hl_val else None,
+                kalman_sl=round(kalman_sl_val, 0) if kalman_sl_val else None,
+                pullback_status=pb_status,
+                pullback_condition=pb_condition,
+                reversal_alert=reversal_alert,
                 notes=notes,
                 execution_strategy=execution_strategy,
+                exit_tactical=exit_tactical,
             )
 
         except Exception as e:
             log.error(f"Error generating trading plan for {ticker}: {e}")
             return None
+
+    def _calculate_trailing_stops(
+        self,
+        entry: float,
+        current_price: float,
+        stop_loss: float,
+        prev_higher_low: float | None,
+        kalman_sl: float | None,
+        kalman_lower_band: float | None,
+        support_1: float,
+        atr: float,
+    ) -> tuple[float, float]:
+        """
+        Kalkulasi level Trailing Stop Dinamis (LV Trailing Stop):
+        1. Trailing Stop Scalping (Tight / Fast Reaction):
+           - Memprioritaskan Previous Higher Low (HL) mikro dan Kalman Equilibrium State.
+           - Menjaga momentum scalper agar tidak terkena pembalikan arah instan.
+        2. Trailing Stop Swing (Wide / Trend Corridor):
+           - Memprioritaskan Kalman Lower Band & Support Struktural.
+        """
+        ref_p = max(entry, current_price)
+        tick = self._get_idx_tick(ref_p)
+
+        # 1. Trailing Stop Scalping (Micro Structure & Kalman Zero-Lag)
+        scalp_candidates = []
+        if prev_higher_low and 0 < prev_higher_low < ref_p:
+            scalp_candidates.append(self._round_to_idx_tick(prev_higher_low - tick))
+        if kalman_sl and 0 < kalman_sl < ref_p:
+            scalp_candidates.append(self._round_to_idx_tick(kalman_sl))
+
+        # Default scalp: entry - 1.5% atau ATR * 0.75
+        scalp_candidates.append(self._round_to_idx_tick(ref_p - (atr * 0.75)))
+        scalp_candidates.append(self._round_to_idx_tick(ref_p * 0.985))
+
+        valid_scalp = [s for s in scalp_candidates if 0 < s < ref_p]
+        ts_scalp = max(valid_scalp) if valid_scalp else self._round_to_idx_tick(stop_loss)
+
+        # 2. Trailing Stop Swing (Corridor & Support)
+        swing_candidates = []
+        if kalman_lower_band and 0 < kalman_lower_band < ref_p:
+            swing_candidates.append(self._round_to_idx_tick(kalman_lower_band))
+        if support_1 and 0 < support_1 < ref_p:
+            swing_candidates.append(self._round_to_idx_tick(support_1 - tick))
+        swing_candidates.append(self._round_to_idx_tick(stop_loss))
+
+        valid_swing = [s for s in swing_candidates if 0 < s < ref_p]
+        ts_swing = max(valid_swing) if valid_swing else self._round_to_idx_tick(stop_loss)
+
+        return ts_scalp, ts_swing
 
     def _calculate_stop_loss(
         self,
@@ -200,19 +412,22 @@ class TradingPlanGenerator:
         support_2: float,
         atr: float,
         method: str = "hybrid",
+        kalman_sl: float | None = None,
+        prev_higher_low: float | None = None,
     ) -> tuple[float, str]:
         """
-        Calculate stop loss using multiple methods.
+        Calculate stop loss using multiple methods with Kalman & Higher Low support.
         
         Methods:
+        - higher_low: Below previous swing higher low (Pure Dow Market Structure)
+        - kalman: Below Kalman Equilibrium State (Zero-lag adaptive support)
         - atr: Entry - (ATR * 1.5) - adapts to volatility
         - support: Below support_1 with buffer - respects key levels
-        - percentage: Fixed 3% stop - simple and consistent
-        - hybrid: Pick the tightest valid stop loss
-        
-        Returns:
-            Tuple of (stop_loss_price, method_used)
+        - percentage: Fixed 3% stop - fallback baseline
+        - hybrid: Prioritizes Higher Low / Kalman structural stops before falling back to ATR/pct
         """
+        tick = self._get_idx_tick(entry)
+
         # ATR-based SL
         atr_sl = entry - (atr * self.DEFAULT_ATR_SL_MULTIPLIER)
 
@@ -222,66 +437,257 @@ class TradingPlanGenerator:
         # Percentage-based SL (3% stop)
         pct_sl = entry * 0.97
 
-        if method == "atr":
-            return atr_sl, "atr"
+        # Higher Low SL (1 tick di bawah Higher Low sebelumnya)
+        hl_sl = (prev_higher_low - tick) if prev_higher_low and 0 < prev_higher_low < entry else None
+
+        # Kalman SL (1 tick di bawah level estimasi Kalman State)
+        k_sl = (kalman_sl - tick) if kalman_sl and 0 < kalman_sl < entry else None
+
+        if method == "higher_low" and hl_sl:
+            return self._round_to_idx_tick(hl_sl), "higher_low"
+        elif method == "kalman" and k_sl:
+            return self._round_to_idx_tick(k_sl), "kalman"
+        elif method == "atr":
+            return self._round_to_idx_tick(atr_sl), "atr"
         elif method == "support":
-            return support_sl, "support"
+            return self._round_to_idx_tick(support_sl), "support"
         elif method == "percentage":
-            return pct_sl, "percentage"
+            return self._round_to_idx_tick(pct_sl), "percentage"
         else:  # hybrid
-            # Pick the highest (tightest) SL that's still valid
+            # Prioritaskan level struktural (Higher Low & Kalman) jika jaraknya wajar (-1% s/d -4.5%)
+            if hl_sl and 0.955 * entry <= hl_sl < 0.995 * entry:
+                return self._round_to_idx_tick(hl_sl), "higher_low"
+            if k_sl and 0.955 * entry <= k_sl < 0.995 * entry:
+                return self._round_to_idx_tick(k_sl), "kalman"
+
             candidates = [
                 (atr_sl, "atr"),
                 (support_sl, "support"),
                 (pct_sl, "percentage"),
             ]
+            if hl_sl and 0.93 * entry <= hl_sl < entry:
+                candidates.append((hl_sl, "higher_low"))
+            if k_sl and 0.93 * entry <= k_sl < entry:
+                candidates.append((k_sl, "kalman"))
 
             # Filter out invalid SLs (above entry or negative)
             valid = [(sl, m) for sl, m in candidates if 0 < sl < entry]
 
             if not valid:
-                return pct_sl, "percentage"
+                return self._round_to_idx_tick(pct_sl), "percentage"
 
             # Pick the tightest (highest value = smallest loss)
             best = max(valid, key=lambda x: x[0])
-            return best
+            return self._round_to_idx_tick(best[0]), best[1]
 
     def _calculate_take_profits(
         self,
         entry: float,
-        resistance_1: float,
-        resistance_2: float,
-        atr: float,
+        stop_loss: float,
+        technical: Any,
     ) -> tuple[float, float | None, float | None]:
         """
-        Calculate 3 levels of take profit.
-        
-        TP1: Conservative - nearest resistance or 1.5x ATR
-        TP2: Moderate - resistance 2 or 2.5x ATR
-        TP3: Aggressive - 3.5x ATR (extended target)
+        Calculate realistic Take Profit targets based on technical analysis structure:
+        - Fibonacci Levels (0.618, 0.786, 1.000 swing high, 1.272 ext, 1.618 ext)
+        - Pivot Resistance levels (R1, R2)
+        - Psychological round numbers & BEI/IDX tick size alignment
+        - Enforcing minimum R:R >= 1:2.0
         """
-        # TP1: Use resistance_1 if reasonable, else ATR-based
-        tp1_atr = entry + (atr * 1.5)
-        tp1 = resistance_1 if resistance_1 > entry * 1.01 else tp1_atr
+        risk_amount = max(1.0, entry - stop_loss)
+        # Batas minimal reward TP1: minimal R:R 1:2.0 DAN minimal +2.5% di atas entry (anti-receh setelah fee)
+        min_tp1_target = max(entry + (risk_amount * 2.0), entry * 1.025)
 
-        # TP2: Use resistance_2 or ATR-based
-        tp2_atr = entry + (atr * 2.5)
-        tp2 = resistance_2 if resistance_2 > tp1 * 1.01 else tp2_atr
+        # Collect realistic technical analysis resistance levels
+        tech_targets = []
+        if getattr(technical, "resistance_1", None):
+            tech_targets.append(technical.resistance_1)
+        if getattr(technical, "resistance_2", None):
+            tech_targets.append(technical.resistance_2)
+        if getattr(technical, "fib_618", None):
+            tech_targets.append(technical.fib_618)
+        if getattr(technical, "fib_786", None):
+            tech_targets.append(technical.fib_786)
+        if getattr(technical, "fib_100", None):  # Swing High
+            tech_targets.append(technical.fib_100)
+        if getattr(technical, "fib_127", None):  # Fib 1.272 Extension
+            tech_targets.append(technical.fib_127)
+        if getattr(technical, "fib_161", None):  # Fib 1.618 Extension
+            tech_targets.append(technical.fib_161)
 
-        # TP3: Extended target
-        tp3 = entry + (atr * 3.5)
+        # Filter valid targets above entry and sort ascending
+        valid_targets = sorted([t for t in tech_targets if t >= min_tp1_target])
+
+        # Find first technical target that satisfies R:R >= 1:2.0 and >= 2.0% floor
+        if valid_targets:
+            raw_tp1 = valid_targets[0]
+        else:
+            raw_tp1 = max(min_tp1_target, entry + (getattr(technical, "atr_14", entry * 0.02) * 2.5))
+
+        # Plafon Realistis IHSG untuk TP1 (Sanity Cap agar tidak melayang di awang-awang)
+        max_tp1_ceiling = entry * 1.07  # Maksimal +7% untuk swing target 1 di BEI
+        if raw_tp1 > max_tp1_ceiling:
+            raw_tp1 = max_tp1_ceiling
+
+        tp1 = self._round_to_idx_tick(raw_tp1)
+        if tp1 <= entry:
+            tp1 = self._round_to_idx_tick(entry * 1.025)
+
+        # TP2: Target next higher technical level (R:R >= 1:3.0)
+        min_tp2_target = max(entry + (risk_amount * 3.0), tp1 * 1.02)
+        tp2_candidates = [t for t in valid_targets if self._round_to_idx_tick(t) > tp1 and t >= min_tp2_target]
+        if tp2_candidates:
+            raw_tp2 = tp2_candidates[0]
+        else:
+            raw_tp2 = max(min_tp2_target, tp1 * 1.04)
+
+        max_tp2_ceiling = entry * 1.12  # Maksimal +12% untuk TP2 swing realistis
+        if raw_tp2 > max_tp2_ceiling:
+            raw_tp2 = max_tp2_ceiling
+
+        tp2 = self._round_to_idx_tick(raw_tp2)
+        if tp2 <= tp1:
+            tp2 = self._round_to_idx_tick(tp1 * 1.03 + self._get_idx_tick(tp1))
+
+        # TP3: Extended technical target (Fib 1.618 or major psychological number, R:R >= 1:4.0)
+        min_tp3_target = max(entry + (risk_amount * 4.0), tp2 * 1.02)
+        tp3_candidates = [t for t in valid_targets if self._round_to_idx_tick(t) > tp2 and t >= min_tp3_target]
+        if tp3_candidates:
+            raw_tp3 = tp3_candidates[0]
+        else:
+            raw_tp3 = max(min_tp3_target, tp2 * 1.05)
+
+        max_tp3_ceiling = entry * 1.20  # Maksimal +20% untuk TP3 (diselaraskan batas atas swing BEI)
+        if raw_tp3 > max_tp3_ceiling:
+            raw_tp3 = max_tp3_ceiling
+
+        tp3 = self._round_to_idx_tick(raw_tp3)
+        if tp3 <= tp2:
+            tp3 = self._round_to_idx_tick(tp2 * 1.04 + self._get_idx_tick(tp2))
 
         return tp1, tp2, tp3
 
-    def _assess_trade_quality(self, rr_ratio: float) -> TradeQuality:
+    def _calculate_exit_tactical_plan(
+        self,
+        entry: float,
+        stop_loss: float,
+        technical: Any,
+        bandar_avg: float | None = None,
+    ) -> dict[str, Any]:
         """
-        Assess trade quality based on R:R ratio.
-        
-        - Excellent: RR >= 3.0 (risk 1 to gain 3+)
+        Kalkulasi level exit realistis untuk mode proteksi modal / veto AVOID:
+        - Exit 1 (Pullback Terdekat / FVG Retest): Retest SMA 20 atau R1 terdekat
+        - Exit 2 (Optimal Premium Exit / Modal Bandar): Area modal bandar atau Fib 61.8%
+        - Emergency SL (Anti-Sweep Stop): Support kunci - 2 tick resmi BEI
+        - Catatan IHSG Blind Broker
+        """
+        tick_e = self._get_idx_tick(entry)
+
+        # 1. Exit 1 (Pullback Terdekat / Retest)
+        sma20 = getattr(technical, "sma_20", None)
+        r1 = getattr(technical, "resistance_1", None)
+        f_382 = getattr(technical, "fib_382", None)
+
+        exit1_candidates = []
+        if sma20 and sma20 > entry:
+            exit1_candidates.append(sma20)
+        if r1 and r1 > entry:
+            exit1_candidates.append(r1)
+        if f_382 and f_382 > entry:
+            exit1_candidates.append(f_382)
+
+        if exit1_candidates:
+            raw_exit1 = min(exit1_candidates)
+        else:
+            raw_exit1 = entry * 1.025
+        exit1 = self._round_to_idx_tick(raw_exit1)
+        if exit1 <= entry:
+            exit1 = entry + (2 * tick_e)
+        exit1_pct = ((exit1 - entry) / entry) * 100.0
+
+        # 2. Exit 2 (Optimal Premium Exit / Modal Bandar)
+        r2 = getattr(technical, "resistance_2", None)
+        f_618 = getattr(technical, "fib_618", None)
+        exit2_candidates = []
+        if bandar_avg and bandar_avg > exit1:
+            exit2_candidates.append(bandar_avg)
+        if r2 and r2 > exit1:
+            exit2_candidates.append(r2)
+        if f_618 and f_618 > exit1:
+            exit2_candidates.append(f_618)
+
+        if exit2_candidates:
+            raw_exit2 = min(exit2_candidates)
+        else:
+            raw_exit2 = exit1 * 1.035
+        exit2 = self._round_to_idx_tick(raw_exit2)
+        if exit2 <= exit1:
+            exit2 = exit1 + (3 * self._get_idx_tick(exit1))
+        exit2_pct = ((exit2 - entry) / entry) * 100.0
+
+        # 3. Emergency Cut Loss (Anti-Sweep Stop Loss)
+        tick_sl = self._get_idx_tick(stop_loss)
+        emergency_sl = self._round_to_idx_tick(stop_loss - (2 * tick_sl))
+        if emergency_sl >= entry:
+            emergency_sl = entry - (3 * tick_e)
+        sl_pct = ((emergency_sl - entry) / entry) * 100.0
+
+        return {
+            "exit1": exit1,
+            "exit1_pct": exit1_pct,
+            "exit1_desc": "Pullback SMA20 / FVG Retest (Sell on Strength 50%)",
+            "exit2": exit2,
+            "exit2_pct": exit2_pct,
+            "exit2_desc": "Optimal Premium / Area Modal Bandar (Likuidasi Sisa)",
+            "emergency_sl": emergency_sl,
+            "emergency_sl_pct": sl_pct,
+            "emergency_desc": "Anti-Sweep SL (Support Kunci - 2 Tick BEI)",
+        }
+
+    @staticmethod
+    def _get_idx_tick(price: float) -> float:
+        """Get valid BEI/IDX tick size for price."""
+        if price < 200:
+            return 1.0
+        elif price < 500:
+            return 2.0
+        elif price < 2000:
+            return 5.0
+        elif price < 5000:
+            return 10.0
+        else:
+            return 25.0
+
+    @staticmethod
+    def _round_to_idx_tick(price: float) -> float:
+        """Round price to valid IDX (BEI) tick size and psychological levels."""
+        if price < 200:
+            tick = 1
+        elif price < 500:
+            tick = 2
+        elif price < 2000:
+            tick = 5
+        elif price < 5000:
+            tick = 10
+        else:
+            tick = 25
+        return float(round(round(price / tick) * tick))
+
+    def _assess_trade_quality(self, rr_ratio: float, technical: Any = None) -> TradeQuality:
+        """
+        Assess trade quality based on R:R ratio and money flow guardrails.
+        - Avoid: Confluence Veto (>= 3 negative factors / Distribution)
+        - Caution: CMF Outflow Warning (< 3 negative factors)
+        - Excellent: RR >= 3.0
         - Good: RR >= 2.0
         - Fair: RR >= 1.5
         - Poor: RR < 1.5 (not recommended)
         """
+        confluence_veto = getattr(technical, "confluence_veto", "NONE") if technical else "NONE"
+        if confluence_veto == "AVOID":
+            return TradeQuality.AVOID
+        elif confluence_veto == "WARNING":
+            return TradeQuality.CAUTION
+
         if rr_ratio >= 3.0:
             return TradeQuality.EXCELLENT
         elif rr_ratio >= 2.0:
@@ -296,8 +702,16 @@ class TradingPlanGenerator:
         technical: Any,
         rr_ratio: float,
         trade_quality: TradeQuality,
+        entry_type: str = "market",
+        is_pullback_confirmed: bool = True,
+        is_heavy_dump: bool = False,
     ) -> int:
-        """Calculate confidence score (0-100) based on multiple factors."""
+        """Calculate confidence score (0-100) based on multiple factors with pullback confirmation calibration."""
+        # Confluence Veto: Hard cap on confidence if 3+ negative factors active
+        confluence_veto = getattr(technical, "confluence_veto", "NONE") if technical else "NONE"
+        if confluence_veto == "AVOID":
+            return 20
+
         score = 50  # Base score
 
         # R:R ratio contribution
@@ -321,8 +735,8 @@ class TradingPlanGenerator:
             score += 15
         elif technical.signal == SignalType.BUY:
             score += 10
-        elif technical.signal == SignalType.STRONG_SELL:
-            score -= 15
+        elif technical.signal in (SignalType.STRONG_SELL, SignalType.AVOID):
+            score -= 20
         elif technical.signal == SignalType.SELL:
             score -= 10
 
@@ -341,6 +755,22 @@ class TradingPlanGenerator:
                 score += 5  # Bullish
             else:
                 score -= 5  # Bearish
+
+        # Caution penalty
+        if confluence_veto == "WARNING":
+            score -= 20
+
+        # ─── PULLBACK & HEAVY DUMP CONFIDENCE RE-CALIBRATION ───
+        if is_heavy_dump:
+            # Tekanan jual masif bervolume tinggi -> Maksimal 25%
+            return min(25, score - 50)
+
+        if entry_type == "pullback" and not is_pullback_confirmed:
+            # Pullback belum terkonfirmasi pantulan -> Diskon drastis ke 35-48%
+            return min(48, max(30, score - 35))
+
+        if getattr(technical, "volume_ratio", 1.0) and getattr(technical, "volume_ratio", 1.0) >= 1.3 and technical.trend == TrendType.BEARISH:
+            score -= 20
 
         return max(0, min(100, score))
 
@@ -401,6 +831,14 @@ class TradingPlanGenerator:
         # Signal note
         notes.append(f"Signal: {technical.signal.value}")
 
+        # Money Flow / Confluence Note
+        if getattr(technical, "cmf_20", None) is not None:
+            notes.append(f"Money Flow: CMF {technical.cmf_20:+.2f} ({getattr(technical, 'cmf_signal', 'Neutral')})")
+
+        if getattr(technical, "confluence_veto", "NONE") == "AVOID":
+            neg_list = ", ".join(getattr(technical, "negative_factors", []))
+            notes.append(f"🚨 CONFLUENCE VETO AKTIF: {neg_list} (Distribusi Smart Money)")
+
         return notes
 
     def _generate_execution_strategy(
@@ -409,58 +847,118 @@ class TradingPlanGenerator:
         tp1: float,
         tp2: float | None,
         stop_loss: float,
+        technical: Any = None,
+        entry_type: str = "market",
+        current_market_price: float | None = None,
+        entry_note: str | None = None,
     ) -> list[str]:
-        """Generate step-by-step execution strategy."""
-        strategy = [
-            f"1. Entry: Buy at market or limit Rp {entry:,.0f}",
-            f"2. Set stop loss immediately at Rp {stop_loss:,.0f}",
-            f"3. TP1: Sell 50% position at Rp {tp1:,.0f}",
-            f"4. After TP1 hit: Move SL to breakeven (Rp {entry:,.0f})",
-        ]
+        """Generate step-by-step execution strategy with veto protection and pullback awareness."""
+        if getattr(technical, "confluence_veto", "NONE") == "AVOID":
+            return [
+                "1. ⛔ MODE EXIT / PROTEKSI MODAL: Dilarang membuka posisi beli baru.",
+                f"2. Bagi pemilik posisi: Manfaatkan pantulan ke Rp {tp1:,.0f} untuk Sell on Strength.",
+                f"3. Pasang Stop Loss ketat di Rp {stop_loss:,.0f}. Segera cut loss jika support tertembus.",
+                "4. Hindari akumulasi/averaging down sampai terkonfirmasi fase akumulasi baru.",
+            ]
+
+        strategy = []
+        if entry_type == "pullback":
+            mkt_str = f" (Running Rp {current_market_price:,.0f})" if current_market_price else ""
+            note_str = f" · {entry_note}" if entry_note else " · Menunggu retest area demand / FVG"
+            strategy.append(f"1. Entry Strategy: Pasang Limit Buy di area pullback Rp {entry:,.0f}{mkt_str}{note_str}")
+            strategy.append("   ⚠️ Anti-Chasing: Jangan hajar kanan jika harga masih running jauh di atas support.")
+        elif entry_type == "limit":
+            mkt_str = f" (Running Rp {current_market_price:,.0f})" if current_market_price else ""
+            strategy.append(f"1. Entry Strategy: Pasang Limit Order Rp {entry:,.0f}{mkt_str} (Custom Trading Plan)")
+        else:
+            strategy.append(f"1. Entry Strategy: Beli di kisaran Rp {entry:,.0f} (Market Order / Limit di area support terkonfirmasi)")
+
+        strategy.extend([
+            f"2. Set Stop Loss ketat di Rp {stop_loss:,.0f} (Wajib dipasang saat order tereksekusi)",
+            f"3. TP1 Target: Amankan 50% posisi di Rp {tp1:,.0f}",
+            f"4. Pasca TP1 tercapai: Geser Stop Loss ke Breakeven (Rp {entry:,.0f}) untuk posisi 'Risk-Free'",
+        ])
 
         if tp2:
-            strategy.append(f"5. TP2: Sell remaining 50% at Rp {tp2:,.0f}")
+            strategy.append(f"5. TP2 Target: Lepas sisa 50% posisi di Rp {tp2:,.0f} (Biarkan profit berlari)")
 
-        strategy.append("6. If SL hit before TP: Exit entire position, no averaging down")
+        strategy.append("6. Disiplin SL: Jika terkena Stop Loss sebelum TP, exit seluruh posisi tanpa averaging down!")
 
         return strategy
 
     def calculate_position_size(
         self,
         plan: TradingPlan,
-        account_size: float = DEFAULT_ACCOUNT_SIZE,
+        account_size: float | None = None,
         risk_percent: float | None = None,
     ) -> dict[str, Any]:
         """
         Calculate position size based on risk management.
-        
-        Formula:
-        Max Risk Amount = Account Size * Risk Percent
-        Risk Per Share = Entry - Stop Loss
-        Shares = Max Risk Amount / Risk Per Share
-        Lots = Shares / 100 (IDX lot size)
         """
+        acc_size = account_size if account_size is not None else self.DEFAULT_ACCOUNT_SIZE
+        if plan.trade_quality == TradeQuality.AVOID:
+            return {
+                "account_size": acc_size,
+                "risk_percent": 0.0,
+                "max_risk_amount": 0.0,
+                "risk_per_share": plan.risk_amount,
+                "shares": 0,
+                "lots": 0,
+                "position_value": 0.0,
+                "position_percent": 0.0,
+                "veto_note": "⛔ Alokasi 0 Lot (0%): Pembelian diblokir oleh Guardrail Confluence Veto (Distribusi Masif / High Risk).",
+            }
+
         risk_pct = risk_percent or plan.suggested_risk_percent
-        max_risk = account_size * (risk_pct / 100)
+
+        # Jika berstatus CAUTION (CMF warning sendirian), potong alokasi risiko 50%
+        if plan.trade_quality == TradeQuality.CAUTION:
+            risk_pct = round(risk_pct * 0.5, 2)
+
+        # Risk amount based on account size
+        max_risk_amount = acc_size * (risk_pct / 100)
+
+        # Risk per share
         risk_per_share = plan.risk_amount
 
         if risk_per_share <= 0:
-            return {"error": "Invalid stop loss (above entry)"}
+            return {
+                "error": "Risk per share must be positive",
+                "shares": 0,
+                "lots": 0,
+                "position_value": 0,
+            }
 
-        shares = int(max_risk / risk_per_share)
+        # Number of shares to buy
+        shares = int(max_risk_amount / risk_per_share)
+
+        # In IDX, shares are traded in lots (1 lot = 100 shares)
         lots = shares // 100
-        position_value = lots * 100 * plan.entry_price
+        shares = lots * 100
 
-        return {
-            "account_size": account_size,
+        # Actual position value and risk
+        position_value = shares * plan.entry_price
+        actual_risk_amount = shares * risk_per_share
+        actual_risk_percent = (actual_risk_amount / acc_size) * 100 if acc_size > 0 else 0
+
+        # Percentage of account in this position
+        position_percent = (position_value / acc_size) * 100 if acc_size > 0 else 0
+
+        res = {
+            "account_size": acc_size,
             "risk_percent": risk_pct,
-            "max_risk_amount": max_risk,
+            "max_risk_amount": max_risk_amount,
             "risk_per_share": risk_per_share,
             "shares": shares,
             "lots": lots,
             "position_value": position_value,
-            "position_percent": (position_value / account_size) * 100,
+            "position_percent": position_percent,
+            "actual_risk_amount": actual_risk_amount,
+            "actual_risk_percent": actual_risk_percent,
         }
+        if plan.trade_quality == TradeQuality.CAUTION:
+            res["caution_note"] = "⚠️ Alokasi risiko dipotong 50% (Peringatan Aliran Dana Keluar / CMF Divergensi)."
+        return res
 
     def format_plan(
         self,
@@ -468,69 +966,150 @@ class TradingPlanGenerator:
         account_size: float | None = None,
         include_position_sizing: bool = True,
     ) -> str:
-        """Format trading plan as readable text."""
-        lines = [
-            f"TRADING PLAN: {plan.ticker}",
+        """Format trading plan as readable text string."""
+        lines = []
+
+        # Header
+        lines.extend([
+            f"=== TRADING PLAN: {plan.ticker} ===",
             f"Generated: {plan.generated_at.strftime('%Y-%m-%d %H:%M')}",
             "",
-            "=== ENTRY ===",
-            f"Price: Rp {plan.entry_price:,.0f} (current)",
-            f"Type: {plan.entry_type.title()}",
-            f"Trend: {plan.trend.value} | Signal: {plan.signal.value}",
-            "",
-            "=== TAKE PROFIT ===",
-            f"TP1: Rp {plan.tp1:,.0f} ({plan.tp1_percent:+.2f}%) - Conservative",
-        ]
+        ])
+
+        # Double Statistical Extremity Reversal Alert Banner
+        if getattr(plan, "reversal_alert", None):
+            lines.extend([
+                f"{plan.reversal_alert}",
+                "",
+            ])
+
+        # Position sizing upfront if account_size provided or AVOID/CAUTION
+        pos = self.calculate_position_size(plan, account_size or self.DEFAULT_ACCOUNT_SIZE) if include_position_sizing else None
+
+        if plan.trade_quality == TradeQuality.AVOID:
+            lines.extend([
+                "🚨 KEPUTUSAN: AVOID (DILARANG ENTRY) — Confidence: 0%",
+                "Alasan: Guardrail Confluence Veto Aktif (Distribusi Masif / Money Flow Outflow).",
+                "",
+                f"=== REKOMENDASI POSISI ===",
+                "Alokasi  : 0 Lot (0 Lembar) — Rp 0 (0.0% of account)",
+                f"Catatan  : {pos.get('veto_note', 'Pembelian diblokir oleh guardrail veto.') if pos else 'Pembelian diblokir.'}",
+                "",
+            ])
+            if plan.exit_tactical:
+                et = plan.exit_tactical
+                e1 = et.get("exit1", 0)
+                e1_pct = et.get("exit1_pct", 0)
+                e1_desc = et.get("exit1_desc") or et.get("exit1_note", "")
+                e2 = et.get("exit2", 0)
+                e2_pct = et.get("exit2_pct", 0)
+                e2_desc = et.get("exit2_desc") or et.get("exit2_note", "")
+                esl = et.get("emergency_sl", 0)
+                esl_pct = et.get("emergency_sl_pct", 0)
+                esl_desc = et.get("emergency_desc") or et.get("emergency_sl_note", "")
+
+                lines.extend([
+                    "=== TACTICAL EXIT PLAN (BAGI PEMILIK BARANG) ===",
+                    f"Exit 1 (Pullback/FVG) : Rp {e1:,.0f} ({e1_pct:+.1f}%)" + (f" · {e1_desc}" if e1_desc else ""),
+                    f"Exit 2 (Bandar/R2)    : Rp {e2:,.0f} ({e2_pct:+.1f}%)" + (f" · {e2_desc}" if e2_desc else ""),
+                    f"Emergency Cut Loss    : Rp {esl:,.0f} ({esl_pct:+.1f}%)" + (f" · {esl_desc}" if esl_desc else ""),
+                    "",
+                ])
+        elif plan.trade_quality == TradeQuality.CAUTION:
+            lines.extend([
+                f"⚠️ KEPUTUSAN: CAUTION (Alokasi 50%) — Confidence: {plan.confidence}%",
+                "Alasan: Peringatan Aliran Dana Keluar (CMF Divergensi / Money Flow Lemah).",
+                "",
+            ])
+            if pos and "error" not in pos:
+                lines.extend([
+                    f"=== POSITION SIZING ({pos.get('risk_percent', plan.suggested_risk_percent)}% Risk) ===",
+                    f"Alokasi  : {pos['lots']:,} lot ({pos['shares']:,} shares) — Rp {pos['position_value']:,.0f} ({pos['position_percent']:.1f}% of account)",
+                    f"Account  : Rp {pos['account_size']:,.0f} | Max Risk: Rp {pos['max_risk_amount']:,.0f}",
+                    f"Catatan  : {pos.get('caution_note', '')}",
+                    "",
+                ])
+            else:
+                lines.append("")
+        else:
+            tq_label = plan.trade_quality.value.upper()
+            lines.extend([
+                f"✅ KEPUTUSAN: {tq_label} (Confidence: {plan.confidence}%)",
+            ])
+            if pos and "error" not in pos:
+                lines.extend([
+                    f"💰 Alokasi: {pos['lots']:,} lot ({pos['shares']:,} shares) — Rp {pos['position_value']:,.0f} ({pos['position_percent']:.1f}% akun)",
+                    "",
+                ])
+            else:
+                lines.append("")
+
+        # ─── ENTRY & TARGET LEVELS ───
+        lines.append("=== ENTRY & TARGET LEVELS ===")
+        if plan.current_market_price and abs(plan.current_market_price - plan.entry_price) > 0.5:
+            diff_pct = ((plan.entry_price - plan.current_market_price) / plan.current_market_price) * 100
+            lines.append(f"Market Price: Rp {plan.current_market_price:,.0f} (Running)")
+            lines.append(f"Entry Target: Rp {plan.entry_price:,.0f} ({diff_pct:+.1f}% vs Running)")
+            lines.append(f"Entry Type  : {plan.entry_type.title()} ({plan.entry_note or 'Pullback/Retest Demand'})")
+        else:
+            lines.append(f"Entry Price : Rp {plan.entry_price:,.0f} (Market / Support Level)")
+            lines.append(f"Entry Type  : {plan.entry_type.title()}")
+
+        if plan.pullback_status:
+            lines.append(f"Konfirmasi  : {plan.pullback_status}")
+        if plan.pullback_condition:
+            lines.append(f"Peluang     : {plan.pullback_condition}")
+
+        lines.extend([
+            f"Trend/Signal: {plan.trend.value} | {plan.signal.value}",
+            f"TP1 Target  : Rp {plan.tp1:,.0f} ({plan.tp1_percent:+.2f}%) - Conservative",
+        ])
 
         if plan.tp2:
-            lines.append(f"TP2: Rp {plan.tp2:,.0f} ({plan.tp2_percent:+.2f}%) - Moderate")
+            lines.append(f"TP2 Target  : Rp {plan.tp2:,.0f} ({plan.tp2_percent:+.2f}%) - Moderate")
         if plan.tp3:
-            lines.append(f"TP3: Rp {plan.tp3:,.0f} ({plan.tp3_percent:+.2f}%) - Aggressive")
+            lines.append(f"TP3 Target  : Rp {plan.tp3:,.0f} ({plan.tp3_percent:+.2f}%) - Aggressive")
 
         lines.extend([
             "",
-            "=== STOP LOSS ===",
-            f"SL: Rp {plan.stop_loss:,.0f} ({plan.stop_loss_percent:.2f}%)",
-            f"Method: {plan.stop_loss_method.title()}",
+            "=== STOP LOSS & TRAILING STOP ===",
+            f"SL Level    : Rp {plan.stop_loss:,.0f} ({plan.stop_loss_percent:+.2f}%) [Method: {plan.stop_loss_method.title()}]",
+        ])
+        if plan.trailing_stop_scalp:
+            sc_diff = ((plan.trailing_stop_scalp - plan.entry_price) / plan.entry_price) * 100
+            lines.append(f"LV TS Scalp : Rp {plan.trailing_stop_scalp:,.0f} ({sc_diff:+.1f}%) · Higher Low / Kalman Mikro")
+        if plan.trailing_stop_swing:
+            sw_diff = ((plan.trailing_stop_swing - plan.entry_price) / plan.entry_price) * 100
+            lines.append(f"LV TS Swing : Rp {plan.trailing_stop_swing:,.0f} ({sw_diff:+.1f}%) · Kalman Koridor / Support 1")
+
+        lines.extend([
             "",
             "=== RISK/REWARD ===",
-            f"Risk: Rp {plan.risk_amount:,.0f} per share ({abs(plan.stop_loss_percent):.2f}%)",
+            f"Risk/Share  : Rp {plan.risk_amount:,.0f} ({abs(plan.stop_loss_percent):.2f}%)",
             f"Reward (TP1): Rp {plan.reward_tp1:,.0f} ({plan.tp1_percent:.2f}%)",
         ])
 
         if plan.reward_tp2:
             lines.append(f"Reward (TP2): Rp {plan.reward_tp2:,.0f} ({plan.tp2_percent:.2f}%)")
 
-        # R:R ratios with quality indicator
         rr1_quality = self._get_rr_quality_label(plan.rr_ratio_tp1)
-        lines.append("")
-        lines.append(f"R:R to TP1: 1:{plan.rr_ratio_tp1:.1f} [{rr1_quality}]")
+        lines.append(f"R:R to TP1  : 1:{plan.rr_ratio_tp1:.1f} [{rr1_quality}]")
 
         if plan.rr_ratio_tp2:
             rr2_quality = self._get_rr_quality_label(plan.rr_ratio_tp2)
-            lines.append(f"R:R to TP2: 1:{plan.rr_ratio_tp2:.1f} [{rr2_quality}]")
+            lines.append(f"R:R to TP2  : 1:{plan.rr_ratio_tp2:.1f} [{rr2_quality}]")
 
-        lines.extend([
-            "",
-            f"Trade Quality: {plan.trade_quality.value.upper()}",
-            f"Confidence: {plan.confidence}%",
-        ])
-
-        # Position sizing
-        if include_position_sizing:
-            acc_size = account_size or self.DEFAULT_ACCOUNT_SIZE
-            pos = self.calculate_position_size(plan, acc_size)
-
-            if "error" not in pos:
-                lines.extend([
-                    "",
-                    f"=== POSITION SIZING ({plan.suggested_risk_percent}% Risk) ===",
-                    f"Account: Rp {pos['account_size']:,.0f}",
-                    f"Max Risk: Rp {pos['max_risk_amount']:,.0f}",
-                    f"Risk/Share: Rp {pos['risk_per_share']:,.0f}",
-                    f"Suggested: {pos['lots']:,} lot ({pos['shares']:,} shares)",
-                    f"Position Value: Rp {pos['position_value']:,.0f} ({pos['position_percent']:.1f}% of account)",
-                ])
+        # Standard position sizing detail for non-AVOID if not already displayed
+        if include_position_sizing and pos and "error" not in pos and plan.trade_quality not in (TradeQuality.AVOID, TradeQuality.CAUTION):
+            lines.extend([
+                "",
+                f"=== POSITION SIZING DETAIL ({pos.get('risk_percent', plan.suggested_risk_percent)}% Risk) ===",
+                f"Account     : Rp {pos['account_size']:,.0f}",
+                f"Max Risk    : Rp {pos['max_risk_amount']:,.0f}",
+                f"Risk/Share  : Rp {pos['risk_per_share']:,.0f}",
+                f"Suggested   : {pos['lots']:,} lot ({pos['shares']:,} shares)",
+                f"Position Val: Rp {pos['position_value']:,.0f} ({pos['position_percent']:.1f}% of account)",
+            ])
 
         # Notes
         if plan.notes:
@@ -544,7 +1123,6 @@ class TradingPlanGenerator:
             for step in plan.execution_strategy:
                 lines.append(step)
 
-        # Validity
         lines.extend([
             "",
             f"Validity: {plan.validity.value} Trade",

@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional, List, Dict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 from pulse.core.analysis.bandarmology.broker_profiles import BrokerProfile
 from pulse.core.models import SignalType, BrokerSummary
@@ -40,6 +40,9 @@ class BandarPattern(str, Enum):
     DISTRIBUTION_SETUP = "Distribution Setup"  # Signs of upcoming distribution
     MARKUP_SIGNAL = "Markup Signal"  # Ready for markup
     BROKER_CONSISTENCY = "Broker Consistency"  # Same brokers multiple days
+    WHALE_ACCUMULATION = "Whale Accumulation"  # Mega / Institutional Whale buying
+    WHALE_CROSSING = "Whale Symmetric Crossing"  # Wash trade / Pindah kantong antar broker
+    SHORT_TRADING_TRAP = "Short Trading Trap"  # XC / MG short trading trap risk
 
 
 class PatternSeverity(str, Enum):
@@ -232,8 +235,8 @@ class BandarmologyResult(BaseModel):
     signal: SignalType = SignalType.NEUTRAL
 
     # ========== Flow Analysis ==========
-    cumulative_flow: Optional[CumulativeFlow] = None
-    broker_composition: Optional[BrokerComposition] = None
+    cumulative_flow: Optional[Any] = None
+    broker_composition: Optional[Any] = None
 
     # ========== Patterns ==========
     patterns: List[BandarPattern] = Field(default_factory=list)
@@ -249,6 +252,21 @@ class BandarmologyResult(BaseModel):
 
     top5_consistency_score: float = 0.0  # How consistent top 5 brokers
 
+    # ========== Bandar Cost & Concentration ==========
+    bandar_avg: Optional[float] = None
+    cr3: Optional[float] = None
+    safety_zone: Optional[str] = None
+    price_diff_pct: Optional[float] = None
+
+    # ========== Whale Detector Context ==========
+    whale: Optional[Any] = None
+
+    # ========== Kalman Equilibrium Context ==========
+    kalman_fair_value: Optional[float] = None
+    kalman_stretch_pct: Optional[float] = None
+    kalman_regime: Optional[str] = None
+    kalman_bandar_diff_pct: Optional[float] = None
+
     # ========== Top Brokers ==========
     most_consistent_buyer: Optional[str] = None
     most_consistent_buyer_days: int = 0
@@ -261,10 +279,9 @@ class BandarmologyResult(BaseModel):
     recommendation: str = ""
 
     # ========== Raw Data ==========
-    raw_summaries: List[BrokerSummary] = Field(default_factory=list)
+    raw_summaries: List[Any] = Field(default_factory=list)
 
-    class Config:
-        arbitrary_types_allowed = True
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
 
     @property
     def top_buyers(self) -> List[Any]:

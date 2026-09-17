@@ -1,0 +1,455 @@
+"""Whale Detector Engine for Bandarmology Analysis.
+
+Provides:
+- Detection of Mega Institutional / Foreign / Operator Whale Footprints
+- Detection of Inter-Whale Symmetric Lot Crossing (Wash Trade / Pindah Kantong)
+- Detection of Short-Trading Traps (XC - Ajaib & MG - Semesta Indovest)
+- Dual-Mode Market Awareness: Intraday Live Proxy vs Post-Market EOD Full Audit
+"""
+
+from datetime import datetime, timezone, timedelta
+from enum import Enum
+from typing import Any, Dict, List, Optional, Tuple
+
+from pydantic import BaseModel, Field
+
+from pulse.core.analysis.bandarmology.broker_profiles import (
+    BrokerProfile,
+    BrokerProfiler,
+)
+from pulse.core.models import BrokerSummary, BrokerTransaction
+from pulse.utils.formatters import format_currency
+from pulse.utils.logger import get_logger
+
+log = get_logger(__name__)
+
+# Anggota Bursa (AB) berizin / aktif fasilitas short-trading & intraday margin kilat
+SHORT_TRADING_BROKERS = {"XC", "MG"}
+SHORT_TRADING_BROKER_NAMES = {
+    "XC": "Ajaib Sekuritas Asia",
+    "MG": "Semesta Indovest Sekuritas",
+}
+
+# Big Fund Asing
+FOREIGN_MEGA_BROKERS = {"AK", "BK", "ZP", "YU", "KZ", "CS", "MS", "BB", "AI", "RX"}
+
+# Institusi Lokal
+LOCAL_INSTITUTION_BROKERS = {"CC", "NI", "OD", "TP", "IF"}
+
+
+class WhaleStatus(str, Enum):
+    """Classification of Whale presence and stance."""
+    MEGA_WHALE_ACCUMULATION = "Mega Whale Accumulation"
+    ACTIVE_WHALE_PRESENT = "Active Whale Present"
+    SHORT_TRADING_TRAP = "Short-Trading Trap Risk"
+    SYMMETRIC_CROSSING = "Whale Symmetric Crossing (Pindah Kantong)"
+    WHALE_DUMPING = "Whale Dumping / Exit"
+    NEUTRAL = "Neutral / No Significant Whale"
+
+
+class WhalePersona(str, Enum):
+    """Persona identity of the primary whale."""
+    FOREIGN_MEGA_WHALE = "Foreign Mega Whale (Institusi Global)"
+    DOMESTIC_INSTITUTIONAL = "Domestic Institutional Whale (Institusi Lokal/BUMN)"
+    OPERATOR_SYNDICATE = "Operator / Syndicate Whale (Bandar Lokal)"
+    SHORT_TRADING_SPECULATOR = "Short-Trading Speculator (Fast Trading/Trap Risk)"
+    UNDETERMINED = "Undetermined Whale"
+
+
+class WhaleActivity(BaseModel):
+    """Comprehensive Whale activity analysis result."""
+    ticker: str
+    score: int = 50  # 0-100
+    status: WhaleStatus = WhaleStatus.NEUTRAL
+    persona: WhalePersona = WhalePersona.UNDETERMINED
+
+    # Market Session Context (Dual-Mode)
+    is_intraday_session: bool = False
+    session_label: str = "POST-MARKET EOD AUDIT (Official IDX Data)"
+
+    # Volume & Value Dominance
+    whale_brokers: List[str] = Field(default_factory=list)
+    whale_broker_names: List[str] = Field(default_factory=list)
+    whale_net_value: float = 0.0
+    whale_inflow_share_pct: float = 0.0  # % of total top buyer value
+
+    # Absorption Ratio (Total Sellers / Total Buyers)
+    absorption_ratio: float = 1.0
+    absorption_label: str = "Normal Flow"
+
+    # Price Anchors & Margin of Safety
+    whale_avg_cost: float = 0.0
+    price_vs_whale_pct: float = 0.0
+    safety_anchor: float = 0.0
+
+    # Short-Trading Trap Analysis (XC & MG)
+    short_trading_risk: bool = False
+    short_ab_share_pct: float = 0.0
+    short_trading_warning: Optional[str] = None
+    short_brokers_active: List[str] = Field(default_factory=list)
+
+    # Symmetric Lot Crossing Analysis (Wash Trade / Pindah Kantong)
+    symmetric_crossing_detected: bool = False
+    symmetric_crossing_details: Optional[str] = None
+    symmetric_lots_matched: int = 0
+
+    # Summary Behavior & Takeaways
+    behavior_label: str = "NORMAL"
+    insights: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+    class Config:
+        arbitrary_types_allowed = True
+
+
+class WhaleDetector:
+    """Detector for Whale presence, Symmetric Crossing, and Short-Trading Traps."""
+
+    def __init__(self):
+        self.profiler = BrokerProfiler()
+
+    @staticmethod
+    def is_idx_trading_hours() -> bool:
+        """
+        Check if current time is within IDX active trading hours (09:00 - 16:15 WIB).
+        Monday to Friday only.
+        """
+        wib = timezone(timedelta(hours=7))
+        now_wib = datetime.now(wib)
+        weekday = now_wib.weekday()  # Monday = 0, Friday = 4
+
+        if weekday > 4:
+            return False
+
+        current_minutes = now_wib.hour * 60 + now_wib.minute
+        # 09:00 WIB is 540 min, 16:15 WIB is 975 min
+        return 540 <= current_minutes <= 975
+
+    def detect_symmetric_crossing(
+        self, summary: BrokerSummary
+    ) -> Optional[Tuple[BrokerTransaction, BrokerTransaction, float]]:
+        """
+        Detect if two different brokers trade virtually the exact same lot size.
+        Threshold: Lot Delta <= 1.5%, Lot Size >= 2,000 lot, and represents >= 20% of top buy volume.
+        Returns: (buyer_tx, seller_tx, delta_pct) or None.
+        """
+        if not summary or not summary.top_buyers or not summary.top_sellers:
+            return None
+
+        total_buy_lot = sum(
+            abs(getattr(b, "buy_lot", 0) or getattr(b, "net_lot", 0))
+            for b in summary.top_buyers
+        ) or 1
+
+        for b in summary.top_buyers[:5]:
+            b_lot = abs(getattr(b, "buy_lot", 0) or getattr(b, "net_lot", 0))
+            b_val = abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+            # Must be a dominant portion (>= 20% of top buy lot)
+            if (b_lot / total_buy_lot) < 0.20:
+                continue
+            if b_lot < 2000 and b_val < 500_000_000:
+                continue
+
+            for s in summary.top_sellers[:5]:
+                if b.broker_code == s.broker_code:
+                    continue  # Regular internal crossing handled elsewhere
+
+                s_lot = abs(getattr(s, "sell_lot", 0) or getattr(s, "net_lot", 0))
+                s_val = abs(getattr(s, "sell_value", 0.0) or getattr(s, "net_value", 0.0))
+                if s_lot < 2000 and s_val < 500_000_000:
+                    continue
+
+                max_lot = max(b_lot, s_lot)
+                if max_lot == 0:
+                    continue
+
+                lot_delta_pct = abs(b_lot - s_lot) / max_lot * 100.0
+
+                # Match found if lot size difference is <= 1.5%
+                if lot_delta_pct <= 1.5:
+                    return (b, s, lot_delta_pct)
+
+        return None
+
+    def evaluate_short_trading_ab(
+        self, summary: BrokerSummary
+    ) -> Tuple[bool, float, List[str], Optional[str]]:
+        """
+        Evaluate if XC (Ajaib) or MG (Semesta Indovest) dominate buy side.
+        Returns: (is_trap_risk, share_pct, active_brokers, warning_text)
+        """
+        if not summary or not summary.top_buyers:
+            return False, 0.0, [], None
+
+        total_buy_val = sum(
+            abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+            for b in summary.top_buyers[:5]
+        )
+        if total_buy_val <= 0:
+            return False, 0.0, [], None
+
+        short_buy_val = 0.0
+        active_brokers = []
+        for b in summary.top_buyers:
+            code = getattr(b, "broker_code", "").upper().strip()
+            if code in SHORT_TRADING_BROKERS:
+                val = abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+                short_buy_val += val
+                active_brokers.append(code)
+
+        share_pct = (short_buy_val / total_buy_val) * 100.0
+
+        # Trigger threshold: XC/MG holds >= 20% of top 5 buy volume
+        if share_pct >= 20.0 and active_brokers:
+            ab_str = ", ".join(
+                f"{c} ({SHORT_TRADING_BROKER_NAMES.get(c, c)})" for c in set(active_brokers)
+            )
+            warning = (
+                f"Pembelian didominasi broker short-trading ({ab_str}) sebesar {share_pct:.1f}% "
+                f"dari volume Top 5. Waspadai potensi guyuran balik/distribusi kilat saat sesi penutupan atau besok pagi."
+            )
+            return True, share_pct, list(set(active_brokers)), warning
+
+        return False, share_pct, list(set(active_brokers)), None
+
+    def analyze(
+        self,
+        summaries: List[BrokerSummary],
+        current_price: float = 0.0,
+        market_cap: float = 0.0,
+        live_foreign_net: Optional[float] = None,
+        cmf_val: Optional[float] = None,
+    ) -> WhaleActivity:
+        """
+        Perform complete Whale Detection analysis.
+        """
+        if not summaries:
+            return WhaleActivity(
+                ticker="UNKNOWN",
+                score=50,
+                status=WhaleStatus.NEUTRAL,
+                session_label="NO BROKER DATA AVAILABLE",
+            )
+
+        latest = summaries[-1]
+        ticker = getattr(latest, "ticker", "UNKNOWN")
+        is_intraday = self.is_idx_trading_hours()
+
+        session_label = (
+            "🟢 LIVE INTRADAY SESSION (Broker Code Hidden by IDX)"
+            if is_intraday
+            else "🏁 POST-MARKET EOD AUDIT (Official Broker Data Verified)"
+        )
+
+        # 1. Symmetric Crossing (Pindah Kantong) Detection
+        crossing_res = self.detect_symmetric_crossing(latest)
+        symmetric_detected = False
+        crossing_details = None
+        symmetric_lots = 0
+
+        if crossing_res:
+            b_tx, s_tx, delta_pct = crossing_res
+            symmetric_detected = True
+            symmetric_lots = int(b_tx.buy_lot or b_tx.net_lot)
+            b_name = self.profiler.get_name(b_tx.broker_code)
+            s_name = self.profiler.get_name(s_tx.broker_code)
+            crossing_details = (
+                f"Pencocokan Lot Simetris Terdeteksi (Δ {delta_pct:.1f}%): "
+                f"[{b_tx.broker_code} - {b_name}] Beli {symmetric_lots:,.0f} Lot <===> "
+                f"[{s_tx.broker_code} - {s_name}] Jual {int(s_tx.sell_lot or s_tx.net_lot):,.0f} Lot. "
+                f"Indikasi kuat Crossing Saham / Pindah Kantong / Repo. Volume ini tidak mencerminkan inflow dana riil!"
+            )
+
+        # 2. Short-Trading Trap Evaluation (XC & MG)
+        is_short_trap, short_share, short_brokers, short_warning = self.evaluate_short_trading_ab(latest)
+
+        # 3. Absorption Ratio (Total Sellers / Total Buyers)
+        total_buyers = latest.bandar.total_buyer if latest.bandar else len(latest.top_buyers)
+        total_sellers = latest.bandar.total_seller if latest.bandar else len(latest.top_sellers)
+        if total_buyers > 0:
+            absorption_ratio = total_sellers / total_buyers
+        else:
+            absorption_ratio = 1.0
+
+        if absorption_ratio >= 2.5:
+            absorption_label = f"{absorption_ratio:.1f}:1 (Heavy Absorption - 1 Pembeli Menampung Banyak Penjual)"
+        elif absorption_ratio <= 0.4:
+            absorption_label = f"1:{1.0/max(0.01, absorption_ratio):.1f} (Heavy Dispersion - Barang Disebar ke Ritel)"
+        else:
+            absorption_label = f"{absorption_ratio:.1f}:1 (Balanced Participant Flow)"
+
+        # 4. Whale Identification & Concentration
+        top_buyers = latest.top_buyers or []
+        top_sellers = latest.top_sellers or []
+
+        # Tentukan ambang batas Whale berdasarkan ukuran emiten (Big Cap vs Mid/Small)
+        is_big_cap = market_cap >= 10_000_000_000_000
+        whale_min_val = 20_000_000_000 if is_big_cap else 4_000_000_000
+
+        whale_brokers = []
+        whale_broker_names = []
+        whale_buy_val = 0.0
+
+        for b in top_buyers[:5]:
+            val = abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+            code = getattr(b, "broker_code", "").upper().strip()
+            if val >= whale_min_val or (val >= 1_500_000_000 and code in FOREIGN_MEGA_BROKERS):
+                whale_brokers.append(code)
+                whale_broker_names.append(f"{code} ({self.profiler.get_name(code)})")
+                whale_buy_val += val
+
+        total_top_buy = sum(
+            abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+            for b in top_buyers[:5]
+        )
+        inflow_share = (whale_buy_val / total_top_buy * 100.0) if total_top_buy > 0 else 0.0
+
+        # Persona identification
+        foreign_count = sum(1 for c in whale_brokers if c in FOREIGN_MEGA_BROKERS)
+        local_inst_count = sum(1 for c in whale_brokers if c in LOCAL_INSTITUTION_BROKERS)
+        short_count = sum(1 for c in whale_brokers if c in SHORT_TRADING_BROKERS)
+
+        if foreign_count > local_inst_count and foreign_count > short_count:
+            persona = WhalePersona.FOREIGN_MEGA_WHALE
+        elif local_inst_count > 0:
+            persona = WhalePersona.DOMESTIC_INSTITUTIONAL
+        elif short_count > 0 and is_short_trap:
+            persona = WhalePersona.SHORT_TRADING_SPECULATOR
+        elif len(whale_brokers) > 0:
+            persona = WhalePersona.OPERATOR_SYNDICATE
+        else:
+            persona = WhalePersona.UNDETERMINED
+
+        # 5. Whale Average Cost Calculation
+        whale_costs = []
+        for b in top_buyers[:3]:
+            px = float(getattr(b, "buy_avg_price", 0.0) or 0.0)
+            if px > 1.0:
+                whale_costs.append(px)
+            else:
+                val = float(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+                lot = float(getattr(b, "buy_lot", 0.0) or getattr(b, "net_lot", 0.0))
+                if val > 0 and lot > 0:
+                    px_est = val / (lot * 100.0)
+                    if 10.0 <= px_est <= 1_000_000.0:
+                        whale_costs.append(px_est)
+
+        if whale_costs:
+            whale_avg = sum(whale_costs) / len(whale_costs)
+        elif current_price > 0:
+            whale_avg = current_price
+        else:
+            whale_avg = 0.0
+
+        # Guardrail terhadap harga berjalan
+        if current_price > 1.0 and whale_avg > 0:
+            if whale_avg < current_price * 0.70 or whale_avg > current_price * 1.30:
+                whale_avg = current_price
+
+        price_diff = ((current_price - whale_avg) / whale_avg * 100.0) if whale_avg > 0 and current_price > 0 else 0.0
+        safety_anchor = whale_avg * 0.95  # 5% breakdown cut-off level
+
+        # 6. Scoring Engine
+        score = 50
+
+        # Basis Inflow / Dominansi
+        if inflow_share >= 50.0:
+            score += 25
+        elif inflow_share >= 30.0:
+            score += 15
+        elif inflow_share >= 15.0:
+            score += 8
+
+        # Basis Absorpsi Partisipan
+        if absorption_ratio >= 2.5:
+            score += 15
+        elif absorption_ratio >= 1.5:
+            score += 8
+        elif absorption_ratio <= 0.4:
+            score -= 15  # Tersebar ke ritel
+
+        # Basis Persona
+        if persona == WhalePersona.FOREIGN_MEGA_WHALE:
+            score += 10
+        elif persona == WhalePersona.DOMESTIC_INSTITUTIONAL:
+            score += 5
+
+        # Penalti Khusus: Symmetric Crossing (Volume Semu Pindah Kantong)
+        if symmetric_detected:
+            score -= 20
+
+        # Penalti Khusus: Short-Trading Trap (XC & MG)
+        if is_short_trap:
+            score -= 25
+
+        score = max(5, min(98, score))
+
+        # 7. Status Classification & Behavior Label
+        if symmetric_detected:
+            status = WhaleStatus.SYMMETRIC_CROSSING
+            behavior = "WASH TRADE / PINDAH KANTONG (Volume Semu)"
+        elif is_short_trap:
+            status = WhaleStatus.SHORT_TRADING_TRAP
+            behavior = "SHORT-TRADING SPECULATION (Potensi Guyuran Balik)"
+        elif score >= 75 and inflow_share >= 35.0:
+            status = WhaleStatus.MEGA_WHALE_ACCUMULATION
+            behavior = "STEALTH ACCUMULATION (Paus Menampung Barang Ritel)"
+        elif score >= 60 and len(whale_brokers) > 0:
+            status = WhaleStatus.ACTIVE_WHALE_PRESENT
+            behavior = "ACTIVE INSTITUTIONAL BUYING"
+        elif absorption_ratio <= 0.4:
+            status = WhaleStatus.WHALE_DUMPING
+            behavior = "WHALE DUMPING (Distribusi ke Ritel)"
+        else:
+            status = WhaleStatus.NEUTRAL
+            behavior = "BALANCED / FRAGMENTED FLOW"
+
+        # 8. Insights & Warnings
+        insights = []
+        warnings = []
+
+        if is_intraday:
+            insights.append("Sesi bursa sedang berlangsung: Kode broker ditutup oleh BEI hingga pukul 16:15 WIB.")
+            if live_foreign_net is not None:
+                fn_sign = "+" if live_foreign_net >= 0 else ""
+                insights.append(f"Live Foreign Net Flow: {fn_sign}{format_currency(live_foreign_net)} (Data resmi dibuka live oleh bursa).")
+
+        if symmetric_detected and crossing_details:
+            warnings.append(crossing_details)
+
+        if is_short_trap and short_warning:
+            warnings.append(short_warning)
+
+        if status == WhaleStatus.MEGA_WHALE_ACCUMULATION:
+            wb_str = ", ".join(whale_brokers) or "Institusi Utama"
+            insights.append(f"Akumulasi dipimpin oleh {wb_str} dengan penguasaan {inflow_share:.1f}% total top buy.")
+            if abs(price_diff) <= 3.0:
+                insights.append(f"Harga saat ini sangat dekat dengan modal Whale ({price_diff:+.1f}%), zona entry memiliki Margin of Safety tinggi.")
+
+        return WhaleActivity(
+            ticker=ticker,
+            score=score,
+            status=status,
+            persona=persona,
+            is_intraday_session=is_intraday,
+            session_label=session_label,
+            whale_brokers=whale_brokers,
+            whale_broker_names=whale_broker_names,
+            whale_net_value=whale_buy_val,
+            whale_inflow_share_pct=inflow_share,
+            absorption_ratio=absorption_ratio,
+            absorption_label=absorption_label,
+            whale_avg_cost=whale_avg,
+            price_vs_whale_pct=price_diff,
+            safety_anchor=safety_anchor,
+            short_trading_risk=is_short_trap,
+            short_ab_share_pct=short_share,
+            short_trading_warning=short_warning,
+            short_brokers_active=short_brokers,
+            symmetric_crossing_detected=symmetric_detected,
+            symmetric_crossing_details=crossing_details,
+            symmetric_lots_matched=symmetric_lots,
+            behavior_label=behavior,
+            insights=insights,
+            warnings=warnings,
+        )

@@ -29,3 +29,22 @@ Dokumen ini berisi pedoman, larangan, dan aturan teknis yang wajib diikuti oleh 
 
 ## 4. Keamanan Informasi & Token
 * **Penyembunyian Token**: Data sensitif seperti `STOCKBIT_TOKEN` harian dan API Key (Gemini/DeepSeek) tidak boleh ditampilkan secara polos di antarmuka web. Selalu gunakan penyamaran nilai (masking) seperti `********` atau `eyJ...abcd` di backend sebelum mengirimkannya melalui API `/api/settings`.
+
+---
+
+## 5. Aturan Bahasa & Istilah Output AI (OUTPUT LANGUAGE)
+* **OUTPUT LANGUAGE: Bahasa Indonesia**: Seluruh reasoning dan final answer wajib dalam Bahasa Indonesia.
+* **Istilah Keuangan Baku**: Dilarang menerjemahkan istilah secara aneh. Gunakan istilah pasar Indonesia yang natural: `foreign flow`, `yield`, `Rupiah`, `valuasi`, `earnings`, `risk-off`, `accumulation`, `distribution`, `catalyst`.
+* **Larangan Istilah Slang / Non-Standar**: Dilarang keras menggunakan julukan tak standar seperti "Gajah Merah" atau bahasa Mandarin/Chinese (misalnya 外资). Hanya gunakan kode ticker resmi IHSG (BBCA, BBRI, BMRI, TLKM, ADRO) dan istilah serapan baku.
+
+---
+
+## 6. Desain Visual Antarmuka (UI Guidelines)
+* **Warna Status & Penilaian**: Hindari komponen kartu atau aksen neon ungu (*purple neon glowing cards*). Gunakan tema dark mode *emerald green* / slate glassmorphism yang bersih dan konsisten dengan identitas FIOS.
+
+---
+
+## 7. Doktrin "Calculate Once, Consume Everywhere" (Single Source of Truth)
+* **Larangan Redundansi I/O & Compute**: Dilarang keras melakukan duplikasi fetch network (seperti memanggil `fetch_stock` atau `get_history_df` berulang kali untuk emiten yang sama) maupun menghitung ulang indikator teknikal/Kalman di modul downstream yang berbeda.
+* **Orkestrasi Terpusat**: Seluruh data primer (Stock info, Historical OHLCV DataFrame, TechnicalIndicators, dan Kalman-ATR Context) wajib diambil dan dihitung **tepat 1x** di level orchestrator/entry-point, lalu dibagikan (*passed as dependency arguments*) ke modul analisis turunannya (`DowPhaseScreener`, `TradingPlanGenerator`, `AIChatContext`).
+* **Integritas Konsistensi Nilai**: Nilai harga berjalan, batas resisten/support, ekuilibrium Kalman, dan rata-rata modal bandar yang dikonsumsi oleh seluruh komponen sistem wajib bersumber dari satu objek referensi yang identik guna mencegah inkonsistensi metrik.
