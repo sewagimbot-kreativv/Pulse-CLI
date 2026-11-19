@@ -6,7 +6,7 @@ import yfinance as yf
 from dataclasses import dataclass
 
 # Tambahkan project root ke sys.path
-sys.path.insert(0, "/Users/alindyasaputra/Desktop/Pulse_Bot/Pulse-CLI")
+sys.path.insert(0, "/Users/alindyasaputra/Developer/Pulse_Bot/Pulse-CLI")
 
 from pulse.core.analysis.kalman import KalmanFilter1D
 

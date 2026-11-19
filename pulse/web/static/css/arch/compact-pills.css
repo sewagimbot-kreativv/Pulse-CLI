@@ -1,0 +1,81 @@
+/* ==========================================================================
+   FIOS Arch — COMPACT PILLS
+   Ukuran minimalis untuk fast command dan kontrol chart/indikator.
+   Hanya mengubah presentasi; selector, ID, dan handler tetap sama.
+   ========================================================================== */
+
+/* ------------------------------------------------------------ FAST CMD --- */
+.quick-commands {
+    gap: 6px;
+}
+
+.quick-cmd-btn {
+    min-height: 28px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    font-size: 0.70rem;
+    line-height: 1.2;
+}
+
+/* -------------------------------------------------------- CHART CONTROLS - */
+.chart-controls-row {
+    gap: 6px;
+}
+
+.legend-caption {
+    font-size: 0.58rem;
+    margin-right: 0;
+}
+
+.legend-item {
+    gap: 5px;
+    min-height: 24px;
+    padding: 3px 8px;
+    font-size: 0.66rem;
+}
+
+.legend-candle {
+    gap: 4px;
+    padding: 3px 8px;
+}
+
+.legend-candle-lbl {
+    font-size: 0.66rem;
+}
+
+.chart-mode-switch {
+    gap: 3px;
+    padding: 2px 5px;
+}
+
+.chart-mode-btn {
+    min-height: 22px;
+    padding: 3px 8px;
+    font-size: 0.66rem;
+}
+
+/* Aktif tetap jelas tanpa halo besar. */
+.chart-mode-btn.active {
+    box-shadow: none;
+}
+
+.arch-display {
+    gap: 8px;
+    padding: 3px 8px;
+}
+
+.arch-display .chart-controls-row {
+    gap: 8px;
+}
+
+/* Chip indikator 4x2 di rail Arch: lebih pendek tetapi tetap terbaca. */
+.arch-ind .legend-item {
+    gap: 4px;
+    padding: 4px;
+    font-size: 9px;
+}
+
+.arch-ind .legend-item .color-dot {
+    width: 5px;
+    height: 5px;
+}

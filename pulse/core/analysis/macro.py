@@ -65,7 +65,8 @@ class MacroRegimeEngine:
         Data disimpan di memori selama 1 hari bursa untuk efisiensi instan (0.001s).
         """
         global _DAILY_MACRO_CACHE, _DAILY_MACRO_CACHE_DATE
-        today_str = datetime.now().strftime("%Y-%m-%d")
+        now = datetime.now()
+        today_str = now.strftime("%Y-%m-%d")
 
         if not force_refresh and _DAILY_MACRO_CACHE and _DAILY_MACRO_CACHE_DATE == today_str:
             log.debug("Using 1-day cached live sovereign macro data.")

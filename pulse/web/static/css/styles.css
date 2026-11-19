@@ -376,53 +376,82 @@
         .chart-header {
             display: flex;
             justify-content: space-between;
-            align-items: center;
+            align-items: flex-end;
+            gap: 16px;
+            flex-wrap: wrap;
         }
 
-        .chart-info {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-        }
-
-        .chart-ticker-name {
+        .chart-identity {
             display: flex;
             align-items: baseline;
             gap: 10px;
+            min-width: 0;
         }
 
         .chart-title-symbol {
-            font-size: 1.8rem;
+            font-size: 1.4rem;
             font-weight: 700;
             color: var(--text-main);
             font-family: 'JetBrains Mono', monospace;
+            letter-spacing: -0.5px;
+            line-height: 1;
+        }
+
+        .chart-title-meta {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            max-width: min(46vw, 520px);
+            overflow: hidden;
         }
 
         .chart-title-fullname {
-            font-size: 1rem;
+            font-size: 0.72rem;
+            font-weight: 500;
             color: var(--text-muted);
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* Chip sektor: kecil & muted (design1ui.md: sector as muted chips) */
+        .chart-title-sector {
+            flex: 0 0 auto;
+            font-size: 0.62rem;
+            font-weight: 600;
+            color: var(--text-dim, #71717a);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            background: rgba(148, 163, 184, 0.07);
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            padding: 2px 7px;
+            white-space: nowrap;
+            line-height: 1.2;
         }
 
         .price-metrics {
             display: flex;
-            align-items: center;
-            gap: 16px;
+            align-items: baseline;
+            gap: 12px;
         }
 
         .current-price {
-            font-size: 1.8rem;
+            font-size: 1.4rem;
             font-weight: 700;
             color: var(--accent);
             font-family: 'JetBrains Mono', monospace;
             letter-spacing: -0.5px;
+            line-height: 1;
         }
 
         .price-change {
-            font-size: 1rem;
-            font-weight: 600;
-            padding: 4px 8px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            padding: 3px 8px;
             border-radius: 6px;
             font-family: 'JetBrains Mono', monospace;
+            white-space: nowrap;
         }
 
         .price-change.up {
@@ -438,7 +467,304 @@
         .chart-container-wrapper {
             position: relative;
             width: 100%;
-            height: 450px;
+            height: 440px;
+        }
+
+        /* ============================================================
+           3-Second Trade Idea HUD — "Duo-Zone Card"
+           Zona kiri  : verdict, solid berwarna (mayoritas hijau/merah)
+           Zona kanan : ledger level monokrom, hanya persen berwarna
+           ============================================================ */
+        .chart-trade-hud {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            z-index: 5;
+            display: flex;
+            align-items: stretch;
+            border-radius: 12px;
+            overflow: hidden;
+            background: var(--bg-card, #1c1c1f);
+            border: 1px solid var(--border-color, #27272a);
+            box-shadow: var(--card-shadow, 0 10px 30px rgba(0, 0, 0, 0.6));
+            font-family: 'Outfit', sans-serif;
+            pointer-events: none;
+        }
+
+        /* ---------- Zona kiri: verdict (solid berwarna) ---------- */
+        .chart-trade-hud .hud-zone-verdict {
+            position: relative;
+            flex: 0 0 auto;
+            width: 124px;
+            padding: 12px 14px 14px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .chart-trade-hud .hud-bias {
+            font-size: 0.76rem;
+            font-weight: 800;
+            letter-spacing: 0.4px;
+            text-transform: uppercase;
+            line-height: 1.25;
+            word-break: break-word;
+        }
+
+        .chart-trade-hud .hud-conf-wrap {
+            display: flex;
+            align-items: baseline;
+            gap: 5px;
+        }
+
+        .chart-trade-hud .hud-conf-num {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 1.5rem;
+            font-weight: 700;
+            letter-spacing: -1px;
+            line-height: 1;
+        }
+
+        .chart-trade-hud .hud-conf-lbl {
+            font-size: 0.56rem;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            opacity: 0.65;
+        }
+
+        .chart-trade-hud .hud-conf-bar {
+            height: 3px;
+            border-radius: 9999px;
+            background: rgba(0, 0, 0, 0.28);
+            overflow: hidden;
+        }
+
+        .chart-trade-hud .hud-conf-bar i {
+            display: block;
+            height: 100%;
+            width: 0%;
+            border-radius: 9999px;
+            background: currentColor;
+            transition: width 0.4s ease;
+        }
+
+        /* ---------- Zona kanan: ledger level ---------- */
+        .chart-trade-hud .hud-zone-levels {
+            flex: 1 1 auto;
+            min-width: 186px;
+            padding: 10px 14px 10px 13px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 2px;
+            border-left: 1px solid var(--border-color, #27272a);
+        }
+
+        .chart-trade-hud .hud-row {
+            display: grid;
+            grid-template-columns: 42px 1fr auto;
+            align-items: baseline;
+            gap: 8px;
+            padding: 2px 0;
+        }
+
+        .chart-trade-hud .hud-row + .hud-row {
+            border-top: 1px solid rgba(148, 163, 184, 0.07);
+        }
+
+        .chart-trade-hud .hud-row-k {
+            font-size: 0.58rem;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            color: var(--text-dim, #71717a);
+        }
+
+        .chart-trade-hud .hud-row-v {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-main, #ffffff);
+            white-space: nowrap;
+        }
+
+        .chart-trade-hud .hud-row-p {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.66rem;
+            font-weight: 700;
+            white-space: nowrap;
+            text-align: right;
+            min-width: 46px;
+        }
+
+        /* Hanya persen yang berwarna — ledger tetap kalem */
+        .chart-trade-hud .hud-row.sl .hud-row-p { color: var(--loss, #ff5555); }
+        .chart-trade-hud .hud-row.tp .hud-row-p { color: var(--accent-green, #86efac); }
+        .chart-trade-hud .hud-row.entry .hud-row-v { color: var(--accent, #cbfb45); }
+
+        .chart-trade-hud .hud-empty {
+            font-size: 0.66rem;
+            font-style: italic;
+            color: var(--text-muted, #a1a1aa);
+        }
+
+        .chart-trade-hud .hud-foot {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-top: 6px;
+            padding-top: 6px;
+            border-top: 1px solid var(--border-color, #27272a);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.62rem;
+            color: var(--text-muted, #a1a1aa);
+        }
+
+        .chart-trade-hud .hud-foot em {
+            font-style: normal;
+            font-weight: 700;
+            color: var(--text-dim, #71717a);
+        }
+
+        .chart-trade-hud .hud-sep {
+            opacity: 0.35;
+        }
+
+        /* ---------- Tone: zona kiri solid mengikuti verdict ---------- */
+        .chart-trade-hud.tone-buy .hud-zone-verdict {
+            background: linear-gradient(160deg, rgba(134, 239, 172, 0.22), rgba(203, 251, 69, 0.1));
+            color: var(--accent-green, #86efac);
+            border-right: 1px solid rgba(134, 239, 172, 0.25);
+        }
+
+        .chart-trade-hud.tone-danger .hud-zone-verdict {
+            background: linear-gradient(160deg, rgba(255, 85, 85, 0.24), rgba(255, 85, 85, 0.1));
+            color: var(--loss, #ff5555);
+            border-right: 1px solid rgba(255, 85, 85, 0.25);
+        }
+
+        .chart-trade-hud.tone-wait .hud-zone-verdict {
+            background: linear-gradient(160deg, rgba(245, 158, 11, 0.22), rgba(245, 158, 11, 0.09));
+            color: var(--warning, #f59e0b);
+            border-right: 1px solid rgba(245, 158, 11, 0.25);
+        }
+
+        /* ============================================================
+           BB Squeeze Badge — chip di dalam status rail
+           ============================================================ */
+        .chart-squeeze-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 3px 9px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            background: rgba(45, 38, 18, 0.9);
+            border: 1px solid rgba(227, 179, 65, 0.4);
+            color: #e3b341;
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.62rem;
+            font-weight: 800;
+            letter-spacing: 0.7px;
+            cursor: help;
+            backdrop-filter: blur(6px);
+            white-space: nowrap;
+        }
+
+        .chart-squeeze-badge .sqz-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #e3b341;
+            box-shadow: 0 0 6px rgba(227, 179, 65, 0.9);
+            animation: sqz-pulse 1.8s ease-in-out infinite;
+        }
+
+        @keyframes sqz-pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.45; transform: scale(0.75); }
+        }
+
+        /* ============================================================
+           P2: Status Rail — strip badge (kanan-atas) yang tidak bertumpuk
+           ============================================================ */
+        .chart-status-rail {
+            position: absolute;
+            top: 12px;
+            right: 72px;
+            z-index: 5;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            pointer-events: auto;
+            max-width: calc(100% - 360px);
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+        /* MTF strip: chip di kiri-bawah kanvas */
+        .chart-mtf-strip {
+            position: absolute;
+            bottom: 10px;
+            left: 12px;
+            z-index: 5;
+            display: flex;
+            gap: 5px;
+            pointer-events: auto;
+        }
+
+        .mtf-chip {
+            padding: 3px 9px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.62rem;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            background: rgba(11, 15, 23, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            color: var(--text-muted, #8b949e);
+            backdrop-filter: blur(6px);
+            cursor: help;
+            white-space: nowrap;
+        }
+
+        .mtf-chip.bull {
+            color: #3fb950;
+            border-color: rgba(63, 185, 80, 0.35);
+        }
+
+        .mtf-chip.bear {
+            color: #f85149;
+            border-color: rgba(248, 81, 73, 0.35);
+        }
+
+        /* Journal badge: chip di dalam status rail */
+        .chart-journal-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 9px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.62rem;
+            font-weight: 700;
+            background: rgba(11, 15, 23, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            color: var(--text-muted, #8b949e);
+            backdrop-filter: blur(6px);
+            cursor: help;
+            white-space: nowrap;
+        }
+
+        .chart-journal-badge.good { color: #3fb950; border-color: rgba(63, 185, 80, 0.35); }
+        .chart-journal-badge.mid { color: #e3b341; border-color: rgba(227, 179, 65, 0.35); }
+        .chart-journal-badge.bad { color: #f85149; border-color: rgba(248, 81, 73, 0.35); }
+
+        /* Marker chart: ringankan teks agar tidak menutupi candle */
+        #chart-container .tv-lightweight-charts table tr td span,
+        #chart-container div[class*="marker"] {
+            font-family: 'JetBrains Mono', monospace !important;
+            font-size: 0.62rem !important;
+            font-weight: 700 !important;
         }
 
         #chart-container {
@@ -482,23 +808,189 @@
             text-align: center;
         }
 
+        /* Legend indikator: baris sendiri, chip yang jelas & bisa diklik */
         .legend-indicator {
             display: flex;
-            gap: 16px;
-            font-size: 0.85rem;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+            font-size: 0.70rem;
             color: var(--text-muted);
+            padding-bottom: 2px;
+        }
+
+        /* Kontrol chart: kolom label tetap + kolom konten (rapi & sejajar) */
+        .legend-indicator.chart-controls {
+            display: grid;
+            grid-template-columns: 74px minmax(0, 1fr);
+            align-items: center;
+            gap: 8px 10px;
+            padding-bottom: 4px;
+        }
+
+        .chart-controls-label {
+            white-space: nowrap;
+        }
+
+        .chart-controls-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .chart-controls-row--indicators {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+            gap: 8px;
+        }
+
+        .legend-caption {
+            font-size: 0.62rem;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            opacity: 0.6;
+            margin-right: 2px;
         }
 
         .legend-item {
-            display: flex;
+            display: inline-flex;
             align-items: center;
             gap: 6px;
+            padding: 5px 10px;
+            min-height: 28px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(148, 163, 184, 0.06);
+            font-size: 0.70rem;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.18s, border-color 0.18s, opacity 0.18s;
+            white-space: nowrap;
+        }
+
+        .legend-item:hover {
+            background: rgba(148, 163, 184, 0.14);
+            border-color: rgba(148, 163, 184, 0.32);
+        }
+
+        /* OFF tetap jelas, tapi tidak terlihat seperti disabled */
+        .legend-item.is-off {
+            opacity: 0.6;
+        }
+
+        .legend-item.is-off:hover {
+            opacity: 0.85;
         }
 
         .color-dot {
-            width: 10px;
-            height: 10px;
+            width: 8px;
+            height: 8px;
             border-radius: 50%;
+            flex: 0 0 auto;
+        }
+
+        /* Swatch Candle/Volume — warna diisi via JS dari palet terpusat */
+        .legend-candle {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(148, 163, 184, 0.06);
+            font-weight: 600;
+            cursor: help;
+            white-space: nowrap;
+        }
+
+        .legend-candle-up,
+        .legend-candle-down {
+            width: 8px;
+            height: 14px;
+            border-radius: 2px;
+            flex: 0 0 auto;
+        }
+
+        .legend-candle-lbl {
+            font-size: 0.70rem;
+            color: var(--text-dim, #71717a);
+        }
+
+        /* Toggle Tipe Candle & Sumber Indikator (HA faithful vs harga aktual) */
+        .chart-mode-switch {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 6px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            background: rgba(148, 163, 184, 0.06);
+            white-space: nowrap;
+        }
+
+        .chart-mode-switch .chart-switch-label {
+            font-size: 0.62rem;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            opacity: 0.65;
+            margin: 0 2px;
+        }
+
+        .chart-mode-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            font-family: inherit;
+            font-size: 0.70rem;
+            font-weight: 600;
+            padding: 5px 10px;
+            min-height: 26px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            cursor: pointer;
+            transition: background-color 0.18s, color 0.18s, opacity 0.18s;
+        }
+
+        .chart-mode-btn:hover {
+            color: var(--text-main);
+            background: rgba(148, 163, 184, 0.14);
+        }
+
+        .chart-mode-btn.active {
+            background: var(--accent);
+            color: var(--on-primary);
+            box-shadow: var(--accent-glow);
+        }
+
+        .chart-mode-switch.is-disabled {
+            opacity: 0.45;
+        }
+
+        .chart-mode-switch.is-disabled .chart-mode-btn {
+            cursor: not-allowed;
+        }
+
+        /* Badge kombinasi aktif di status rail (HA · INDIKATOR HA/AKTUAL) */
+        .chart-mode-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 9px;
+            border-radius: var(--m3-shape-corner-full, 9999px);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.62rem;
+            font-weight: 700;
+            background: rgba(11, 15, 23, 0.9);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            color: var(--text-muted, #8b949e);
+            backdrop-filter: blur(6px);
+            cursor: help;
+            white-space: nowrap;
         }
 
         @keyframes spin {
@@ -692,6 +1184,35 @@
             box-shadow: 0 0 10px var(--danger);
         }
 
+        .token-lock-badge {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            line-height: 1.4;
+            padding: 8px 12px;
+            border-radius: 8px;
+            margin-top: 8px;
+        }
+
+        .token-lock-badge.locked {
+            color: var(--success);
+            background: rgba(52, 211, 153, 0.12);
+            border: 1px solid var(--success);
+        }
+
+        .token-lock-badge.unlocked {
+            color: var(--warning, #fbbf24);
+            background: rgba(251, 191, 36, 0.08);
+            border: 1px solid var(--border-color);
+        }
+
+        #sb-verify-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
         .provider-selector {
             display: grid;
             grid-template-columns: 1fr 1fr 1fr;
@@ -769,7 +1290,52 @@
         }
 
         /* Mobile & iOS Safari Responsive Media Queries */
+        /* Omnibar: wrap sebelum min-content-nya melebarkan halaman (probe 1024px) */
+        @media (max-width: 1100px) {
+            .m3-omnibar {
+                flex-wrap: wrap;
+                justify-content: flex-start;
+                row-gap: 10px;
+                padding: 12px 14px;
+            }
+
+            .omnibar-search-wrapper.floating-stock-picker {
+                flex: 1 1 220px;
+                min-width: 0;
+            }
+
+            .omnibar-search-wrapper.floating-stock-picker .stock-picker-inner {
+                width: 100%;
+            }
+
+            .stock-picker-input {
+                flex: 1 1 auto;
+                width: auto;
+                min-width: 60px;
+            }
+
+            .stock-picker-input:focus {
+                width: auto;
+            }
+
+            .omnibar-actions {
+                flex: 0 0 auto;
+                margin-left: auto;
+            }
+        }
+
         @media (max-width: 900px) {
+            /* Cegah min-content kartu mendorong lebar track grid/flex */
+            .dashboard-grid,
+            .split-screener-layout,
+            .m3-bento-grid,
+            .bento-card,
+            .bot-card,
+            .chart-card,
+            .fios-main-wrapper > * {
+                min-width: 0;
+            }
+
             .dashboard-grid {
                 grid-template-columns: 1fr;
                 gap: 16px;
@@ -826,22 +1392,87 @@
                 min-height: 42px;
             }
 
-            .legend-indicator {
-                justify-content: flex-start;
+            .legend-indicator.chart-controls {
+                grid-template-columns: 1fr;
+                gap: 6px;
+            }
+
+            .chart-controls-label {
+                opacity: 0.75;
+            }
+
+            .chart-controls-row--indicators {
+                grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+            }
+
+            .legend-item {
+                min-height: 36px;
+                font-size: 0.72rem;
+            }
+
+            .chart-mode-btn {
+                min-height: 34px;
             }
 
             .chart-header {
                 flex-direction: column;
                 align-items: flex-start;
-                gap: 8px;
+                gap: 6px;
+            }
+
+            .chart-identity {
+                flex-wrap: wrap;
+            }
+
+            .chart-title-meta {
+                max-width: 100%;
+                flex-wrap: wrap;
             }
 
             .price-metrics {
-                text-align: left;
+                align-items: baseline;
+            }
+
+            /* HUD Duo-Zone: zona verdict pindah jadi baris atas di layar sempit */
+            .chart-trade-hud {
+                flex-direction: column;
+                left: 8px;
+                top: 8px;
+            }
+
+            .chart-trade-hud .hud-zone-verdict {
+                width: auto;
+                flex-direction: row;
+                align-items: center;
+                justify-content: flex-start;
+                gap: 10px;
+                padding: 8px 12px;
+            }
+
+            .chart-trade-hud .hud-conf-bar {
+                flex: 1 1 auto;
+                min-width: 40px;
+            }
+
+            .chart-trade-hud .hud-zone-levels {
+                min-width: 0;
+                padding: 8px 12px;
+                border-left: none;
+                border-top: 1px solid var(--border-color, #27272a);
+            }
+
+            .chart-trade-hud .hud-row {
+                grid-template-columns: 38px 1fr auto;
+            }
+
+            .chart-status-rail {
+                max-width: calc(100% - 24px);
+                right: 12px;
             }
 
             .chart-card {
-                height: 420px;
+                height: auto;
+                min-height: 420px;
                 padding: 14px;
             }
 
@@ -2014,8 +2645,8 @@
         .bento-radial-body {
             display: flex;
             align-items: center;
-            justify-content: space-around;
-            gap: 16px;
+            justify-content: space-between;
+            gap: 14px;
             margin: 8px 0;
         }
 
@@ -2080,12 +2711,15 @@
             background: var(--primary-container);
             color: var(--accent);
             border: var(--pill-border);
-            padding: 8px 16px;
-            border-radius: var(--m3-shape-corner-full);
+            padding: 6px 12px;
+            border-radius: 8px;
             font-weight: 800;
-            font-size: 1.05rem;
+            font-size: 0.92rem;
             letter-spacing: 0.5px;
+            line-height: 1.25;
             box-shadow: var(--accent-glow);
+            max-width: 100%;
+            word-break: break-word;
         }
 
         .bento-phase-desc {
@@ -2338,6 +2972,7 @@
             margin-bottom: 0;
             display: flex;
             flex-direction: column;
+            min-width: 0;
             min-height: 590px;
             max-height: 610px;
             padding: 16px 12px;
@@ -2345,6 +2980,7 @@
 
         .screener-matrix-wrapper {
             flex: 1;
+            min-width: 0;
             overflow-y: auto;
             overflow-x: hidden;
         }
@@ -2489,43 +3125,6 @@
             border-color: var(--primary);
         }
 
-        .ai-scenario-accordion {
-            background: var(--surface-container);
-            border: 1px solid var(--border-color);
-            border-radius: 10px;
-            margin-top: 10px;
-            overflow: hidden;
-        }
-
-        .ai-scenario-header {
-            padding: 10px 14px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            cursor: pointer;
-            font-weight: 600;
-            font-size: 0.85rem;
-            color: var(--text-main);
-            background: rgba(255, 255, 255, 0.02);
-            user-select: none;
-        }
-
-        .ai-scenario-header:hover {
-            background: rgba(255, 255, 255, 0.05);
-        }
-
-        .ai-scenario-body {
-            padding: 12px 14px;
-            font-size: 0.82rem;
-            line-height: 1.5;
-            color: var(--text-muted);
-            border-top: 1px solid var(--border-color);
-            display: none;
-        }
-
-        .ai-scenario-body.open {
-            display: block;
-        }
 
         /* Market Tags Quick Chips (Mockup 1) */
         .market-tags-row {
@@ -2823,3 +3422,82 @@
                 grid-template-columns: 1fr !important;
             }
         }
+
+        /* CIO Executive Thesis Box */
+        .cio-thesis-box {
+            background: rgba(19, 22, 28, 0.85);
+            border-left: 3px solid var(--accent, #e3b341);
+            border-radius: 0 8px 8px 0;
+            padding: 10px 12px;
+            font-size: 0.82rem;
+            line-height: 1.5;
+            color: #e6edf3;
+            margin-top: 10px;
+            border-top: 1px solid rgba(255, 255, 255, 0.05);
+            border-right: 1px solid rgba(255, 255, 255, 0.05);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        /* Two-Stage Scalper Radar Modal */
+        .scalper-radar-backdrop {
+            display: none;
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(6px);
+            z-index: 99998 !important;
+        }
+
+        .scalper-radar-modal {
+            display: none;
+            position: fixed !important;
+            top: 50% !important;
+            left: 50% !important;
+            transform: translate(-50%, -50%) !important;
+            width: 90% !important;
+            max-width: 820px !important;
+            max-height: 85vh !important;
+            background: #13161c;
+            border: 1px solid #30363d;
+            border-radius: 14px;
+            box-shadow: 0 16px 48px rgba(0, 0, 0, 0.8), 0 0 1px rgba(227, 179, 65, 0.3);
+            z-index: 99999 !important;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .scalper-radar-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 16px 20px;
+            border-bottom: 1px solid #30363d;
+            background: #161b22;
+        }
+
+        .scalper-radar-body {
+            padding: 18px 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .scalper-candidate-card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 10px;
+            padding: 14px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            transition: border-color 0.2s ease;
+        }
+
+        .scalper-candidate-card:hover {
+            border-color: #e3b341;
+        }
+

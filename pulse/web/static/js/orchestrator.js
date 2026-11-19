@@ -164,72 +164,157 @@
         // ==========================================================================
         // Single Source of Truth: Unified Orchestrator Data Binder (gb2 fix)
         // ==========================================================================
+
+        // --- Bus SSoT: satu fetch orchestrate dibagikan ke semua konsumen ---
+        // chart.js (plan overlay) tidak perlu memanggil API baru; ia menunggu
+        // promise ini. Mencegah duplikasi network sesuai doktrin AGENTS.md.
+        var orchestratorCache = {
+            ticker: null,
+            promise: null,
+            data: null
+        };
+
+        function getOrchestratorData(ticker) {
+            const t = (ticker || 'IHSG').toUpperCase();
+            if (orchestratorCache.ticker === t && orchestratorCache.promise) {
+                return orchestratorCache.promise;
+            }
+            orchestratorCache.ticker = t;
+            orchestratorCache.data = null;
+            orchestratorCache.promise = fetch(`/api/v2/ticker-orchestrate?ticker=${encodeURIComponent(t)}`)
+                .then(res => res.json())
+                .then(data => {
+                    orchestratorCache.data = data;
+                    return data;
+                })
+                .catch(err => {
+                    console.error('orchestrator fetch failed:', err);
+                    return { success: false };
+                });
+            return orchestratorCache.promise;
+        }
+        window.getOrchestratorData = getOrchestratorData;
+
+        function setGateText(id, value) {
+            const el = document.getElementById(id);
+            if (el) el.textContent = value === null || value === undefined ? '—' : String(value);
+        }
+
+        function renderDecisionGate(gate, ticker) {
+            const root = document.getElementById('ai-decision-gate');
+            if (!root) return;
+            const g = gate || {};
+            const status = String(g.status || 'WAIT').toUpperCase();
+            root.classList.remove('is-ready', 'is-wait', 'is-veto');
+            root.classList.add(status === 'READY' ? 'is-ready' : status === 'VETO' ? 'is-veto' : 'is-wait');
+
+            setGateText('dg-ticker', ticker || g.ticker || '—');
+            setGateText('dg-status', status);
+            setGateText('dg-count', `${g.passed === undefined ? '—' : g.passed} / ${g.total || 3}`);
+
+            const missing = g.missing || 'Gate belum tersedia';
+            const trigger = g.trigger || '';
+            setGateText('dg-body', trigger ? `${missing} · Pemicu: ${trigger}` : missing);
+            setGateText('dg-veto', `Veto ${g.veto ? 'AKTIF' : 'OFF'}`);
+
+            const age = (g.cache_age_s === null || g.cache_age_s === undefined)
+                ? '' : ` · ${Math.round(g.cache_age_s)}d`;
+            setGateText('dg-prov', `Data ${g.provenance || 'UNKNOWN'}${age}`);
+
+            const list = document.getElementById('dg-reasons');
+            if (list) {
+                list.innerHTML = '';
+                (g.reasons || []).forEach(function (reason) {
+                    const li = document.createElement('li');
+                    li.textContent = reason;
+                    list.appendChild(li);
+                });
+            }
+        }
+
+        function toggleDecisionGateReasons() {
+            const list = document.getElementById('dg-reasons');
+            const btn = document.getElementById('dg-reasons-btn');
+            if (!list || !btn) return;
+            const willShow = list.classList.contains('hidden');
+            list.classList.toggle('hidden', !willShow);
+            btn.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+        }
+        window.renderDecisionGate = renderDecisionGate;
+        window.toggleDecisionGateReasons = toggleDecisionGateReasons;
+
         async function loadUnifiedOrchestrator(ticker, currentPrice) {
             const tUpper = (ticker || 'IHSG').toUpperCase();
 
-            // 1. Immediately establish clear ticker attribution & pending state
-            const tickerBadge = document.getElementById('ai-scenario-ticker-badge');
-            if (tickerBadge) tickerBadge.innerText = tUpper;
-
-            const bullTitle = document.getElementById('ai-bull-title');
-            if (bullTitle) bullTitle.innerText = `📈 Skenario Bullish Target (${tUpper})`;
-
-            const bearTitle = document.getElementById('ai-bear-title');
-            if (bearTitle) bearTitle.innerText = `📉 Skenario Risiko Bearish (${tUpper})`;
-
-            const bullTarget = document.getElementById('ai-bull-target');
-            const bullDesc = document.getElementById('ai-bull-desc');
-            const bearTarget = document.getElementById('ai-bear-target');
-            const bearDesc = document.getElementById('ai-bear-desc');
-
-            if (bullTarget) bullTarget.innerText = `Menghitung target ${tUpper}...`;
-            if (bullDesc) bullDesc.innerText = `Menganalisis area demand dan target markup ${tUpper}...`;
-            if (bearTarget) bearTarget.innerText = `Menghitung batas risiko ${tUpper}...`;
-            if (bearDesc) bearDesc.innerText = `Menghitung level stop loss dan invalidasi tren ${tUpper}...`;
+            // 1. Ticker attribution & pending state untuk Decision Gate Strip
+            setGateText('dg-ticker', tUpper);
+            setGateText('dg-status', 'MENUNGGU');
+            setGateText('dg-body', 'Menghitung gate keputusan…');
 
             try {
-                const res = await fetch(`/api/v2/ticker-orchestrate?ticker=${encodeURIComponent(tUpper)}`);
-                const data = await res.json();
+                const data = await getOrchestratorData(tUpper);
                 if (!data || !data.success) {
-                    // Fallback to price-based calculation if API fails
-                    const fbPrice = currentPrice || 1000;
-                    if (bullTarget) bullTarget.innerText = `Target ${tUpper}: Rp ${Math.round(fbPrice * 1.05).toLocaleString('id-ID')} (+5.0%)`;
-                    if (bearTarget) bearTarget.innerText = `Stop Loss / Invalidation ${tUpper}: < Rp ${Math.round(fbPrice * 0.96).toLocaleString('id-ID')} (-4.0%)`;
-                    if (bullDesc) bullDesc.innerText = `Estimasi target swing wajar berdasarkan volatilitas teknikal ${tUpper}.`;
-                    if (bearDesc) bearDesc.innerText = `Batas proteksi modal anti-sweep support kunci ${tUpper}.`;
+                    renderDecisionGate({
+                        status: 'WAIT',
+                        passed: 0,
+                        total: 3,
+                        missing: 'Orchestrator belum merespons',
+                        trigger: 'Coba muat ulang emiten',
+                        veto: false,
+                        provenance: 'UNKNOWN',
+                        reasons: []
+                    }, tUpper);
                     return;
                 }
 
+                const verdict = data.verdict || {};
                 const dow = data.dow || {};
                 const plan = data.plan || {};
                 const kalman = data.kalman_atr || {};
+                const whale = data.whale || {};
                 const price = data.price || currentPrice || 0;
 
-                // Bento 1: FIOS View & Status
+                // Bento 1: FIOS View & Status (Coordinated with CIO Executive Thesis)
                 const thesisTitle = document.getElementById('hero-thesis-title');
                 const thesisSub = document.getElementById('hero-thesis-sub');
                 const confVal = document.getElementById('radial-confidence-val');
                 const confArc = document.getElementById('radial-confidence-arc');
                 const prose = document.getElementById('hero-facts-prose');
+                const buyAreaBadge = document.getElementById('hero-buy-area-badge');
 
-                const phase = (dow.phase || 'NEUTRAL').toUpperCase();
-                const grade = dow.grade || 'Analysis Active';
-                const confidence = dow.confidence !== undefined ? dow.confidence : (plan.confidence || 50);
+                const phase = (verdict.phase || dow.phase || 'NEUTRAL').toUpperCase();
+                const action = (verdict.action || dow.action || plan.trade_quality || 'WATCH').toUpperCase();
+                const grade = verdict.primary_thesis || dow.grade || 'Analysis Active';
+                const confidence = verdict.confidence !== undefined ? verdict.confidence : (dow.confidence !== undefined ? dow.confidence : 50);
+
+                if (buyAreaBadge) {
+                    const buyArea = verdict.buy_area || (plan.entry_price ? `Rp ${Math.round(plan.entry_price).toLocaleString('id-ID')}` : '-');
+                    buyAreaBadge.innerText = `AREA: ${buyArea}`;
+                    if (buyArea.includes('NO BUY') || buyArea.includes('Wait') || buyArea.includes('AVOID')) {
+                        buyAreaBadge.style.color = '#f85149';
+                        buyAreaBadge.style.borderColor = 'rgba(248, 81, 73, 0.3)';
+                        buyAreaBadge.style.background = 'rgba(248, 81, 73, 0.1)';
+                    } else {
+                        buyAreaBadge.style.color = '#e3b341';
+                        buyAreaBadge.style.borderColor = 'rgba(227, 179, 65, 0.3)';
+                        buyAreaBadge.style.background = 'rgba(227, 179, 65, 0.1)';
+                    }
+                }
 
                 if (thesisTitle) {
                     thesisTitle.innerText = phase;
                     if (phase.includes('ACC') || phase.includes('MARKUP')) {
-                        thesisTitle.style.background = 'rgba(46, 160, 67, 0.2)';
-                        thesisTitle.style.color = 'var(--profit)';
-                        thesisTitle.style.borderColor = 'rgba(46, 160, 67, 0.4)';
-                    } else if (phase.includes('DIST') || phase.includes('MARKDOWN')) {
-                        thesisTitle.style.background = 'rgba(248, 81, 73, 0.2)';
-                        thesisTitle.style.color = 'var(--loss)';
-                        thesisTitle.style.borderColor = 'rgba(248, 81, 73, 0.4)';
+                        thesisTitle.style.background = 'rgba(63, 185, 80, 0.15)';
+                        thesisTitle.style.color = '#3fb950';
+                        thesisTitle.style.borderColor = 'rgba(63, 185, 80, 0.35)';
+                    } else if (phase.includes('DIST') || phase.includes('MARKDOWN') || action.includes('AVOID') || action.includes('CASH')) {
+                        thesisTitle.style.background = 'rgba(248, 81, 73, 0.15)';
+                        thesisTitle.style.color = '#f85149';
+                        thesisTitle.style.borderColor = 'rgba(248, 81, 73, 0.35)';
                     } else {
-                        thesisTitle.style.background = 'rgba(139, 148, 158, 0.2)';
-                        thesisTitle.style.color = 'var(--text-muted)';
-                        thesisTitle.style.borderColor = 'rgba(139, 148, 158, 0.3)';
+                        thesisTitle.style.background = 'rgba(139, 148, 158, 0.15)';
+                        thesisTitle.style.color = '#8b949e';
+                        thesisTitle.style.borderColor = 'rgba(139, 148, 158, 0.25)';
                     }
                 }
                 if (thesisSub) thesisSub.innerText = grade;
@@ -237,17 +322,14 @@
                 if (confArc) {
                     const circum = 264;
                     confArc.style.strokeDashoffset = Math.max(0, circum - (circum * confidence / 100));
-                    confArc.style.stroke = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'var(--profit)' : (confidence < 40 ? 'var(--loss)' : 'var(--accent)');
+                    confArc.style.stroke = (phase.includes('ACC') || phase.includes('MARKUP')) ? '#3fb950' : (phase.includes('DIST') || phase.includes('MARKDOWN') ? '#f85149' : '#e3b341');
                 }
                 if (prose) {
-                    if (plan.entry_note) {
-                        prose.innerText = plan.entry_note;
-                    } else {
-                        prose.innerText = `${tUpper} terdeteksi dalam fase ${grade}. Rejimen Kalman: ${(kalman.regime || 'CORRIDOR').replace(/_/g, ' ')}. Target TP1: Rp ${Math.round(plan.tp1 || price * 1.05).toLocaleString('id-ID')}.`;
-                    }
+                    const thesis = verdict.cio_thesis || plan.entry_note || `${tUpper} terdeteksi dalam fase ${grade}. Target TP1: Rp ${Math.round(plan.tp1 || price * 1.05).toLocaleString('id-ID')}.`;
+                    prose.innerHTML = `<span style="display: inline-block; font-size: 0.72rem; font-weight: 700; color: var(--accent, #e3b341); text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 4px;">📌 CIO EXECUTIVE THESIS</span><br><span style="color: #e6edf3; font-size: 0.82rem; line-height: 1.5;">${thesis}</span>`;
                 }
 
-                // Bento 2: Phase Metrics & Flow
+                // Bento 2: Phase Metrics & Dynamic Flow
                 const bentoGrade = document.getElementById('bento-flow-grade');
                 const barDowVal = document.getElementById('bar-dow-val');
                 const barDowFill = document.getElementById('bar-dow-fill');
@@ -257,21 +339,30 @@
                 const barKalmanFill = document.getElementById('bar-kalman-fill');
 
                 if (bentoGrade) {
-                    bentoGrade.innerText = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'TRENDING UP' : 'TRENDING DOWN / CAUTION';
-                    bentoGrade.style.color = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'var(--profit)' : 'var(--loss)';
+                    if (phase.includes('ACC') || phase.includes('MARKUP')) {
+                        bentoGrade.innerText = 'ACCUMULATION / MARKUP FLOW';
+                        bentoGrade.style.color = '#3fb950';
+                    } else if (phase.includes('DIST') || phase.includes('MARKDOWN')) {
+                        bentoGrade.innerText = 'DISTRIBUTION / MARKDOWN DANGER';
+                        bentoGrade.style.color = '#f85149';
+                    } else {
+                        bentoGrade.innerText = 'CONSOLIDATION / SIDELINES';
+                        bentoGrade.style.color = '#e3b341';
+                    }
                 }
 
                 if (barDowVal) barDowVal.innerText = `${confidence}%`;
                 if (barDowFill) {
                     barDowFill.style.width = `${Math.min(100, Math.max(8, confidence))}%`;
-                    barDowFill.style.background = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'var(--profit)' : 'var(--loss)';
+                    barDowFill.style.background = (phase.includes('ACC') || phase.includes('MARKUP')) ? '#3fb950' : '#f85149';
                 }
 
-                const flowScore = dow.smart_money_net !== undefined ? (dow.smart_money_net > 0 ? 80 : 25) : 50;
-                if (barFlowVal) barFlowVal.innerText = `${flowScore}/100`;
+                // Dynamic Smart Money Flow Index (0-100)
+                const smfi = verdict.smart_money_flow_index !== undefined ? verdict.smart_money_flow_index : (dow.smart_money_net !== undefined ? (dow.smart_money_net > 0 ? 80 : 25) : 50);
+                if (barFlowVal) barFlowVal.innerText = `${smfi}/100`;
                 if (barFlowFill) {
-                    barFlowFill.style.width = `${flowScore}%`;
-                    barFlowFill.style.background = flowScore >= 60 ? 'var(--profit)' : 'var(--loss)';
+                    barFlowFill.style.width = `${Math.min(100, Math.max(8, smfi))}%`;
+                    barFlowFill.style.background = smfi >= 60 ? '#3fb950' : (smfi <= 35 ? '#f85149' : '#e3b341');
                 }
 
                 if (barKalmanVal) {
@@ -281,7 +372,7 @@
                 if (barKalmanFill) {
                     const stretch = kalman.stretch_pct !== undefined ? kalman.stretch_pct : 0;
                     barKalmanFill.style.width = `${Math.min(100, Math.max(10, 50 + stretch * 5))}%`;
-                    barKalmanFill.style.background = Math.abs(stretch) < 4 ? 'var(--profit)' : 'var(--accent)';
+                    barKalmanFill.style.background = Math.abs(stretch) < 4 ? '#3fb950' : '#e3b341';
                 }
 
                 // Signals: Trend, Momentum, Volume
@@ -292,17 +383,17 @@
                 if (sigTrend) {
                     const isUp = kalman.is_uptrend_velocity || phase.includes('ACC') || phase.includes('MARKUP');
                     sigTrend.innerText = isUp ? '↑ Uptrend' : '↓ Downtrend';
-                    sigTrend.style.color = isUp ? 'var(--profit)' : 'var(--loss)';
+                    sigTrend.style.color = isUp ? '#3fb950' : '#f85149';
                 }
                 if (sigMom) {
                     const vel = kalman.velocity_pct || 0;
                     sigMom.innerText = vel >= 0 ? '↑ Improving' : '↓ Weakening';
-                    sigMom.style.color = vel >= 0 ? 'var(--profit)' : 'var(--loss)';
+                    sigMom.style.color = vel >= 0 ? '#3fb950' : '#f85149';
                 }
                 if (sigVol) {
                     const rvol = kalman.rel_vol || 1.0;
                     sigVol.innerText = rvol > 1.3 ? '↑ High' : (rvol < 0.7 ? '↓ Low' : 'Normal');
-                    sigVol.style.color = rvol > 1.3 ? 'var(--accent)' : 'var(--text-main)';
+                    sigVol.style.color = rvol > 1.3 ? '#e3b341' : '#8b949e';
                 }
 
                 // Bento 3: Smart Key Levels & Tactical Plan
@@ -314,74 +405,46 @@
                 const actionPill = document.getElementById('bento-action-pill');
 
                 if (rrEl) rrEl.innerText = plan.rr_ratio ? `R:R 1:${plan.rr_ratio.toFixed(1)}` : 'R:R 1:2.0';
-                if (supEl) supEl.innerText = plan.stop_loss ? `Rp ${Math.round(plan.stop_loss).toLocaleString('id-ID')}` : '-';
-                if (pivEl) pivEl.innerText = plan.entry_price ? `Rp ${Math.round(plan.entry_price).toLocaleString('id-ID')}` : '-';
-                if (resEl) resEl.innerText = plan.tp1 ? `Rp ${Math.round(plan.tp1).toLocaleString('id-ID')}` : '-';
+                if (supEl) {
+                    supEl.innerText = plan.stop_loss ? `Rp ${Math.round(plan.stop_loss).toLocaleString('id-ID')}` : '-';
+                    supEl.style.color = '#f85149';
+                }
+                if (pivEl) {
+                    pivEl.innerText = plan.entry_price ? `Rp ${Math.round(plan.entry_price).toLocaleString('id-ID')}` : (price > 0 ? `Rp ${Math.round(price).toLocaleString('id-ID')}` : '-');
+                    pivEl.style.color = '#e3b341';
+                }
+                if (resEl) {
+                    resEl.innerText = plan.tp1 ? `Rp ${Math.round(plan.tp1).toLocaleString('id-ID')}` : '-';
+                    resEl.style.color = '#3fb950';
+                }
                 if (invEl) {
                     const emSl = plan.exit_tactical?.emergency_sl || (plan.stop_loss ? plan.stop_loss * 0.98 : null);
                     invEl.innerText = emSl ? `< ${Math.round(emSl).toLocaleString('id-ID')}` : '-';
+                    invEl.style.color = '#f85149';
                 }
 
                 if (actionPill) {
-                    const tq = (plan.trade_quality || 'WATCH').toUpperCase();
-                    actionPill.innerText = tq;
-                    if (tq.includes('BUY') || tq.includes('ACC')) {
+                    actionPill.innerText = action;
+                    if (action.includes('BUY') || action.includes('ACC')) {
                         actionPill.className = 'screener-action-pill buy';
-                    } else if (tq.includes('AVOID') || tq.includes('EXIT')) {
+                        actionPill.style.background = 'rgba(63, 185, 80, 0.15)';
+                        actionPill.style.color = '#3fb950';
+                        actionPill.style.borderColor = 'rgba(63, 185, 80, 0.35)';
+                    } else if (action.includes('AVOID') || action.includes('EXIT') || action.includes('CASH')) {
                         actionPill.className = 'screener-action-pill avoid';
+                        actionPill.style.background = 'rgba(248, 81, 73, 0.15)';
+                        actionPill.style.color = '#f85149';
+                        actionPill.style.borderColor = 'rgba(248, 81, 73, 0.35)';
                     } else {
                         actionPill.className = 'screener-action-pill watch';
+                        actionPill.style.background = 'rgba(139, 148, 158, 0.15)';
+                        actionPill.style.color = '#8b949e';
+                        actionPill.style.borderColor = 'rgba(139, 148, 158, 0.25)';
                     }
                 }
 
-                // 2. Update AI Assistant Accordions dynamically with explicit ticker attribution
-                if (bullTarget) {
-                    if (plan.tp1) {
-                        const tp1Val = Math.round(plan.tp1);
-                        const tp2Val = plan.tp2 ? Math.round(plan.tp2) : null;
-                        const refPx = price || plan.entry_price || tp1Val;
-                        const potPct = plan.tp1_pct !== undefined ? plan.tp1_pct : ((tp1Val - refPx) / refPx * 100);
-                        const tp2Str = tp2Val ? ` – Rp ${tp2Val.toLocaleString('id-ID')}` : '';
-                        bullTarget.innerText = `Target ${tUpper}: Rp ${tp1Val.toLocaleString('id-ID')}${tp2Str} (+${Math.abs(potPct).toFixed(1)}%)`;
-                    } else if (price > 0) {
-                        const tpEst = Math.round(price * 1.05);
-                        bullTarget.innerText = `Target ${tUpper}: Rp ${tpEst.toLocaleString('id-ID')} (+5.0%)`;
-                    } else {
-                        bullTarget.innerText = `Target ${tUpper}: Menunggu Konfirmasi`;
-                    }
-                }
-
-                if (bullDesc) {
-                    if (plan.entry_note) {
-                        bullDesc.innerText = plan.entry_note;
-                    } else {
-                        bullDesc.innerText = `Di Area Demand Zone (${grade}) — Akumulasi Bertahap untuk ${tUpper}.`;
-                    }
-                }
-
-                if (bearTarget) {
-                    if (plan.stop_loss) {
-                        const slVal = Math.round(plan.stop_loss);
-                        const refPx = price || plan.entry_price || slVal;
-                        const slPct = plan.stop_loss_pct !== undefined ? Math.abs(plan.stop_loss_pct) : Math.abs(((refPx - slVal) / refPx) * 100);
-                        bearTarget.innerText = `Stop Loss / Invalidation ${tUpper}: < Rp ${slVal.toLocaleString('id-ID')} (-${slPct.toFixed(1)}%)`;
-                    } else if (price > 0) {
-                        const slEst = Math.round(price * 0.96);
-                        bearTarget.innerText = `Stop Loss / Invalidation ${tUpper}: < Rp ${slEst.toLocaleString('id-ID')} (-4.0%)`;
-                    } else {
-                        bearTarget.innerText = `Stop Loss ${tUpper}: Menunggu Konfirmasi`;
-                    }
-                }
-
-                if (bearDesc) {
-                    if (plan.exit_tactical?.emergency_desc) {
-                        bearDesc.innerText = plan.exit_tactical.emergency_desc;
-                    } else if (plan.stop_loss) {
-                        bearDesc.innerText = `Anti-Sweep SL (Support Kunci ${tUpper} - 2 Tick BEI)`;
-                    } else {
-                        bearDesc.innerText = `Breakdown di bawah support level membatalkan struktur akumulasi ${tUpper}.`;
-                    }
-                }
+                // 2. Decision Gate Strip — konsumsi data yang sudah dihitung backend.
+                renderDecisionGate(data.decision_gate, tUpper);
 
                 // Update Narrative Potential Scenarios
                 const scenBull = document.getElementById('scen-bull');
@@ -391,10 +454,21 @@
                 if (scenNeut && plan.entry_price) scenNeut.innerText = `${Math.round(plan.stop_loss || price * 0.96).toLocaleString('id-ID')} – ${Math.round(plan.tp1 || price * 1.05).toLocaleString('id-ID')}`;
                 if (scenBear && plan.stop_loss) scenBear.innerText = `${Math.round(plan.exit_tactical?.emergency_sl || plan.stop_loss * 0.95).toLocaleString('id-ID')} – ${Math.round(plan.stop_loss).toLocaleString('id-ID')}`;
 
+                // 3-Second Trade Idea: gambar garis Entry/SL/TP + HUD bias di chart.
+                // Memakai data yang SAMA (nol fetch tambahan — Single Source of Truth).
+                if (typeof applyPlanOverlay === 'function') {
+                    applyPlanOverlay(data);
+                }
+
             } catch (e) {
                 console.warn('Unified orchestrator error:', e);
-                if (bullTarget) bullTarget.innerText = `Target ${tUpper}: Rp ${Math.round((currentPrice || 1000) * 1.05).toLocaleString('id-ID')} (+5.0%)`;
-                if (bearTarget) bearTarget.innerText = `Stop Loss / Invalidation ${tUpper}: < Rp ${Math.round((currentPrice || 1000) * 0.96).toLocaleString('id-ID')} (-4.0%)`;
+                renderDecisionGate({
+                    status: 'WAIT',
+                    missing: 'Gate tidak dapat dihitung',
+                    trigger: 'Periksa koneksi data orchestrator',
+                    provenance: 'UNKNOWN',
+                    reasons: []
+                }, tUpper);
             }
         }
         window.loadUnifiedOrchestrator = loadUnifiedOrchestrator;
@@ -404,4 +478,5 @@
             triggerLoad,
             getQueryParams,
             loadUnifiedOrchestrator,
+            getOrchestratorData,
         };

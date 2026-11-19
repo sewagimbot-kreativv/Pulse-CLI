@@ -1,5 +1,9 @@
 // Pulse Settings & AI Configuration Module
 
+        // Token mentah hasil paste ditahan di sini sampai lolos verifikasi server.
+        // Dengan begitu loadSettings() tidak bisa menimpa input saat user mengetik.
+        let pendingStockbitToken = '';
+
         function togglePasswordVisibility(inputId) {
             const input = document.getElementById(inputId);
             if (input.type === 'password') {
@@ -222,7 +226,10 @@
                 const sbTokenInput = document.getElementById('sb-token-input');
 
                 if (data.stockbit.has_token) {
-                    sbTokenInput.value = data.stockbit.masked_token;
+                    // Jangan pernah menimpa token yang sedang diketik user.
+                    if (!window.fiosJwtPromptActive && !pendingStockbitToken) {
+                        sbTokenInput.value = data.stockbit.masked_token;
+                    }
 
                     if (data.stockbit.is_valid) {
                         sbStatusDot.className = 'status-dot active';
@@ -234,10 +241,11 @@
                         sbStatusText.textContent = 'Status: Expired / Invalid';
                     }
                 } else {
-                    sbTokenInput.value = '';
+                    if (!pendingStockbitToken) sbTokenInput.value = '';
                     sbStatusDot.className = 'status-dot expired';
                     sbStatusText.textContent = 'Status: Token Missing';
                 }
+                renderLockStatus(data.stockbit);
 
                 // Update AI configurations
                 hasDeepseekKey = data.ai.has_deepseek_key;
@@ -293,14 +301,12 @@
             saveBtn.disabled = true;
             saveBtn.textContent = 'Saving...';
 
-            const sbToken = document.getElementById('sb-token-input').value.trim();
             const geminiKey = document.getElementById('gemini-key-input').value.trim();
             const deepseekKey = document.getElementById('deepseek-key-input').value.trim();
             const sumopodKey = document.getElementById('sumopod-key-input').value.trim();
             const modelSelect = document.getElementById('model-select').value;
 
             const payload = {
-                stockbit_token: sbToken,
                 deepseek_key: deepseekKey,
                 gemini_key: geminiKey,
                 sumopod_key: sumopodKey,
@@ -324,6 +330,9 @@
                 }
 
                 showToast('Settings saved successfully!');
+
+                // Token baru sudah tersimpan: kembali tampilkan nilai tersamar
+                window.fiosJwtPromptActive = false;
 
                 // Re-load settings to refresh indicators and masked values
                 await loadSettings();
@@ -351,14 +360,121 @@
             }
         }
 
-        function toggleDrawer(open) {
+        // ---------------------------------------------------------------------------
+        // FIOS: badge LOCK. Muncul HANYA jika backend sudah memverifikasi token
+        // secara live ke Stockbit DAN sisa masa berlaku >= 3 jam.
+        // ---------------------------------------------------------------------------
+        function renderLockStatus(sb) {
+            const badge = document.getElementById('sb-lock-badge');
+            const icon = document.getElementById('sb-lock-icon');
+            const text = document.getElementById('sb-lock-text');
+            const btn = document.getElementById('sb-verify-btn');
+            if (!badge || !icon || !text) return;
+
+            if (pendingStockbitToken) {
+                badge.className = 'token-lock-badge unlocked';
+                icon.textContent = '🔓';
+                text.textContent = 'Token baru siap diverifikasi — klik "Verifikasi & Kunci".';
+                if (btn) btn.disabled = false;
+                return;
+            }
+
+            const messages = {
+                NO_TOKEN: 'belum ada token tersimpan.',
+                NOT_LOCKED: 'token belum diverifikasi & dikunci.',
+                TOKEN_TOO_SHORT: 'token tinggal kurang dari 3 jam (minimum 3 jam).',
+                VERIFY_STALE: 'verifikasi kedaluwarsa — verifikasi ulang.',
+                TOKEN_REJECTED: 'Stockbit menolak token (401).',
+                RATE_LIMITED: 'Stockbit membatasi permintaan, coba lagi.',
+                VERIFY_FAILED: 'tidak bisa menghubungi Stockbit.',
+                EXPIRY_UNKNOWN: 'masa berlaku token tidak terbaca.',
+            };
+
+            if (sb && sb.locked) {
+                badge.className = 'token-lock-badge locked';
+                icon.textContent = '🔒';
+                const hours = typeof sb.hours_remaining === 'number'
+                    ? `${sb.hours_remaining.toFixed(1)} jam` : '-';
+                text.textContent = `LOCKED · fp ${sb.fingerprint || '-'} · sisa ${hours}`;
+                if (btn) btn.disabled = true;
+            } else {
+                badge.className = 'token-lock-badge unlocked';
+                icon.textContent = '🔓';
+                const reason = sb && sb.lock_reason;
+                text.textContent = `Belum terkunci — ${messages[reason] || 'verifikasi token terlebih dahulu.'}`;
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function verifyStockbitToken() {
+            const input = document.getElementById('sb-token-input');
+            const btn = document.getElementById('sb-verify-btn');
+            const raw = (pendingStockbitToken || (input && input.value) || '').trim();
+
+            if (!raw || raw.includes('...') || raw.includes('********') || /^bearer\s/i.test(raw)) {
+                showToast('Tempel token JWT baru yang lengkap (tanpa "Bearer ").', true);
+                return;
+            }
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = '⏳ Memverifikasi...';
+            }
+
+            try {
+                const response = await fetch('/api/stockbit-token/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ stockbit_token: raw }),
+                });
+                const data = await response.json();
+
+                if (!response.ok || !data.locked) {
+                    renderLockStatus({ locked: false, lock_reason: data.reason });
+                    showToast(data.message || data.error || 'Verifikasi gagal.', true);
+                    return;
+                }
+
+                pendingStockbitToken = '';
+                window.fiosJwtPromptActive = false;
+                try { sessionStorage.removeItem('fios_jwt_prompted'); } catch (err) { /* abaikan */ }
+
+                const hours = Number(data.hours_remaining || 0).toFixed(1);
+                showToast(`🔒 LOCKED · fp ${data.fingerprint} · sisa ${hours} jam`);
+                await loadSettings();
+
+                const activeTicker = document.getElementById('broker-symbol-display')?.innerText
+                    || document.getElementById('symbol-display')?.innerText || 'BRMS';
+                if (typeof loadBrokerSummary === 'function' && activeTicker) {
+                    loadBrokerSummary(activeTicker);
+                }
+            } catch (err) {
+                showToast('Gagal menghubungi server verifikasi: ' + err.message, true);
+            } finally {
+                if (btn) {
+                    btn.textContent = '🔍 Verifikasi & Kunci Token';
+                    btn.disabled = false;
+                }
+            }
+        }
+
+        const sbTokenInputEl = document.getElementById('sb-token-input');
+        if (sbTokenInputEl) {
+            sbTokenInputEl.addEventListener('input', () => {
+                pendingStockbitToken = sbTokenInputEl.value.trim();
+                renderLockStatus({ locked: false, lock_reason: 'NOT_LOCKED' });
+            });
+        }
+        const sbVerifyBtn = document.getElementById('sb-verify-btn');
+        if (sbVerifyBtn) sbVerifyBtn.addEventListener('click', verifyStockbitToken);
+
+        function toggleDrawer(open, refresh = true) {
             const drawer = document.getElementById('settings-drawer');
             const backdrop = document.getElementById('settings-backdrop');
 
             if (open) {
                 drawer.classList.add('active');
                 backdrop.classList.add('active');
-                loadSettings(); // refresh status when opening
+                if (refresh) loadSettings(); // refresh status when opening
             } else {
                 drawer.classList.remove('active');
                 backdrop.classList.remove('active');
@@ -371,4 +487,67 @@
         const deepseekInput = document.getElementById('deepseek-key-input');
         if (deepseekInput) deepseekInput.addEventListener('input', updateModelOptions);
 
-        // Initialize on load
+        // ---------------------------------------------------------------------------
+// FIOS: Gerbang token harian Stockbit (Daily Access Token / JWT)
+// Jika token kosong atau kedaluwarsa, drawer Settings dibuka otomatis dan
+// fokus langsung ke kolom JWT. Hanya dipicu sekali per sesi browser.
+// ---------------------------------------------------------------------------
+        async function fiosStockbitTokenGate() {
+            try {
+                const response = await fetch('/api/settings');
+                if (!response.ok) return;
+                const data = await response.json();
+                const sb = (data && data.stockbit) || {};
+                if (sb.has_token && sb.is_valid && sb.locked) return;
+
+                window.fiosJwtPromptActive = true;
+                toggleDrawer(true, false);
+                await loadSettings();
+
+                const jwtInput = document.getElementById('sb-token-input');
+                if (jwtInput) {
+                    jwtInput.value = '';
+                    jwtInput.placeholder = 'Tempel token JWT harian (eyJ...)';
+                    jwtInput.focus();
+                }
+                pendingStockbitToken = '';
+                renderLockStatus({ locked: false, lock_reason: 'TOKEN_TOO_SHORT' });
+
+                const hours = sb.hours_remaining;
+                let reason = 'belum diisi';
+                if (sb.has_token) {
+                    if (sb.lock_reason === 'TOKEN_TOO_SHORT') {
+                        reason = `tinggal ${typeof hours === 'number' ? hours.toFixed(1) : '?'} jam (minimum 3 jam)`;
+                    } else {
+                        reason = (typeof hours === 'number' && hours < 0)
+                            ? `kedaluwarsa ${Math.abs(hours).toFixed(0)} jam lalu`
+                            : 'belum diverifikasi & dikunci';
+                    }
+                }
+                showToast(`Token Stockbit ${reason}. Perbarui Daily Access Token (JWT).`, true);
+            } catch (err) {
+                console.warn('[FIOS] Gagal memeriksa token Stockbit:', err);
+            }
+        }
+
+        function fiosInitTokenGate() {
+            let prompted = false;
+            try {
+                prompted = sessionStorage.getItem('fios_jwt_prompted') === '1';
+            } catch (err) {
+                prompted = false;
+            }
+            if (prompted) return;
+            try {
+                sessionStorage.setItem('fios_jwt_prompted', '1');
+            } catch (err) {
+                /* sessionStorage bisa diblokir; abaikan */
+            }
+            fiosStockbitTokenGate();
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', fiosInitTokenGate);
+        } else {
+            fiosInitTokenGate();
+        }

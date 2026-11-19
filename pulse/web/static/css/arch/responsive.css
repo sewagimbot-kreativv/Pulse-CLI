@@ -1,0 +1,51 @@
+/* ==========================================================================
+   FIOS Arch Layout — RESPONSIVE
+   Semua aturan @media layout arch dikumpulkan di sini agar setiap modul CSS
+   tetap kecil dan fokus (batas .clinerules < 300 baris per file).
+   ========================================================================== */
+
+/* ------------------------------------------------- COMMAND BAR 1 BARIS ---
+   Desktop lebar: paksa SATU baris (spesifikasi design2ui.md: 38px).
+   Judul dekoratif & kbd disembunyikan karena sudah ada di footer pintasan. */
+@media (min-width: 1200px) {
+    .arch-bar { flex-wrap: nowrap; }
+    .arch-bar-center { min-width: 0; flex: 0 1 auto; }
+    .arch-bar-right { margin-left: auto; }
+}
+
+@media (max-width: 1699px) {
+    .arch-bar-title,
+    .arch-sep { display: none; }
+}
+
+@media (max-width: 1599px) {
+    .arch-btn kbd { display: none; }
+}
+
+/* Telemetri 6 kolom → 2 kolom (susunan tetap sejajar). */
+@media (max-width: 1100px) {
+    .arch-tel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .arch-tel-cell:nth-child(3n) { border-right: 1px solid var(--grid-line); }
+    .arch-tel-cell:nth-child(2n) { border-right: 0; }
+    .arch-tel-cell:nth-child(n + 4) { border-bottom: 1px solid var(--grid-line); }
+    .arch-tel-cell:nth-child(n + 5) { border-bottom: 0; }
+    .arch-mtf-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Layar sedang: rail dikorbankan lebih dulu, dock tetap terbaca. */
+@media (max-width: 1180px) {
+    .arch-rail { display: none; }
+    .arch-dock { flex-basis: 280px; width: 280px; }
+}
+
+/* Tablet & ponsel: tumpuk vertikal, izinkan gulir halaman. */
+@media (max-width: 900px) {
+    html[data-layout="arch"],
+    html[data-layout="arch"] body { height: auto; overflow: auto; }
+    .arch-root { height: auto; }
+    .arch-body { flex-direction: column; overflow: visible; }
+    .arch-rail { display: flex; width: 100%; flex: 1 1 auto; border-right: 0; border-bottom: 1px solid var(--grid-line); }
+    .arch-dock { flex: 1 1 auto; width: 100%; border-left: 0; border-top: 1px solid var(--grid-line); }
+    .arch-chartwrap { min-height: 320px; }
+    .arch-bar { justify-content: flex-start; }
+}

@@ -146,6 +146,10 @@ def format_single(result: DowScreenResult) -> str:
     # Verdict & Warning First
     if result.phase in (DowPhase.DISTRIBUTION, DowPhase.MARKDOWN):
         lines.append("⛔ VONIS DOW: FASE DISTRIBUSI/MARKDOWN — Hindari Akumulasi / Utamakan Proteksi Modal!")
+        # Tandai bila fase panic dinilai dari price action saja (data broker EOD absen),
+        # sehingga user tahu dasar penilaiannya bukan data alur dana riil.
+        if result.phase == DowPhase.MARKDOWN and result.total_days == 0 and result.smart_money_net == 0:
+            lines.append("   ↳ Dinilai dari price action (Tier-A) — data broker EOD belum tersedia untuk ticker ini.")
     elif result.phase == DowPhase.ACCUMULATION:
         lines.append("🟡 VONIS DOW: FASE AKUMULASI — Smart Money Akumulasi Diam-diam di Area Base")
     elif result.phase == DowPhase.MARKUP:

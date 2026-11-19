@@ -1,3 +1,219 @@
+// ============================================================================
+// P1/P3: Screener Funnel & Signal Journal
+// ============================================================================
+function openFunnelModal(gaya) {
+    const modal = document.getElementById('funnel-modal');
+    const backdrop = document.getElementById('funnel-backdrop');
+    const content = document.getElementById('funnel-content');
+    const title = document.getElementById('funnel-modal-title');
+    // Modal harus muncul SINKRON saat klik; kalau tidak, seolah tombol mati.
+    if (!modal || !backdrop || !content) {
+        alert('Modal Funnel tidak ditemukan. Hard refresh: Cmd+Shift+R');
+        return;
+    }
+    modal.style.display = 'flex';
+    backdrop.style.display = 'block';
+    // Judul per gaya. "swing" = satu-satunya profil net-positif hasil riset
+    // (docs/edge_calibration.md) — momentum kuat, tahan 5-10 hari, TP 8%/SL 4%.
+    const FUNNEL_TITLES = {
+        intraday: '🎯 Screener Funnel — Intraday Murni',
+        btst: '🌙 Screener Funnel — BTST (Beli Sore, Jual Pagi)',
+        swing: '📈 Screener Funnel — Swing Momentum (5-10 Hari)'
+    };
+    title.textContent = FUNNEL_TITLES[gaya] || FUNNEL_TITLES.intraday;
+    content.innerHTML = `
+        <div style="padding: 32px 16px; text-align: center; color: var(--text-muted); font-size: 0.85rem;">
+            <span class="spinner" style="display:inline-block; width:18px; height:18px; border:2px solid var(--primary, #e3b341); border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:10px;"></span>
+            <span id="funnel-progress">Menyiapkan data preset preset matrix...</span>
+        </div>
+    `;
+    runFunnel(gaya);
+}
+
+async function runFunnel(gaya) {
+    const content = document.getElementById('funnel-content');
+    const setProgress = (txt) => {
+        const el = document.getElementById('funnel-progress');
+        if (el) el.textContent = txt;
+    };
+    try {
+        // Funnel mengonsumsi cache preset matrix. Bila belum ada, isi otomatis
+        // supaya tombol tetap berfungsi walau user belum membuka tab matrix.
+        const presetCacheReady = await ensurePresetCacheFilled(setProgress);
+        if (!presetCacheReady) {
+            setProgress('Cache preset kosong. Funnel mencoba jalan dengan cache yang ada...');
+        }
+
+        setProgress('Funnel berjalan: vote antar-preset → verifikasi engine (Dow, Kalman, Plan, Bandarmology) → SAPTA. Butuh 15–40 detik...');
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 180000);
+        const res = await fetch(`/api/screener/funnel?gaya=${gaya}&preset=all&refresh=true`, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        const data = await res.json();
+        renderFunnelResult(data, gaya);
+    } catch (e) {
+        content.innerHTML = `<div style="padding: 24px 16px; text-align:center; color: var(--loss, #f85149); font-size: 0.85rem;">Gagal memuat funnel: ${e.message}<br><span style="color:var(--text-muted); font-size:0.75rem;">Jika berulang, buka tab Screener Matrix sekali lalu klik tombol Funnel lagi.</span></div>`;
+    }
+}
+
+async function ensurePresetCacheFilled(setProgress) {
+    try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 90000);
+        // Panggil matrix tanpa refresh: server hanya menghitung bila cache dingin.
+        const res = await fetch('/api/screener/matrix?preset=scalper&refresh=false', { signal: controller.signal });
+        clearTimeout(timeoutId);
+        const data = await res.json();
+        if (data && data.success === false) return false;
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function closeFunnelModal() {
+    const modal = document.getElementById('funnel-modal');
+    const backdrop = document.getElementById('funnel-backdrop');
+    if (modal) modal.style.display = 'none';
+    if (backdrop) backdrop.style.display = 'none';
+}
+
+function renderFunnelResult(data, gaya) {
+    const content = document.getElementById('funnel-content');
+    if (!content) return;
+    if (!data || !data.success) {
+        content.innerHTML = `
+            <div style="padding: 32px 16px; text-align: center; color: var(--text-muted);">
+                <div style="font-size: 2rem; margin-bottom: 8px;">🚧</div>
+                <div style="font-size: 0.9rem; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">Funnel belum bisa dijalankan</div>
+                <div style="font-size: 0.8rem; max-width: 480px; margin: 0 auto;">${(data && data.error) || 'Coba lagi.'}</div>
+            </div>`;
+        return;
+    }
+    const cands = data.candidates || [];
+    const f = data.funnel || {};
+    if (cands.length === 0) {
+        content.innerHTML = `
+            <div style="padding: 32px 16px; text-align: center; color: var(--text-muted);">
+                <div style="font-size: 2rem; margin-bottom: 8px;">🛡️</div>
+                <div style="font-size: 0.95rem; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">Tidak Ada Sinyal Layak Hari Ini</div>
+                <div style="font-size: 0.8rem; max-width: 480px; margin: 0 auto;">${data.market_summary || ''}</div>
+            </div>`;
+        return;
+    }
+    let html = `
+        <div style="background: rgba(63, 185, 80, 0.08); border: 1px solid rgba(63, 185, 80, 0.25); border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; font-size: 0.78rem; color: #e6edf3;">
+            ${data.market_summary || ''}
+            <span style="display:block; margin-top:4px; color: var(--text-muted); font-size: 0.72rem;">
+                ${f.union} kandidat awal (gabungan semua preset) · ${f.verified} diverifikasi engine · ${f.gugur} ditolak (fase distribusi/markdown) · ${f.skipped_by_cost || 0} tidak dinilai (batas waktu) · Preset: ${(data.verified_presets || []).join(', ') || '-'}
+            </span>
+        </div>`;
+    cands.forEach(c => { html += renderFunnelCandidateCard(c); });
+    content.innerHTML = html;
+}
+
+function renderFunnelCandidateCard(c) {
+    const p = c.plan || {};
+    const gradeColor = c.grade === 'A' ? '#3fb950' : (c.grade === 'B' ? '#e3b341' : '#8b949e');
+    const verifiedBadge = c.data_verified
+        ? '<span style="font-size:0.68rem; color:#3fb950; border:1px solid rgba(63,185,80,0.3); border-radius:4px; padding:1px 6px;">DATA TERVERIFIKASI</span>'
+        : '<span style="font-size:0.68rem; color:#d29922; border:1px solid rgba(210,153,34,0.3); border-radius:4px; padding:1px 6px;">UNVERIFIED</span>';
+    // Badge SMC: gate price-action dijalankan "soft" (bonus/penalti skor, bukan veto).
+    // Lolos = setup pullback struktural (OB + FVG berdekatan, harga retest zona).
+    let smcBadge = '';
+    if (c.smc_enabled) {
+        if (c.smc_pass) {
+            const zone = c.smc_zone ? ` (${c.smc_zone})` : '';
+            smcBadge = `<div style="margin-top:5px; font-size:0.72rem; color:#3fb950; background:rgba(63,185,80,0.10); border:1px solid rgba(63,185,80,0.3); border-radius:5px; padding:4px 8px;">✅ <b>SMC VALID</b>${zone}${c.smc_net_rr != null ? ` · netRR <b>${c.smc_net_rr}x</b>` : ''}${c.smc_trend ? ` · tren <b>${c.smc_trend}</b>` : ''}</div>`;
+        } else if (c.smc_evaluated) {
+            smcBadge = `<div style="margin-top:5px; font-size:0.72rem; color:#8b949e; background:rgba(139,148,158,0.08); border:1px solid rgba(139,148,158,0.25); border-radius:5px; padding:4px 8px;">⚪ SMC belum valid: ${c.smc_reason || 'tanpa zona retest'} <span style="opacity:0.7;">(−8 skor)</span></div>`;
+        } else {
+            // Data intraday tidak tersedia -> jangan menuduh setup buruk, dan
+            // jangan memberi penalti (konsisten dengan grade()).
+            smcBadge = `<div style="margin-top:5px; font-size:0.72rem; color:#8b949e;">SMC: ${c.smc_reason || 'data intraday belum tersedia'} (tanpa penalti)</div>`;
+        }
+    }
+    return `
+        <div class="scalper-candidate-card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <button onclick="closeFunnelModal(); loadStockData('${c.ticker}', '3mo'); tickerInput.value='${c.ticker}';"
+                        style="font-family:'JetBrains Mono', monospace; font-size:1.15rem; font-weight:800; color:var(--accent,#e3b341); background:rgba(227,179,65,0.12); border:1px solid rgba(227,179,65,0.3); border-radius:6px; padding:4px 10px; cursor:pointer;"
+                        title="Buka chart ${c.ticker}">${c.ticker} ↗</button>
+                    <div>
+                        <div style="font-size:0.88rem; font-weight:700; color:var(--text-main);">
+                            ${c.name || c.ticker}
+                            <span style="font-size:0.72rem; color:${(c.change_pct||0)>=0?'var(--profit,#3fb950)':'var(--loss,#f85149)'}; margin-left:6px;">
+                                Rp ${c.price ? c.price.toLocaleString('id-ID') : '-'} (${(c.change_pct||0)>=0?'+':''}${(c.change_pct||0).toFixed(2)}%)
+                            </span>
+                        </div>
+                        <div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
+                            ${verifiedBadge} · Fase: <b>${c.dow_phase || '-'}</b> · CR3: <b>${c.cr3 != null ? c.cr3 + '%' : '—'}</b> · Rvol: <b>${(c.rel_vol||0).toFixed(1)}x</b> · SAPTA: <b>${c.sapta_status || '-'}</b>${c.sapta_foreign_flow ? ' · Flow: <b>' + ({net_buy:'Asing Net Buy', net_sell:'Asing Net Sell', flat:'Asing Netral'}[c.sapta_foreign_flow] || c.sapta_foreign_flow) + '</b>' : ''}${c.sapta_obv_divergence && c.sapta_obv_divergence !== 'none' ? ' · OBV: <b>' + c.sapta_obv_divergence + '</b>' : ''}${c.sapta_data_availability === 'TECHNICAL_ONLY' ? ' · <span title="Data broker EOD tidak tersedia — dinilai dari price action" style="color:#d29922;">Tier-A</span>' : ''} · Vote: <b>${c.vote_count}</b> (${(c.votes||[]).join(', ')})
+                        </div>
+                        ${smcBadge}
+                    </div>
+                </div>
+                <span style="display:inline-block; font-size:0.78rem; font-weight:800; font-family:'JetBrains Mono', monospace; background:rgba(0,0,0,0.35); color:${gradeColor}; border:1px solid ${gradeColor}55; border-radius:6px; padding:4px 10px;">
+                    ${c.grade} · ${c.signal_score}
+                </span>
+            </div>
+            <div style="background:rgba(0,0,0,0.35); border-left:3px solid ${gradeColor}; border-radius:0 6px 6px 0; padding:8px 12px; font-size:0.78rem; line-height:1.5; margin-top:8px;">
+                <div style="display:flex; gap:14px; flex-wrap:wrap; font-family:'JetBrains Mono', monospace;">
+                    <span>Entry: <b style="color:#e6edf3;">Rp ${p.entry ? p.entry.toLocaleString('id-ID') : '-'}</b></span>
+                    <span>Target: <b style="color:#3fb950;">Rp ${p.target ? p.target.toLocaleString('id-ID') : '-'}</b> (+${p.tp_pct}%)</span>
+                    <span>Cut Loss: <b style="color:#f85149;">Rp ${p.cut_loss ? p.cut_loss.toLocaleString('id-ID') : '-'}</b> (${p.sl_pct}%)</span>
+                    <span>R:R: <b style="color:${p.rr_ok ? '#3fb950' : '#d29922'};">${p.rr_ratio}x</b></span>
+                    <span>Tick: <b>${p.tick_pct}%</b></span>
+                    ${p.hold_days ? `<span>Tahan: <b style="color:#a371f7;">${p.hold_days} hari</b></span>` : ''}
+                    ${p.net_edge ? `<span title="Hasil kalibrasi docs/edge_calibration.md (fee roundtrip 0.4%)">Edge terukur: <b style="color:${String(p.net_edge).startsWith('positif') ? '#3fb950' : '#d29922'};">${p.net_edge}</b></span>` : ''}
+                </div>
+                <div style="color:var(--text-muted); font-size:0.72rem; margin-top:4px;">Fee roundtrip IDX ≈0.4% sudah diperhitungkan di atas · ${p.note || ''} · Sinyal dicatat otomatis ke jurnal untuk kalibrasi.</div>
+            </div>
+        </div>`;
+}
+
+
+
+async function showFunnelJournal() {
+    const content = document.getElementById('funnel-content');
+    if (!content) return;
+    content.innerHTML = `<div style="padding: 24px 16px; text-align:center; color: var(--text-muted); font-size:0.85rem;">
+        <span class="spinner" style="display:inline-block; width:18px; height:18px; border:2px solid var(--primary,#e3b341); border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:10px;"></span>
+        Menilai sinyal open & menghitung hit-rate...</div>`;
+    try {
+        const res = await fetch('/api/funnel/journal');
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'gagal');
+        const s = data.stats || {};
+        const ov = s.overall || {};
+        const fmtAgg = (a) => (a && a.n) ? `${a.hit_rate}% win (${a.wins}W/${a.losses}L, avg R ${a.avg_R})` : 'belum ada data';
+        let html = `
+            <div style="background:rgba(88,166,255,0.08); border:1px solid rgba(88,166,255,0.25); border-radius:8px; padding:10px 14px; margin-bottom:10px; font-size:0.82rem; color:#e6edf3;">
+                <b>Overall:</b> ${fmtAgg(ov)} · Total sinyal: <b>${s.total_signals}</b> · Masih open: <b>${s.open}</b>
+                <div style="font-size:0.72rem; color:var(--text-muted); margin-top:4px;">Settle: ${JSON.stringify(data.settle || {})} · Aturan konservatif: TP &amp; CL tersentuh di hari yang sama dihitung CL.</div>
+            </div>`;
+        const table = (title, obj) => {
+            const keys = Object.keys(obj || {});
+            if (!keys.length) return '';
+            let t = `<div style="margin-top:10px;"><div style="font-size:0.78rem; font-weight:700; color:var(--text-main); margin-bottom:4px;">${title}</div>
+                <table style="width:100%; font-size:0.74rem; color:#e6edf3; border-collapse:collapse;">
+                <tr style="color:var(--text-muted);"><th style="text-align:left; padding:3px 6px;">Kunci</th><th style="text-align:right; padding:3px 6px;">N</th><th style="text-align:right; padding:3px 6px;">Win</th><th style="text-align:right; padding:3px 6px;">Loss</th><th style="text-align:right; padding:3px 6px;">Hit-Rate</th><th style="text-align:right; padding:3px 6px;">Avg R</th></tr>`;
+            keys.forEach(k => { const a = obj[k]; t += `<tr><td style="padding:3px 6px;">${k}</td><td style="text-align:right; padding:3px 6px;">${a.n}</td><td style="text-align:right; padding:3px 6px; color:#3fb950;">${a.wins}</td><td style="text-align:right; padding:3px 6px; color:#f85149;">${a.losses}</td><td style="text-align:right; padding:3px 6px;">${a.hit_rate != null ? a.hit_rate + '%' : '—'}</td><td style="text-align:right; padding:3px 6px;">${a.avg_R != null ? a.avg_R : '—'}</td></tr>`; });
+            return t + '</table></div>';
+        };
+        html += table('Per Gaya', s.by_gaya) + table('Per Preset (vote)', s.by_preset) + table('Per Jam Sinyal', s.by_hour);
+        const recents = data.recent || [];
+        if (recents.length) {
+            html += `<div style="margin-top:10px; font-size:0.72rem; color:var(--text-muted);">
+                <b style="color:var(--text-main);">Sinyal terakhir:</b> ` +
+                recents.slice(0, 8).map(r => `${r.ticker} (${r.gaya}${r.result ? ', ' + r.result : ', open'})`).join(' · ') + `</div>`;
+        }
+        content.innerHTML = html;
+    } catch (e) {
+        content.innerHTML = `<div style="padding:24px 16px; text-align:center; color:var(--loss,#f85149); font-size:0.85rem;">Gagal memuat jurnal: ${e.message}</div>`;
+    }
+}
+
 // Pulse Screener & Batch Analysis Module
 
         const urlParams = new URLSearchParams(window.location.search);
@@ -55,6 +271,8 @@
                         emptyMsg = 'Belum ada emiten yang memenuhi kriteria Pullback Sehat saat ini.';
                     } else if (preset === 'whale') {
                         emptyMsg = 'Belum ada deteksi Whale aktif di universe saat ini.';
+                    } else if (preset === 'confluence') {
+                        emptyMsg = 'Belum ada emiten yang memenuhi kriteria Triple Confluence (Paus + Spike + Tren) saat ini.';
                     }
                     tbody.innerHTML = `<tr><td colspan="6" style="padding: 24px; text-align: center; color: var(--text-muted); font-size: 0.78rem;">${emptyMsg}</td></tr>`;
                     return;
@@ -76,7 +294,7 @@
                     let phaseClass = 'rgba(139, 148, 158, 0.15)';
                     let phaseColor = 'var(--text-muted)';
                     const pLower = (r.phase || '').toLowerCase();
-                    if (pLower.includes('gold') || pLower.includes('gap down') || pLower.includes('mega whale')) {
+                    if (pLower.includes('gold') || pLower.includes('gap down') || pLower.includes('mega whale') || pLower.includes('confluence')) {
                         phaseClass = 'rgba(250, 204, 21, 0.18)';
                         phaseColor = '#fbbf24';
                     } else if (pLower.includes('acc') || pLower.includes('whale') || pLower.includes('inflow') || pLower.includes('absorption')) {
@@ -94,7 +312,7 @@
                     }
 
                     // Notch border & background accent based on priority hierarchy:
-                    // 1. Gold: Gap Down Reversal to Hammer / Dragonfly Doji / Mega Whale
+                    // 1. Gold: Triple Confluence / Gap Down Reversal / Mega Whale
                     // 2. Green: Reclaim MA21 post-wick sweep / Whale Inflow
                     // 3. Blue: Standar Pullback Sehat Terkonfirmasi (New high & Rebound)
                     // 4. White: Pantau Konfirmasi (Perlu konfirmasi lanjutan / Pindah Kantong)
@@ -108,10 +326,11 @@
                     );
 
                     const isWhaleItem = (preset === 'whale' || (r.action || '').includes('WHALE') || (r.phase || '').toLowerCase().includes('whale'));
+                    const isConfluence = (preset === 'confluence' || (r.phase || '').toLowerCase().includes('confluence') || (r.action || '').includes('TRIPLE'));
 
-                    if (notch === 'gold') {
+                    if (notch === 'gold' || isConfluence) {
                         rowNotchStyle = 'border-left: 3.5px solid #fbbf24; background: rgba(250, 204, 21, 0.035);';
-                        badgePrefix = isWhaleItem ? '🐋 ' : '👑 ';
+                        badgePrefix = isConfluence ? '👑 ' : (isWhaleItem ? '🐋 ' : '⭐ ');
                     } else if (notch === 'green') {
                         rowNotchStyle = 'border-left: 3.5px solid #3fb950; background: rgba(46, 160, 67, 0.025);';
                         if (isWhaleItem) badgePrefix = '🐋 ';
@@ -123,11 +342,11 @@
                     }
 
                     // Clean and format action labels
-                    let actText = r.action || 'WATCH';
+                    let actText = r.action || '—';
                     if (actText === 'ACCUMULATION') actText = 'ACCUM BUY';
 
                     let actClass = 'screener-action-pill watch';
-                    if (notch === 'gold' || r.action_type === 'gold' || actText.includes('GOLD') || actText.includes('WHALE ACCUM')) {
+                    if (notch === 'gold' || r.action_type === 'gold' || actText.includes('GOLD') || actText.includes('WHALE ACCUM') || actText.includes('TRIPLE')) {
                         actClass = 'screener-action-pill gold';
                     } else if (notch === 'white' || actText.includes('PANTAU') || actText.includes('KONFIRMASI') || actText.includes('PINDAH KANTONG')) {
                         actClass = 'screener-action-pill white';
@@ -156,7 +375,7 @@
                                 </span>
                             </td>
                             <td style="text-align: right; font-family: 'JetBrains Mono', monospace; color: var(--text-muted); font-size: 0.74rem;">
-                                ${r.cr3}%
+                                ${r.cr3 != null ? r.cr3 + '%' : '—'}
                             </td>
                             <td style="text-align: center;">
                                 <span class="${actClass}"><span class="act-dot"></span>${actText}</span>
@@ -174,26 +393,43 @@
         }
         window.loadScreenerMatrix = loadScreenerMatrix;
 
-        // Auto-refresh interval (Real-Time Intraday Polling every 10 seconds)
-        let _screenerIntervalTimer = null;
-        function initScreenerAutoRefresh() {
-            if (_screenerIntervalTimer) clearInterval(_screenerIntervalTimer);
-            _screenerIntervalTimer = setInterval(() => {
-                if (!document.hidden) {
-                    loadScreenerMatrix(false, true); // Silent background tick update
+        // Scheduled Intraday Auto-Refresh at 5 IDX Checkpoints: 09:30, 10:00, 11:00, 14:00, 15:30 WIB
+        const CHECKPOINTS = ["09:30", "10:00", "11:00", "14:00", "15:30"];
+        let _lastExecutedCheckpoint = null;
+        let _checkpointCheckerTimer = null;
+
+        function checkScreenerCheckpoint() {
+            try {
+                const now = new Date();
+                const wibTimeStr = now.toLocaleTimeString("en-GB", { timeZone: "Asia/Jakarta", hour: '2-digit', minute: '2-digit' });
+                if (CHECKPOINTS.includes(wibTimeStr) && _lastExecutedCheckpoint !== wibTimeStr) {
+                    _lastExecutedCheckpoint = wibTimeStr;
+                    console.log(`[Screener Matrix] Triggering scheduled checkpoint auto-refresh at ${wibTimeStr} WIB`);
+                    loadScreenerMatrix(false, true);
                 }
-            }, 10000);
+            } catch (e) {
+                const now = new Date();
+                const h = String(now.getHours()).padStart(2, '0');
+                const m = String(now.getMinutes()).padStart(2, '0');
+                const timeStr = `${h}:${m}`;
+                if (CHECKPOINTS.includes(timeStr) && _lastExecutedCheckpoint !== timeStr) {
+                    _lastExecutedCheckpoint = timeStr;
+                    console.log(`[Screener Matrix] Triggering scheduled checkpoint auto-refresh at ${timeStr}`);
+                    loadScreenerMatrix(false, true);
+                }
+            }
+        }
+
+        function initScreenerAutoRefresh() {
+            if (_checkpointCheckerTimer) clearInterval(_checkpointCheckerTimer);
+            // Check every 25 seconds against the scheduled checkpoints
+            _checkpointCheckerTimer = setInterval(() => {
+                checkScreenerCheckpoint();
+            }, 25000);
         }
         window.initScreenerAutoRefresh = initScreenerAutoRefresh;
 
-        // Auto trigger when document tab regains visibility
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) {
-                loadScreenerMatrix(false, true);
-            }
-        });
-
-        // Initialize auto refresh on startup
+        // Initialize scheduled checkpoints
         initScreenerAutoRefresh();
 
         function toggleAccordion(id) {
@@ -409,4 +645,145 @@
                 { id: 'claude-3-5-sonnet', name: 'claude-3-5-sonnet (Sumopod)' }
             ]
         };
+
+        // Two-Stage Scalper Radar Modal Logic
+        async function openScalperRadarModal() {
+            const modal = document.getElementById('scalper-radar-modal');
+            const backdrop = document.getElementById('scalper-radar-backdrop');
+            const content = document.getElementById('scalper-radar-content');
+            if (!modal || !backdrop || !content) return;
+
+            modal.style.display = 'flex';
+            backdrop.style.display = 'block';
+
+            const selectEl = document.getElementById('screener-universe-select');
+            const preset = (selectEl && selectEl.value) || window.currentScreenerPreset || 'watchlist';
+            window.currentScreenerPreset = preset;
+            const presetLabel = (selectEl && selectEl.options && selectEl.selectedIndex >= 0 && selectEl.options[selectEl.selectedIndex]) ? selectEl.options[selectEl.selectedIndex].text : preset;
+
+            content.innerHTML = `
+                <div style="padding: 32px 16px; text-align: center; color: var(--text-muted); font-size: 0.85rem;">
+                    <span class="spinner" style="display:inline-block; width:18px; height:18px; border:2px solid var(--primary, #e3b341); border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:10px;"></span>
+                    Menyaring 3 setup scalper 1-day terbaik dari kategori <b>${presetLabel}</b>...
+                </div>
+            `;
+
+            try {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 15000);
+                const res = await fetch(`/api/screener/scalper-radar?preset=${encodeURIComponent(preset)}&refresh=true`, { signal: controller.signal });
+                clearTimeout(timeoutId);
+                const data = await res.json();
+
+                if (!data.success || !data.candidates || data.candidates.length === 0) {
+                    content.innerHTML = `
+                        <div style="padding: 32px 16px; text-align: center; color: var(--text-muted);">
+                            <div style="font-size: 2rem; margin-bottom: 8px;">🛡️</div>
+                            <div style="font-size: 0.95rem; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">
+                                Tidak Ada Setup Scalper di [${data.preset_label || preset}]
+                            </div>
+                            <div style="font-size: 0.8rem; line-height: 1.5; max-width: 480px; margin: 0 auto; color: var(--text-muted);">
+                                ${data.market_summary || 'Tidak ada emiten yang lolos filter volatilitas scalper (Spread &gt;= 2.2% &amp; Volume Surge) atau seluruh emiten teridentifikasi sebagai Big Cap defensif yang terlalu kaku untuk scalping 1-day.'}
+                            </div>
+                        </div>
+                    `;
+                    return;
+                }
+
+                let html = `
+                    <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(227, 179, 65, 0.08); border: 1px solid rgba(227, 179, 65, 0.25); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px;">
+                        <span style="font-size: 0.8rem; color: #e6edf3;">
+                            Kategori: <b style="color: var(--accent, #e3b341);">${data.preset_label || preset}</b> · Ditemukan <b>${data.candidates.length} emiten</b> setup scalper terkuat
+                            ${data.disqualified_big_caps ? `<span style="font-size: 0.72rem; color: var(--text-muted); margin-left: 6px;">(${data.disqualified_big_caps} Big Cap lambat dieleminasi)</span>` : ''}
+                        </span>
+                        <span style="font-size: 0.72rem; color: var(--text-muted); font-family: 'JetBrains Mono', monospace;">
+                            ${new Date().toLocaleTimeString('id-ID')} WIB
+                        </span>
+                    </div>
+                `;
+
+                data.candidates.forEach(c => {
+                    const score = c.scalper_score || c.anomaly_score || 0;
+                    const topBuyer = c.top_buyer || '-';
+                    const relVol = c.rvol ? c.rvol.toFixed(1) : '-';
+                    const cr3 = c.cr3 ? c.cr3.toFixed(1) : '-';
+                    const asym = c.buyer_seller_ratio ? c.buyer_seller_ratio.toFixed(1) : '-';
+                    const entryTrigger = c.entry_trigger || 'Haka saat volume tembus pivot';
+                    const cutLoss = c.cut_loss || '-1.8% dari entry';
+                    const targetQuick = c.target_quick || '+2.0% s/d +3.5%';
+                    const anomalyNote = c.anomaly_note || c.setup_name || 'Scalping momentum cepat memanfaatkan dominasi serapan buyer.';
+
+                    html += `
+                        <div class="scalper-candidate-card">
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap;">
+                                <div style="display: flex; align-items: center; gap: 10px;">
+                                    <button onclick="closeScalperRadarModal(); loadStockData('${c.ticker}', '3mo'); tickerInput.value='${c.ticker}';"
+                                        style="font-family: 'JetBrains Mono', monospace; font-size: 1.15rem; font-weight: 800; color: var(--accent, #e3b341); background: rgba(227,179,65,0.12); border: 1px solid rgba(227,179,65,0.3); border-radius: 6px; padding: 4px 10px; cursor: pointer;"
+                                        title="Buka chart ${c.ticker}">
+                                        ${c.ticker} ↗
+                                    </button>
+                                    <div>
+                                        <div style="font-size: 0.88rem; font-weight: 700; color: var(--text-main);">
+                                            Rp ${c.price ? c.price.toLocaleString('id-ID') : '-'}
+                                            <span style="font-size: 0.75rem; color: ${c.change_pct >= 0 ? 'var(--profit, #3fb950)' : 'var(--loss, #f85149)'}; margin-left: 4px;">
+                                                (${c.change_pct >= 0 ? '+' : ''}${c.change_pct ? c.change_pct.toFixed(2) : '0.00'}%)
+                                            </span>
+                                        </div>
+                                        <div style="font-size: 0.72rem; color: var(--text-muted);">
+                                            Top Buyer: <b style="color: var(--accent, #e3b341);">${topBuyer}</b> · Surge: <b>${relVol}x</b> · CR3: <b>${cr3}%</b> · Asimetri: <b>${asym}x</b>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div style="text-align: right;">
+                                    <span style="display: inline-block; font-size: 0.75rem; font-weight: 800; font-family: 'JetBrains Mono', monospace; background: rgba(63, 185, 80, 0.15); color: #3fb950; border: 1px solid rgba(63, 185, 80, 0.3); border-radius: 4px; padding: 3px 8px;">
+                                        SCORE ${score}/100
+                                    </span>
+                                </div>
+                            </div>
+
+                            <!-- Stage 2 AI Playbook -->
+                            <div style="background: rgba(0, 0, 0, 0.35); border-left: 3px solid #3fb950; border-radius: 0 6px 6px 0; padding: 8px 12px; font-size: 0.78rem; line-height: 1.45;">
+                                <div style="display: flex; gap: 14px; margin-bottom: 4px; flex-wrap: wrap; font-size: 0.73rem;">
+                                    <span>🎯 Entry: <b style="color: var(--accent, #e3b341);">${entryTrigger}</b></span>
+                                    <span>🛡️ SL: <b style="color: var(--loss, #f85149);">${cutLoss}</b></span>
+                                    <span>💰 Target: <b style="color: var(--profit, #3fb950);">${targetQuick}</b></span>
+                                </div>
+                                <div style="color: #c9d1d9;">
+                                    💡 <b>Taktik:</b> ${anomalyNote}
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                });
+
+                content.innerHTML = html;
+            } catch (err) {
+                console.error('Scalper radar fetch error:', err);
+                const isTimeout = err.name === 'AbortError';
+                content.innerHTML = `
+                    <div style="padding: 28px 16px; text-align: center; color: var(--loss, #f85149); font-size: 0.85rem;">
+                        <div style="font-size: 1.8rem; margin-bottom: 8px;">⚠️</div>
+                        <div style="font-weight: 700; margin-bottom: 6px; color: var(--text-main);">
+                            ${isTimeout ? 'Waktu Koneksi Habis (Timeout 15s)' : 'Gagal Memuat Radar Scalper'}
+                        </div>
+                        <div style="color: var(--text-muted); font-size: 0.78rem; margin-bottom: 14px; line-height: 1.4;">
+                            ${isTimeout ? 'Server sedang memproses kuota API bursa yang padat. Silakan klik muat ulang.' : err.message}
+                        </div>
+                        <button onclick="openScalperRadarModal()" style="background: rgba(227, 179, 65, 0.15); border: 1px solid var(--primary, #e3b341); color: var(--primary, #e3b341); padding: 6px 14px; border-radius: 6px; font-size: 0.78rem; cursor: pointer; font-weight: 600;">
+                            🔄 Coba Lagi
+                        </button>
+                    </div>
+                `;
+            }
+        }
+        window.openScalperRadarModal = openScalperRadarModal;
+
+        function closeScalperRadarModal() {
+            const modal = document.getElementById('scalper-radar-modal');
+            const backdrop = document.getElementById('scalper-radar-backdrop');
+            if (modal) modal.style.display = 'none';
+            if (backdrop) backdrop.style.display = 'none';
+        }
+        window.closeScalperRadarModal = closeScalperRadarModal;
+
 

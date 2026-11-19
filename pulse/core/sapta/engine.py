@@ -321,6 +321,35 @@ class SaptaEngine:
             penalties.append("False breakout detected")
             penalty_score += self.config.false_break_penalty
 
+        # === Money-flow exposure (Module 7: Bandarmology, with Tier-A fallback) ===
+        broker_score = module_scores.get("broker_flow")
+        broker_feats = broker_score.raw_features if broker_score else {}
+        broker_available = bool(broker_feats.get("broker_flow_available", False))
+
+        foreign_flow_status = None
+        broker_net_position = None
+        if broker_available:
+            foreign_net = broker_feats.get("foreign_net")
+            if isinstance(foreign_net, (int, float)):
+                if foreign_net > 0:
+                    foreign_flow_status = "net_buy"
+                elif foreign_net < 0:
+                    foreign_flow_status = "net_sell"
+                else:
+                    foreign_flow_status = "flat"
+
+            sm_net = broker_feats.get("smart_money_net")
+            broker_net_position = float(sm_net) if isinstance(sm_net, (int, float)) else None
+
+        # OBV divergence is Tier-A (always available) — computed by anti_distribution
+        obv_divergence = None
+        if anti_dist:
+            obv_val = anti_dist.raw_features.get("obv_divergence")
+            if obv_val in ("bullish", "bearish", "none"):
+                obv_divergence = obv_val
+
+        data_availability = "FULL" if broker_available else "TECHNICAL_ONLY"
+
         # Build result
         result = SaptaResult(
             ticker=ticker,
@@ -348,6 +377,10 @@ class SaptaEngine:
             penalties=penalties,
             penalty_score=penalty_score,
             features=all_features,
+            foreign_flow_status=foreign_flow_status,
+            broker_net_position=broker_net_position,
+            obv_divergence=obv_divergence,
+            data_availability=data_availability,
         )
 
         return result
@@ -459,9 +492,16 @@ class SaptaEngine:
         model_path = data_dir / "sapta_model.pkl"
         thresholds_path = data_dir / "thresholds.json"
 
-        # Load model
-        if model_path.exists():
-            self.load_ml_model(str(model_path))
+        # Load model (hanya sekali per proses). File korup / versi tidak kompatibel
+        # langsung dilewati tanpa memperlambat request berikutnya.
+        if model_path.exists() and not getattr(type(self), "_ml_load_disabled", False):
+            ok = self.load_ml_model(str(model_path))
+            if not ok:
+                type(self)._ml_load_disabled = True
+                log.warning(
+                    "Model SAPTA dilewati untuk sesi ini (file tidak kompatibel/korup). "
+                    "Skor akan dihitung tanpa ML probability."
+                )
 
         # Load learned thresholds
         if thresholds_path.exists():
@@ -481,7 +521,7 @@ class SaptaEngine:
                 log.debug(f"Could not load thresholds: {e}")
 
     def load_ml_model(self, model_path: str) -> bool:
-        """Load trained ML model from disk."""
+        """Load trained ML model from disk (aman terhadap file korup)."""
         try:
             import joblib
 
@@ -491,6 +531,8 @@ class SaptaEngine:
             return True
         except Exception as e:
             log.warning(f"Could not load ML model: {e}")
+            self._ml_model = None
+            self._ml_loaded = False
             return False
 
     def format_result(

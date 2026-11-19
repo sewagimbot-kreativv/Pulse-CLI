@@ -1,0 +1,139 @@
+/* ==========================================================================
+   FIOS Arch Layout · WATCHLIST (rail yang dapat diedit)
+   Dipisah dari panels.css agar setiap modul CSS tetap < 300 baris.
+   ========================================================================== */
+
+/* ------------------------------------------------------------ TOOLBAR --- */
+.arch-wl-count {
+    display: inline-block;
+    min-width: 15px;
+    padding: 0 4px;
+    margin-left: 4px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    color: var(--tx-muted);
+    text-align: center;
+    font-size: 9px;
+}
+
+/* Ditandai saat daftar sudah diedit pengguna (tersimpan lokal). */
+.arch-wl-count.is-user {
+    color: var(--chartreuse);
+    border-color: var(--chartreuse);
+}
+
+.arch-ph-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.arch-ph-tools button {
+    width: 19px;
+    height: 17px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--elevated);
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color var(--t-fast), color var(--t-fast);
+}
+
+.arch-ph-tools button:hover {
+    border-color: var(--grid-focus);
+    color: var(--chartreuse);
+}
+
+/* ----------------------------------------------------------- ADD ROW --- */
+.arch-wl-add-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 8px;
+    background: var(--canvas);
+    border-bottom: 1px solid var(--grid-line);
+}
+
+.arch-wl-add-row[hidden] { display: none; }
+
+.arch-wl-add-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 3px 6px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--panel);
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    outline: none;
+}
+
+.arch-wl-add-row input:focus { border-color: var(--grid-focus); }
+
+.arch-wl-add-row button {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid var(--chartreuse);
+    border-radius: var(--radius-arch);
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* ------------------------------------------------------- ROW (DIV) -----
+   Baris kini <div role="button"> agar tombol hapus di dalamnya sah. */
+.arch-rail-item { position: relative; padding-right: 22px; }
+.arch-rail-item .arch-rail-num { margin-right: 4px; }
+
+.arch-rail-del {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: var(--radius-arch);
+    background: transparent;
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+
+.arch-rail-item:hover .arch-rail-del,
+.arch-rail-del:focus-visible { opacity: 1; }
+
+.arch-rail-del:hover {
+    color: var(--neg);
+    border-color: var(--neg);
+}
+
+/* Perangkat tanpa hover: tombol hapus selalu terlihat. */
+@media (hover: none) {
+    .arch-rail-del { opacity: 1; }
+}

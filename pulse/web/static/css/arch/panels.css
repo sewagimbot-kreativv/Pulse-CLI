@@ -1,0 +1,248 @@
+/* ==========================================================================
+   FIOS Arch Layout — 2/4 · PANELS
+   Rail watchlist, asset header, telemetri 6-kolom, decision dock.
+   ========================================================================== */
+
+/* ------------------------------------------------------- PANEL HEADER --- */
+.arch-ph {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 10px;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--grid-line);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-muted);
+}
+
+/* ----------------------------------------------------------- RAIL ITEM --- */
+.arch-rail-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+}
+
+.arch-rail-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--grid-line);
+    border-left: 2px solid transparent;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--t-fast), border-color var(--t-fast);
+}
+
+.arch-rail-item:hover { background: var(--elevated); }
+
+.arch-rail-item.is-active {
+    background: var(--elevated);
+    border-left-color: var(--chartreuse);
+}
+
+.arch-rail-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.arch-rail-dot {
+    width: 5px;
+    height: 5px;
+    flex: 0 0 auto;
+    background: var(--tx-muted);
+}
+
+.arch-rail-dot.pos { background: var(--pos); }
+.arch-rail-dot.neg { background: var(--neg); }
+
+.arch-rail-sym {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--tx-primary);
+}
+
+.arch-rail-item.is-active .arch-rail-sym { color: var(--chartreuse); }
+
+.arch-rail-num {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    text-align: right;
+    white-space: nowrap;
+    color: var(--tx-primary);
+}
+
+.arch-rail-chg { font-size: 9.5px; }
+.arch-rail-chg.pos { color: var(--pos); }
+.arch-rail-chg.neg { color: var(--neg); }
+
+.arch-rail-empty {
+    padding: 14px 10px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--tx-muted);
+    line-height: 1.5;
+}
+
+/* ------------------------------------------------------- ASSET HEADER --- */
+.arch-asset {
+    flex: 0 0 auto;
+    padding: 8px 10px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--grid-line);
+}
+
+/* Node .chart-header hasil relokasi (symbol / name / sector / price / chg). */
+.arch-asset .chart-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.arch-asset .chart-title-symbol {
+    font-family: var(--mono);
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.01em;
+    color: var(--tx-primary);
+}
+
+.arch-asset .chart-title-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 8px;
+}
+
+.arch-asset .chart-title-fullname {
+    font-size: 11.5px;
+    color: var(--tx-muted);
+}
+
+.arch-asset .chart-title-sector {
+    padding: 1px 5px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-muted);
+}
+
+.arch-asset .price-metrics {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.arch-asset .current-price {
+    font-family: var(--mono);
+    font-size: 25px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--tx-primary);
+}
+
+.arch-asset .price-change {
+    padding: 2px 6px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.arch-asset .price-change.pos {
+    color: var(--pos);
+    border-color: color-mix(in srgb, var(--pos) 35%, transparent);
+    background: color-mix(in srgb, var(--pos) 10%, transparent);
+}
+
+.arch-asset .price-change.neg {
+    color: var(--neg);
+    border-color: color-mix(in srgb, var(--neg) 35%, transparent);
+    background: color-mix(in srgb, var(--neg) 10%, transparent);
+}
+
+/* -------------------------------------------------- TELEMETRI 6-KOLOM ---
+   Berada di BAWAH chart (bukan di atas), jadi garis pemisahnya border-top. */
+.arch-tel {
+    flex: 0 0 auto;
+    background: var(--panel);
+    border-top: 1px solid var(--grid-line);
+}
+
+.arch-tel-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.arch-tel-cell {
+    padding: 6px 10px;
+    border-right: 1px solid var(--grid-line);
+    border-bottom: 1px solid var(--grid-line);
+    min-width: 0;
+}
+
+.arch-tel-cell:nth-child(3n) { border-right: 0; }
+.arch-tel-cell:nth-child(n + 4) { border-bottom: 0; }
+
+.arch-tel-k {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-muted);
+}
+
+.arch-tel-v {
+    margin-top: 1px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--tx-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.arch-tel-v.mono { font-family: var(--mono); }
+.arch-tel-v.pos { color: var(--pos); }
+.arch-tel-v.neg { color: var(--neg); }
+.arch-tel-v.warn { color: var(--warn); }
+.arch-tel-v.accent { color: var(--chartreuse); }
+
+.arch-tel-d {
+    margin-top: 1px;
+    font-size: 10px;
+    color: var(--tx-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Aturan @media 1100px (telemetri 2 kolom) ada di css/arch/responsive.css. */
+
+/* ------------------------------------------------------------ DOCK ------
+   Blok ini dipindahkan ke css/arch/decision.css agar setiap modul tetap
+   kecil (<300 baris). panels.css menangani rail + asset header + telemetri.
+   ------------------------------------------------------------------------ */

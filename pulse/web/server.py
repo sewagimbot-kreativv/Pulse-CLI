@@ -2,6 +2,8 @@ import os
 import sys
 import json
 import socket
+import asyncio
+import threading
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,10 +14,154 @@ project_root = Path(__file__).resolve().parent.parent.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
+from dotenv import load_dotenv
+load_dotenv(project_root / ".env", override=True)
+
 import yfinance as yf
 
-PORT = 8318
+# Import di module level: mencegah _ModuleLock deadlock saat request berjalan
+# (lihat DECISIONS.md — masalah yang sama pernah tercatat 7x di log).
+from pulse.ai.response_guard import guard_command_response  # noqa: E402
+from pulse.cli.commands.registry import CommandRegistry  # noqa: E402
+from pulse.core.config import settings  # noqa: E402
+
+PORT = int(os.getenv("FIOS_PORT") or os.getenv("PULSE_WEB_PORT") or "8318")
 STATIC_DIR = Path(__file__).parent / "static"
+
+# ---------------------------------------------------------------------------
+# FIOS: infrastruktur bersama.
+# Semua objek berat (event loop, orchestrator, AI client, registry) dibuat
+# SEKALI untuk seluruh proses, bukan per request. Ini yang membuat analisa
+# kedua dan seterusnya tidak mengulang fetch, hitung, maupun inisialisasi.
+# ---------------------------------------------------------------------------
+ORCH_TTL = float(os.getenv("FIOS_ORCH_TTL", "30"))
+DEV_RELOAD = os.getenv("FIOS_DEV") == "1"
+
+_ASYNC_LOOP: asyncio.AbstractEventLoop | None = None
+_ASYNC_LOCK = threading.Lock()
+_SHARED: dict[str, object] = {}
+_SHARED_LOCK = threading.Lock()
+
+_DEV_MODULES = (
+    "pulse.ai.response_guard",
+    "pulse.ai.morning_brew_fallback",
+    "pulse.core.decision_gate",
+    "pulse.core.analysis.macro",
+    "pulse.core.analysis.dow.two_stage_screener",
+    "pulse.core.analysis.dow.value_screener",
+    "pulse.core.analysis.bandarmology.whale",
+    "pulse.core.analysis.bandarmology.models",
+    "pulse.core.analysis.bandarmology.patterns",
+    "pulse.core.analysis.bandarmology.engine",
+    "pulse.core.analysis.bandarmology",
+    "pulse.cli.commands.handlers.screening",
+    "pulse.cli.commands.handlers.flow",
+    "pulse.cli.commands.handlers.market",
+    "pulse.cli.commands.handlers.ai_chat",
+    "pulse.cli.commands.registry",
+)
+
+
+def get_async_loop() -> asyncio.AbstractEventLoop:
+    """Satu event loop background untuk seluruh proses."""
+    global _ASYNC_LOOP
+    with _ASYNC_LOCK:
+        if _ASYNC_LOOP is None or _ASYNC_LOOP.is_closed():
+            loop = asyncio.new_event_loop()
+            worker = threading.Thread(
+                target=loop.run_forever, name="fios-asyncio", daemon=True
+            )
+            worker.start()
+            _ASYNC_LOOP = loop
+        return _ASYNC_LOOP
+
+
+def run_async(coro, timeout: float | None = None):
+    """Jalankan coroutine pada loop background lalu tunggu hasilnya."""
+    future = asyncio.run_coroutine_threadsafe(coro, get_async_loop())
+    return future.result(timeout)
+
+
+def run_chat(coro):
+    """Chat: satu asyncio.run per request (loop baru, objek tetap bersama)."""
+    return asyncio.run(coro)
+
+
+def shared(name: str, factory):
+    """Buat objek berat sekali saja, lalu dipakai ulang semua request.
+
+    PENTING — anti-deadlock: factory() TIDAK boleh dipanggil sambil menahan
+    _SHARED_LOCK. CommandRegistry/Orchestrator melakukan impor lazy di dalam
+    __init__-nya; memanggilnya di dalam lock memicu _ModuleLock deadlock
+    (lock-order inversion) yang membuat request menggantung selamanya.
+    Jadi: cek di dalam lock, bangun objek di luar lock.
+    """
+    with _SHARED_LOCK:
+        obj = _SHARED.get(name)
+        if obj is not None:
+            return obj
+
+    # Bangun objek DI LUAR lock (impor/IO berat tidak boleh memblokir lock).
+    obj = factory()
+
+    with _SHARED_LOCK:
+        existing = _SHARED.get(name)
+        if existing is not None:
+            return existing  # thread lain sudah selesai lebih dulu
+        _SHARED[name] = obj
+        return obj
+
+
+def get_orchestrator():
+    from pulse.core.orchestrator import PulseCoreOrchestrator
+
+    return shared("orchestrator", PulseCoreOrchestrator)
+
+
+def get_bandarmology():
+    from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
+
+    return shared("bandarmology", BandarmologyEngine)
+
+
+def dev_reload_modules() -> None:
+    """Reload modul hanya saat FIOS_DEV=1 (mode pengembangan)."""
+    if not DEV_RELOAD:
+        return
+    import importlib
+
+    for name in _DEV_MODULES:
+        try:
+            importlib.reload(importlib.import_module(name))
+        except Exception as exc:  # pragma: no cover - hanya mode dev
+            print(f"[ChartServer] reload gagal {name}: {exc}")
+
+
+class WebApp:
+    """Konteks minimal untuk CommandRegistry (pengganti MockApp)."""
+
+    def __init__(self) -> None:
+        from pulse.ai.client import AIClient
+        from pulse.core.smart_agent import SmartAgent
+
+        self.ai_client = AIClient()
+        self.smart_agent = SmartAgent()
+        # Satu riwayat percakapan untuk chat & slash command.
+        self.smart_agent.ai_client = self.ai_client
+
+    def action_clear(self) -> None:
+        self.ai_client.clear_history()
+
+
+def get_web_app() -> WebApp:
+    return shared("web_app", WebApp)
+
+
+def get_registry():
+    # FIX deadlock: CommandRegistry diimpor di module level (bukan di dalam
+    # fungsi). Import di dalam fungsi saat request berjalan memicu
+    # _ModuleLock deadlock ketika modul lain sedang dimuat dari thread berbeda.
+    return shared("registry", lambda: CommandRegistry(get_web_app()))
 
 
 class ChartServerHandler(SimpleHTTPRequestHandler):
@@ -31,6 +177,13 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        # Aset statis (HTML/JS/CSS) tidak boleh di-cache browser: edit engine dan UI
+        # harus langsung terlihat tanpa hard refresh manual.
+        path = urllib.parse.urlparse(self.path).path.lower()
+        if path.endswith((".js", ".css", ".html")) or path in ("/", ""):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
         super().end_headers()
 
     def do_OPTIONS(self) -> None:
@@ -60,6 +213,18 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         elif parsed_url.path == "/api/screener/matrix":
             # Dynamic Screener Matrix table for Mockup 3
             self._handle_api_screener_matrix(parsed_url)
+        elif parsed_url.path == "/api/screener/scalper-radar":
+            # Two-Stage Scalper Radar screener endpoint
+            self._handle_api_scalper_radar(parsed_url)
+        elif parsed_url.path == "/api/screener/funnel":
+            # Screener Funnel: union vote seluruh preset + verifikasi engine
+            self._handle_api_screener_funnel(parsed_url)
+        elif parsed_url.path == "/api/funnel/journal":
+            # P3: Jurnal sinyal - settle open signals + statistik hit-rate
+            self._handle_api_funnel_journal()
+        elif parsed_url.path == "/api/journal/ticker":
+            # P2: Sinyal historis per-emiten untuk overlay di chart
+            self._handle_api_journal_ticker(parsed_url)
         else:
             # Fallback to serving static files from directory
             super().do_GET()
@@ -70,6 +235,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
         if parsed_url.path == "/api/settings":
             self._handle_api_post_settings()
+        elif parsed_url.path == "/api/stockbit-token/verify":
+            self._handle_api_post_stockbit_token_verify()
         elif parsed_url.path == "/api/command":
             self._handle_api_post_command()
         elif parsed_url.path == "/api/command/stream":
@@ -181,12 +348,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
 
         try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                res = loop.run_until_complete(BandarmologyEngine().analyze(ticker, days=10))
-            finally:
-                loop.close()
+            res = run_async(get_bandarmology().analyze(ticker, days=10))
         except Exception as e:
             import traceback
             print(f"[ChartServer] Error in _handle_api_broker_summary for {ticker}: {e}")
@@ -255,6 +417,66 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         "top_seller_val": float(getattr(df, "top_seller_value", 0.0) or 0.0)
                     })
 
+            # Guarantee 10-day flow sequence (gb1): backfill missing earlier days from historical OHLCV
+            if len(daily_flow) < 10:
+                try:
+                    from pulse.core.data.yfinance import YFinanceFetcher
+                    yf = YFinanceFetcher()
+                    hist_df = yf.get_history_df(ticker, period="1mo")
+                    if hist_df is not None and not hist_df.empty:
+                        existing_dates = {df_item["date_full"] for df_item in daily_flow if df_item.get("date_full")}
+                        last10_rows = hist_df.tail(10)
+                        backfilled_items = []
+                        for idx_dt, row in last10_rows.iterrows():
+                            d_full = idx_dt.strftime("%Y-%m-%d")
+                            if d_full in existing_dates:
+                                continue
+                            d_str = idx_dt.strftime("%d/%m")
+                            c = float(row.get("close", 0.0) or 0.0)
+                            o = float(row.get("open", 0.0) or 0.0)
+                            h = float(row.get("high", 0.0) or 0.0)
+                            l = float(row.get("low", 0.0) or 0.0)
+                            v = float(row.get("volume", 0.0) or 0.0)
+
+                            # Chaikin Money Flow / CLV estimation for historical volume flow
+                            hl_range = max(1.0, h - l)
+                            clv = ((c - l) - (h - c)) / hl_range if hl_range > 0 else 0.0
+                            est_net = clv * v * (c or 1.0) * 0.35
+                            is_acc = c >= o
+                            is_dist = c < o
+                            accdist_lbl = "Accumulation" if is_acc else "Distribution"
+
+                            backfilled_items.append({
+                                "date": d_str,
+                                "date_full": d_full,
+                                "net_value": est_net,
+                                "foreign_net_value": est_net * 0.45,
+                                "retail_net_value": -est_net * 0.35,
+                                "smart_money_net": est_net * 0.5,
+                                "cum_net_value": 0.0,
+                                "accdist": accdist_lbl,
+                                "is_acc": is_acc,
+                                "is_dist": is_dist,
+                                "top_buyer": "Insti/MM",
+                                "top_buyer_val": abs(est_net * 0.5),
+                                "top_seller": "Market",
+                                "top_seller_val": abs(est_net * 0.4),
+                            })
+
+                        # Merge backfilled days with verified Stockbit days, sort chronologically, keep last 10
+                        all_days = backfilled_items + daily_flow
+                        all_days.sort(key=lambda x: x.get("date_full", ""))
+                        daily_flow = all_days[-10:]
+
+                        # Recompute cumulative net values
+                        c_net = 0.0
+                        for df_item in daily_flow:
+                            c_net += df_item["net_value"]
+                            df_item["cum_net_value"] = c_net
+                        cum_net = c_net
+                except Exception as e:
+                    print(f"[ChartServer] Error backfilling 10-day daily flow for {ticker}: {e}")
+
             streak = int(getattr(res, "accumulation_streak", 0) or 0)
             foreign_total = float(getattr(res, "foreign_net_total", 0.0) or 0.0)
             retail_total = float(getattr(res, "retail_net_total", 0.0) or 0.0)
@@ -299,6 +521,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "short_trading_risk": getattr(w, "short_trading_risk", False),
                     "short_ab_share_pct": getattr(w, "short_ab_share_pct", 0.0),
                     "short_trading_warning": getattr(w, "short_trading_warning", None),
+                    "consecutive_whale_code": getattr(w, "consecutive_whale_code", None),
+                    "consecutive_days_count": getattr(w, "consecutive_days_count", 0),
+                    "consecutive_whale_val": getattr(w, "consecutive_whale_val", 0.0),
                     "symmetric_crossing_detected": getattr(w, "symmetric_crossing_detected", False),
                     "symmetric_crossing_details": getattr(w, "symmetric_crossing_details", None),
                     "behavior_label": getattr(w, "behavior_label", "NORMAL"),
@@ -351,22 +576,131 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
     def _handle_api_ticker_orchestrate(self, parsed_url) -> None:
         """Handle unified global orchestrator endpoint."""
+        import time
+
         query_params = urllib.parse.parse_qs(parsed_url.query)
         ticker = query_params.get("ticker", ["IHSG"])[0].upper()
         period = query_params.get("period", ["3mo"])[0].lower()
+        force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
+
+        cached = ChartServerHandler._orchestrated_cache.get(ticker)
+        if not force_refresh and cached and (time.time() - cached[0] < ORCH_TTL):
+            payload = dict(cached[1])
+            if payload.pop("_period", period) == period:
+                payload["cached"] = True
+                payload["cache_age_s"] = round(time.time() - cached[0], 1)
+                gate = payload.get("decision_gate")
+                if isinstance(gate, dict):
+                    gate["cache_age_s"] = payload["cache_age_s"]
+                self._send_json(payload)
+                return
 
         try:
-            import asyncio
-            from pulse.core.orchestrator import PulseCoreOrchestrator
-
-            orch = PulseCoreOrchestrator()
-            payload = asyncio.run(orch.get_orchestrated_ticker_state(ticker, period))
+            payload = run_async(
+                get_orchestrator().get_orchestrated_ticker_state(ticker, period)
+            )
             
             # Store in global orchestrator cache for single source of truth consistency
             if payload.get("success"):
                 import time
+                payload["_period"] = period
                 ChartServerHandler._orchestrated_cache[ticker] = (time.time(), payload)
                 
+            self._send_json(payload)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"success": False, "error": str(e)}, 500)
+
+    def _handle_api_scalper_radar(self, parsed_url) -> None:
+        """Handle Two-Stage Scalper Radar screener endpoint with Context-Aware Preset."""
+        try:
+            import time
+            import asyncio
+            now = time.time()
+            query_params = urllib.parse.parse_qs(parsed_url.query)
+            preset = query_params.get("preset", ["watchlist"])[0].lower()
+            force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
+
+            if not isinstance(ChartServerHandler._scalper_radar_cache, dict):
+                ChartServerHandler._scalper_radar_cache = {}
+
+            if force_refresh:
+                ChartServerHandler._scalper_radar_cache.pop(preset, None)
+                ChartServerHandler._screener_preset_cache.pop(preset, None)
+
+            cached = ChartServerHandler._scalper_radar_cache.get(preset)
+            if not force_refresh and cached and (now - cached[0] < 30):
+                self._send_json(cached[1])
+                return
+
+            # Ambil candidate snapshots dari screener matrix menu yang sedang aktif
+            candidate_snapshots = None
+            if not force_refresh and preset in ChartServerHandler._screener_preset_cache:
+                candidate_snapshots = ChartServerHandler._screener_preset_cache[preset][1]
+            else:
+                try:
+                    candidate_snapshots = self._compute_screener_preset_results(preset)
+                    ChartServerHandler._screener_preset_cache[preset] = (now, candidate_snapshots)
+                except Exception as e:
+                    log.warning(f"Could not pre-compute screener results for preset {preset}: {e}")
+                    candidate_snapshots = []
+
+            from pulse.core.analysis.scalper_radar import TwoStageScalperRadar
+            radar = TwoStageScalperRadar()
+            payload = run_async(radar.get_radar_report(
+                preset=preset,
+                candidate_snapshots=candidate_snapshots,
+            ))
+            if payload.get("success"):
+                ChartServerHandler._scalper_radar_cache[preset] = (now, payload)
+            self._send_json(payload)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"success": False, "error": str(e)}, 500)
+
+    def _handle_api_funnel_journal(self) -> None:
+        """P3: settle sinyal open (bila ada data harga baru) lalu kirim statistik."""
+        try:
+            from pulse.core.signal_journal import SignalJournal
+            journal = SignalJournal()
+            settle_info = run_async(asyncio.to_thread(journal.settle_open))
+            payload = {
+                "success": True,
+                "settle": settle_info,
+                "stats": journal.stats(),
+                "recent": journal.recent(15),
+            }
+            self._send_json(payload)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"success": False, "error": str(e)}, 500)
+
+    def _handle_api_journal_ticker(self, parsed_url) -> None:
+        """P2: Kirim sinyal historis satu emiten untuk overlay di chart."""
+        try:
+            query_params = urllib.parse.parse_qs(parsed_url.query)
+            ticker = query_params.get("ticker", [""])[0].upper()
+            if not ticker:
+                self._send_json({"success": False, "error": "ticker wajib diisi"}, 400)
+                return
+            from pulse.core.signal_journal import SignalJournal
+            journal = SignalJournal()
+            signals = run_async(asyncio.to_thread(journal.for_ticker, ticker, 120))
+            wins = sum(1 for s in signals if s.get("result") == "win")
+            losses = sum(1 for s in signals if s.get("result") == "loss")
+            settled = wins + losses
+            payload = {
+                "success": True,
+                "ticker": ticker,
+                "signals": signals,
+                "summary": {
+                    "total": len(signals),
+                    "settled": settled,
+                    "wins": wins,
+                    "losses": losses,
+                    "hit_rate": round((wins / settled) * 100, 1) if settled else None,
+                },
+            }
             self._send_json(payload)
         except Exception as e:
             traceback.print_exc()
@@ -375,117 +709,207 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
     # In-memory cache for orchestrator states and screener matrix
     _orchestrated_cache = {}
     _screener_preset_cache = {}
+    FUNNEL_PRESETS = ["whale", "confluence", "pullback", "sleeper", "scalper", "open_low"]
 
+    def _collect_preset_snapshots(self, preset: str) -> Dict[str, List[Dict[str, Any]]]:
+        """
+        Kumpulkan snapshot seluruh preset dari cache in-memory yang sudah ada.
+        Tidak ada hitungan baru; bila cache preset belum ada, snapshot itu dilewati
+        (bukan dibuat lewat fetch tambahan) demi kecepatan dan kejujuran data.
+        """
+        snapshots: Dict[str, List[Dict[str, Any]]] = {}
+        if preset and preset != "all":
+            presets = [preset]
+        else:
+            presets = self.FUNNEL_PRESETS
+
+        for p in presets:
+            cached = ChartServerHandler._screener_preset_cache.get(p)
+            if cached:
+                snapshots[p] = cached[1]
+        return snapshots
+
+    def _handle_api_screener_funnel(self, parsed_url) -> None:
+        """Handle Screener Funnel end-to-end: vote preset -> verifikasi engine -> grade & plan."""
+        try:
+            import time
+            now = time.time()
+            query_params = urllib.parse.parse_qs(parsed_url.query)
+            gaya = query_params.get("gaya", ["intraday"])[0].lower()
+            preset = query_params.get("preset", ["all"])[0].lower()
+            force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
+            cache_key = f"{gaya}:{preset}"
+
+            cached = ChartServerHandler._funnel_cache.get(cache_key)
+            if not force_refresh and cached and (now - cached[0] < 120):
+                self._send_json(cached[1])
+                return
+
+            # Lengkapi SELURUH preset yang belum ada di cache agar vote antar-preset
+            # bermakna (union maksimal) dan tidak ada preset yang hilang dari funnel.
+            if preset == "all":
+                for p in self.FUNNEL_PRESETS:
+                    if p not in ChartServerHandler._screener_preset_cache:
+                        try:
+                            rows = self._compute_screener_preset_results(p)
+                            ChartServerHandler._screener_preset_cache[p] = (now, rows)
+                        except Exception as e:
+                            log.debug(f"[Funnel] gagal mengisi cache preset {p}: {e}")
+                snapshots = self._collect_preset_snapshots(preset)
+            if not snapshots:
+                self._send_json({
+                    "success": False,
+                    "error": (
+                        "Snapshot preset belum tersedia di cache. Buka dulu tab Screener Matrix "
+                        "pada preset yang diinginkan, lalu jalankan Funnel kembali."
+                    ),
+                })
+                return
+
+            from pulse.core.screener_funnel import ScreenerFunnel
+            funnel = ScreenerFunnel()
+            payload = run_async(funnel.run(preset_results=snapshots, gaya=gaya))
+            payload["verified_presets"] = sorted(snapshots.keys())
+            if payload.get("success"):
+                ChartServerHandler._funnel_cache[cache_key] = (now, payload)
+            self._send_json(payload)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"success": False, "error": str(e)}, 500)
+
+
+    _scalper_radar_cache = {}
+    _funnel_cache = {}
+    # Keanggotaan universe saja. Angka analisa (phase/cr3/action/notch) TIDAK
+    # boleh di-hardcode: semua berasal dari orchestrator/cache (one-calculate-
+    # consume-all). Bila data belum ada, UI menampilkan tanda strip.
     UNIVERSE_PRESETS = {
         "watchlist": [
-            {"code": "BBCA", "name": "Bank Central Asia", "base_phase": "Distribution", "base_cr3": 58.3, "base_action": "AVOID", "type": "avoid"},
-            {"code": "BMRI", "name": "Bank Mandiri", "base_phase": "Markup", "base_cr3": 72.0, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "BBRI", "name": "Bank Rakyat Indonesia", "base_phase": "Accumulation", "base_cr3": 64.5, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "TLKM", "name": "Telkom Indonesia", "base_phase": "Distribution", "base_cr3": 60.2, "base_action": "WATCH", "type": "watch"},
-            {"code": "ASII", "name": "Astra International", "base_phase": "Accumulation", "base_cr3": 55.0, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "BBNI", "name": "Bank Negara Indonesia", "base_phase": "Markup", "base_cr3": 68.0, "base_action": "STRONG BUY", "type": "buy"},
-            {"code": "ADRO", "name": "Adaro Energy", "base_phase": "Distribution", "base_cr3": 48.0, "base_action": "AVOID", "type": "avoid"},
-            {"code": "UNTR", "name": "United Tractors", "base_phase": "Distribution", "base_cr3": 51.2, "base_action": "WATCH", "type": "watch"},
+            {"code": "BBCA", "name": "Bank Central Asia"},
+            {"code": "BMRI", "name": "Bank Mandiri"},
+            {"code": "BBRI", "name": "Bank Rakyat Indonesia"},
+            {"code": "TLKM", "name": "Telkom Indonesia"},
+            {"code": "ASII", "name": "Astra International"},
+            {"code": "BBNI", "name": "Bank Negara Indonesia"},
+            {"code": "ADRO", "name": "Adaro Energy"},
+            {"code": "UNTR", "name": "United Tractors"},
         ],
         "banking": [
-            {"code": "BBCA", "name": "Bank Central Asia", "base_phase": "Distribution", "base_cr3": 58.3, "base_action": "AVOID", "type": "avoid"},
-            {"code": "BMRI", "name": "Bank Mandiri", "base_phase": "Markup", "base_cr3": 72.0, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "BBRI", "name": "Bank Rakyat Indonesia", "base_phase": "Accumulation", "base_cr3": 64.5, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "BBNI", "name": "Bank Negara Indonesia", "base_phase": "Markup", "base_cr3": 68.0, "base_action": "STRONG BUY", "type": "buy"},
-            {"code": "BRIS", "name": "Bank Syariah Indonesia", "base_phase": "Accumulation", "base_cr3": 61.4, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "BBTN", "name": "Bank Tabungan Negara", "base_phase": "Distribution", "base_cr3": 45.2, "base_action": "WATCH", "type": "watch"},
-            {"code": "BDMN", "name": "Bank Danamon", "base_phase": "Accumulation", "base_cr3": 53.0, "base_action": "WATCH", "type": "watch"},
-            {"code": "ARTO", "name": "Bank Jago", "base_phase": "Markup", "base_cr3": 57.8, "base_action": "SPEC BUY", "type": "buy"},
+            {"code": "BBCA", "name": "Bank Central Asia"},
+            {"code": "BMRI", "name": "Bank Mandiri"},
+            {"code": "BBRI", "name": "Bank Rakyat Indonesia"},
+            {"code": "BBNI", "name": "Bank Negara Indonesia"},
+            {"code": "BRIS", "name": "Bank Syariah Indonesia"},
+            {"code": "BBTN", "name": "Bank Tabungan Negara"},
+            {"code": "BDMN", "name": "Bank Danamon"},
+            {"code": "ARTO", "name": "Bank Jago"},
         ],
         "miners": [
-            {"code": "ADRO", "name": "Adaro Energy", "base_phase": "Distribution", "base_cr3": 48.0, "base_action": "AVOID", "type": "avoid"},
-            {"code": "PTBA", "name": "Bukit Asam", "base_phase": "Distribution", "base_cr3": 49.5, "base_action": "WATCH", "type": "watch"},
-            {"code": "ITMG", "name": "Indo Tambangraya", "base_phase": "Distribution", "base_cr3": 52.1, "base_action": "AVOID", "type": "avoid"},
-            {"code": "MEDC", "name": "Medco Energi", "base_phase": "Markup", "base_cr3": 64.2, "base_action": "STRONG BUY", "type": "buy"},
-            {"code": "PGAS", "name": "Perusahaan Gas Negara", "base_phase": "Accumulation", "base_cr3": 58.0, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "ANTM", "name": "Aneka Tambang", "base_phase": "Markup", "base_cr3": 66.8, "base_action": "STRONG BUY", "type": "buy"},
-            {"code": "INCO", "name": "Vale Indonesia", "base_phase": "Accumulation", "base_cr3": 56.4, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "HRUM", "name": "Harum Energy", "base_phase": "Distribution", "base_cr3": 44.0, "base_action": "AVOID", "type": "avoid"},
+            {"code": "ADRO", "name": "Adaro Energy"},
+            {"code": "PTBA", "name": "Bukit Asam"},
+            {"code": "ITMG", "name": "Indo Tambangraya"},
+            {"code": "MEDC", "name": "Medco Energi"},
+            {"code": "PGAS", "name": "Perusahaan Gas Negara"},
+            {"code": "ANTM", "name": "Aneka Tambang"},
+            {"code": "INCO", "name": "Vale Indonesia"},
+            {"code": "HRUM", "name": "Harum Energy"},
         ],
         "sleeper": [
-            {"code": "MAPI", "name": "Mitra Adiperkasa", "base_phase": "Accumulation", "base_cr3": 67.2, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "ACES", "name": "Aspirasi Hidup", "base_phase": "Accumulation", "base_cr3": 62.5, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "ERAA", "name": "Erajaya Swasembada", "base_phase": "Markup", "base_cr3": 59.0, "base_action": "SPEC BUY", "type": "buy"},
-            {"code": "AMRT", "name": "Sumber Alfaria Trijaya", "base_phase": "Accumulation", "base_cr3": 70.1, "base_action": "STRONG BUY", "type": "buy"},
-            {"code": "MYOR", "name": "Mayora Indah", "base_phase": "Accumulation", "base_cr3": 58.4, "base_action": "ACCUM BUY", "type": "buy"},
-            {"code": "ICBP", "name": "Indofood CBP", "base_phase": "Markup", "base_cr3": 65.0, "base_action": "STRONG BUY", "type": "buy"},
-            {"code": "KLBF", "name": "Kalbe Farma", "base_phase": "Distribution", "base_cr3": 47.3, "base_action": "WATCH", "type": "watch"},
-            {"code": "CPIN", "name": "Charoen Pokphand", "base_phase": "Accumulation", "base_cr3": 54.8, "base_action": "WATCH", "type": "watch"},
+            {"code": "MAPI", "name": "Mitra Adiperkasa"},
+            {"code": "ACES", "name": "Aspirasi Hidup"},
+            {"code": "ERAA", "name": "Erajaya Swasembada"},
+            {"code": "AMRT", "name": "Sumber Alfaria Trijaya"},
+            {"code": "MYOR", "name": "Mayora Indah"},
+            {"code": "ICBP", "name": "Indofood CBP"},
+            {"code": "KLBF", "name": "Kalbe Farma"},
+            {"code": "CPIN", "name": "Charoen Pokphand"},
         ],
         "pullback": [
-            {"code": "BMRI", "name": "Bank Mandiri", "base_phase": "Markup", "base_cr3": 72.0, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "BBRI", "name": "Bank Rakyat Indonesia", "base_phase": "Accumulation", "base_cr3": 64.5, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "ASII", "name": "Astra International", "base_phase": "Accumulation", "base_cr3": 55.0, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "BRIS", "name": "Bank Syariah Indonesia", "base_phase": "Accumulation", "base_cr3": 61.4, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "MEDC", "name": "Medco Energi", "base_phase": "Markup", "base_cr3": 64.2, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "AMRT", "name": "Sumber Alfaria Trijaya", "base_phase": "Accumulation", "base_cr3": 70.1, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "ICBP", "name": "Indofood CBP", "base_phase": "Markup", "base_cr3": 65.0, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "ANTM", "name": "Aneka Tambang", "base_phase": "Markup", "base_cr3": 66.8, "base_action": "PULLBACK BUY", "type": "buy"},
-            {"code": "TLKM", "name": "Telkom Indonesia", "base_phase": "Distribution", "base_cr3": 60.2, "base_action": "WAIT REBOUND", "type": "watch"},
+            {"code": "BMRI", "name": "Bank Mandiri"},
+            {"code": "BBRI", "name": "Bank Rakyat Indonesia"},
+            {"code": "ASII", "name": "Astra International"},
+            {"code": "BRIS", "name": "Bank Syariah Indonesia"},
+            {"code": "MEDC", "name": "Medco Energi"},
+            {"code": "AMRT", "name": "Sumber Alfaria Trijaya"},
+            {"code": "ICBP", "name": "Indofood CBP"},
+            {"code": "ANTM", "name": "Aneka Tambang"},
+            {"code": "TLKM", "name": "Telkom Indonesia"},
         ],
         "whale": [
-            {"code": "BRMS", "name": "Bumi Resources Minerals", "base_phase": "Foreign Whale Accum", "base_cr3": 91.8, "base_action": "WHALE ACCUM", "type": "buy", "notch": "gold"},
-            {"code": "BBCA", "name": "Bank Central Asia", "base_phase": "Mega Whale Accum", "base_cr3": 78.5, "base_action": "WHALE ACCUM", "type": "buy", "notch": "gold"},
-            {"code": "BMRI", "name": "Bank Mandiri", "base_phase": "Institusi Accum", "base_cr3": 72.0, "base_action": "WHALE ACCUM", "type": "buy", "notch": "gold"},
-            {"code": "BBRI", "name": "Bank Rakyat Indonesia", "base_phase": "Foreign Absorption", "base_cr3": 68.5, "base_action": "WHALE ACCUM", "type": "buy", "notch": "green"},
-            {"code": "BBNI", "name": "Bank Negara Indonesia", "base_phase": "Institusi Inflow", "base_cr3": 71.2, "base_action": "WHALE ACCUM", "type": "buy", "notch": "green"},
-            {"code": "AMMN", "name": "Amman Mineral", "base_phase": "Mega Whale Play", "base_cr3": 82.0, "base_action": "WHALE ACCUM", "type": "buy", "notch": "gold"},
-            {"code": "ANTM", "name": "Aneka Tambang", "base_phase": "Foreign Mega Inflow", "base_cr3": 74.5, "base_action": "WHALE ACCUM", "type": "buy", "notch": "gold"},
-            {"code": "ASII", "name": "Astra International", "base_phase": "Whale Accumulation", "base_cr3": 65.0, "base_action": "ACCUM BUY", "type": "buy", "notch": "green"},
-            {"code": "MEDC", "name": "Medco Energi", "base_phase": "Operator Syndicate", "base_cr3": 69.0, "base_action": "SYNDICATE BUY", "type": "buy", "notch": "green"},
-            {"code": "PGAS", "name": "Perusahaan Gas Negara", "base_phase": "Institutional Accum", "base_cr3": 63.4, "base_action": "ACCUM BUY", "type": "buy", "notch": "green"},
-            {"code": "INCO", "name": "Vale Indonesia", "base_phase": "Foreign Whale Inflow", "base_cr3": 66.0, "base_action": "WHALE ACCUM", "type": "buy", "notch": "gold"},
-            {"code": "BREN", "name": "Barito Renewables", "base_phase": "Syndicate Play", "base_cr3": 79.0, "base_action": "WHALE ACCUM", "type": "buy", "notch": "gold"},
-            {"code": "PANI", "name": "Pantai Indah Kapuk Dua", "base_phase": "Operator Syndicate", "base_cr3": 75.0, "base_action": "SYNDICATE BUY", "type": "buy", "notch": "green"},
-            {"code": "TLKM", "name": "Telkom Indonesia", "base_phase": "Foreign Distribution", "base_cr3": 60.2, "base_action": "WHALE EXIT", "type": "avoid"},
-            {"code": "ADRO", "name": "Adaro Energy", "base_phase": "Whale Profit Taking", "base_cr3": 54.0, "base_action": "WATCH", "type": "watch"},
+            {"code": "BRMS", "name": "Bumi Resources Minerals"},
+            {"code": "BBCA", "name": "Bank Central Asia"},
+            {"code": "BMRI", "name": "Bank Mandiri"},
+            {"code": "BBRI", "name": "Bank Rakyat Indonesia"},
+            {"code": "BBNI", "name": "Bank Negara Indonesia"},
+            {"code": "AMMN", "name": "Amman Mineral"},
+            {"code": "ANTM", "name": "Aneka Tambang"},
+            {"code": "ASII", "name": "Astra International"},
+            {"code": "MEDC", "name": "Medco Energi"},
+            {"code": "PGAS", "name": "Perusahaan Gas Negara"},
+            {"code": "INCO", "name": "Vale Indonesia"},
+            {"code": "BREN", "name": "Barito Renewables"},
+            {"code": "PANI", "name": "Pantai Indah Kapuk Dua"},
+            {"code": "TLKM", "name": "Telkom Indonesia"},
+            {"code": "ADRO", "name": "Adaro Energy"},
         ],
         "open_low": [
-            {"code": "AMMN", "name": "Amman Mineral", "base_phase": "Open=Low Scalp", "base_cr3": 75.0, "base_action": "OPEN=LOW BUY", "type": "buy", "notch": "gold"},
-            {"code": "ULTJ", "name": "Ultrajaya Milk", "base_phase": "Open=Low Scalp", "base_cr3": 70.0, "base_action": "OPEN=LOW BUY", "type": "buy", "notch": "gold"},
-            {"code": "MPIX", "name": "Mitra Pedagang", "base_phase": "Open=Low Scalp", "base_cr3": 68.0, "base_action": "OPEN=LOW BUY", "type": "buy", "notch": "gold"},
-            {"code": "SEMA", "name": "Semacom Integrated", "base_phase": "Open=Low Scalp", "base_cr3": 65.0, "base_action": "OPEN=LOW BUY", "type": "buy", "notch": "gold"},
+            {"code": "AMMN", "name": "Amman Mineral"},
+            {"code": "ULTJ", "name": "Ultrajaya Milk"},
+            {"code": "MPIX", "name": "Mitra Pedagang"},
+            {"code": "SEMA", "name": "Semacom Integrated"},
         ],
     }
 
-    def _handle_api_screener_matrix(self, parsed_url) -> None:
-        """Provide dynamic screener matrix table with universe presets, healthy pullback engine, and single source of truth."""
+    def _compute_screener_preset_results(self, preset: str) -> List[Dict[str, Any]]:
+        """Compute live screener matrix table for any preset with single source of truth."""
         import yfinance as yf
-        import time
         import asyncio
-
-        query_params = urllib.parse.parse_qs(parsed_url.query)
-        preset = query_params.get("preset", ["watchlist"])[0].lower()
-        force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
-
         from datetime import datetime, timezone, timedelta
+
         wib = timezone(timedelta(hours=7))
         now_wib = datetime.now(wib)
-        min_val_open_low = 1_000_000_000 if now_wib.hour < 10 else 2_000_000_000
+        hour = now_wib.hour
+        minute = now_wib.minute
+        is_weekday = now_wib.weekday() < 5
 
-        valid_presets = list(self.UNIVERSE_PRESETS.keys()) + ["scalper", "open_low"]
-        if preset not in valid_presets:
-            preset = "watchlist"
+        # Dynamic Time-Decayed Turnover Threshold
+        # Menyesuaikan jam perdagangan aktif IDX: Sesi 1 (09:00 - 12:00/11:30), Sesi 2 (13:30 - 15:50)
+        is_morning_early = is_weekday and (hour == 9 and minute < 30)
+        is_morning_mid = is_weekday and ((hour == 9 and minute >= 30) or (hour == 10 and minute < 15))
+        is_morning_late = is_weekday and ((hour == 10 and minute >= 15) or (hour == 11 and minute < 30))
 
-        now = time.time()
-        cached = ChartServerHandler._screener_preset_cache.get(preset)
-        if not force_refresh and cached and (now - cached[0] < 10):
-            self._send_json({"success": True, "preset": preset, "results": cached[1], "cached": True})
-            return
+        if is_morning_early:
+            # 09:00 - 09:30 WIB: Pasar baru buka 30 menit awal, flow transaksi segar masih ratusan juta
+            min_val_open_low = 600_000_000
+            min_val_confluence = 800_000_000
+            min_val_whale = 1_000_000_000
+            scan_min_val = 600_000_000 if preset == "open_low" else (800_000_000 if preset in ["whale", "confluence"] else 700_000_000)
+        elif is_morning_mid:
+            # 09:30 - 10:15 WIB: Flow transaksi pasar mulai terbentuk
+            min_val_open_low = 1_200_000_000
+            min_val_confluence = 1_500_000_000
+            min_val_whale = 1_800_000_000
+            scan_min_val = 1_200_000_000 if preset == "open_low" else (1_600_000_000 if preset in ["whale", "confluence"] else 1_400_000_000)
+        elif is_morning_late:
+            # 10:15 - 11:30 WIB: Transaksi menuju penutupan sesi 1
+            min_val_open_low = 1_800_000_000
+            min_val_confluence = 2_200_000_000
+            min_val_whale = 2_500_000_000
+            scan_min_val = 1_800_000_000 if preset == "open_low" else (2_300_000_000 if preset in ["whale", "confluence"] else 2_000_000_000)
+        else:
+            # Siang / Sesi 2 / Luar jam bursa (EOD snapshot)
+            min_val_open_low = 2_000_000_000
+            min_val_confluence = 2_500_000_000
+            min_val_whale = 3_000_000_000
+            scan_min_val = 2_000_000_000 if preset == "open_low" else (3_000_000_000 if preset in ["whale", "confluence"] else 2_500_000_000)
 
         try:
             results = []
 
-            # Dynamic 200 Top Active Liquid Universe Scanner
-            if preset in ["pullback", "sleeper", "scalper", "open_low"]:
+            # Dynamic 200 Top Active Liquid Universe Scanner (Pullback, Whale, Scalper, Sleeper, Open=Low, Confluence)
+            if preset in ["pullback", "sleeper", "scalper", "open_low", "whale", "confluence"]:
                 from pulse.core.data.market_scanner import MarketUniverseScanner
-                scan_min_val = min_val_open_low if preset == "open_low" else 2_500_000_000
-                active_stocks = asyncio.run(MarketUniverseScanner.fetch_top_active_liquid_universe(
+                active_stocks = run_async(MarketUniverseScanner.fetch_top_active_liquid_universe(
                     limit=200, min_value=scan_min_val, min_price=55.0
                 ))
 
@@ -510,6 +934,14 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     if price <= 0:
                         continue
 
+                    # P0 guardrail universal: dilarang chase saham yang sudah lari / mendekati ARA-ARB
+                    if change_pct >= 15.0 or change_pct <= -7.0:
+                        continue
+                    # P0 guardrail universal: 1 tick BEI tidak boleh > 1% harga
+                    tick_size = 1.0 if price < 200 else (2.0 if price < 500 else (5.0 if price < 2000 else (10.0 if price < 5000 else 25.0)))
+                    if (tick_size / price * 100.0) > 1.0:
+                        continue
+
                     # Single Source of Truth overlay if live orchestrated ticker exists
                     orch_quality = None
                     orch_phase = None
@@ -525,31 +957,34 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
                     if preset == "pullback":
                         # Guardrail 1: Unified Trend (Wajib MA21 > MA50 & Harga >= MA50 * 0.985)
-                        # Menghapus blokir kaku SMA200 untuk situasi makro IHSG saat ini
                         is_deadcross = (ema21 is not None and sma50 is not None and ema21 <= sma50)
                         is_breakdown_ma50 = (sma50 is not None and price < sma50 * 0.985)
                         if is_deadcross or is_breakdown_ma50 or (orch_quality in ["AVOID", "HIGH_RISK"]):
                             continue  # SKIP AVOID, DEADCROSS & BREAKDOWN
 
+                        # Guardrail 2: Eliminasi Koreksi Dump / Breakdown Tajam
+                        # Dilarang memasukkan saham yang sedang anjlok merah tebal ke Pullback Sehat
+                        if (rel_vol >= 1.25 and change_pct < -1.0) or change_pct < -2.2:
+                            continue
+
+                        tot_rng = max(1.0, (high or price) - (low or price))
+                        lower_wick = max(0.0, min(open_p or price, price) - (low or price))
+                        upper_wick = max(0.0, (high or price) - max(open_p or price, price))
+                        body_sz = abs(price - (open_p or price))
+
                         # Deteksi Gap Down Reversal (Gold Setup):
-                        # The Opening Drop: Asset opens lower than previous close or low, creating visible price gap
+                        # Syarat mutlak pembalikan arah murni:
+                        # 1. Terjadi gap down open di bawah close kemarin
+                        # 2. Rebound terkonfirmasi (candle hijau intraday: price >= open ATAU change_pct >= -0.2%)
+                        # 3. Harga bertahan di area atas rentang harian (price >= low + 0.60 * tot_rng)
                         is_gap_down = (
                             (prev_low is not None and prev_low > 0 and open_p < prev_low) or
                             (prev_close is not None and prev_close > 0 and open_p < prev_close)
                         )
+                        is_reversal_candle = (price >= (open_p or price)) or (change_pct >= -0.2)
 
-                        lower_wick = max(0.0, min(open_p or price, price) - (low or price))
-                        upper_wick = max(0.0, (high or price) - max(open_p or price, price))
-                        body_sz = abs(price - (open_p or price))
-                        tot_rng = max(1.0, (high or price) - (low or price))
-
-                        # Dragonfly Doji (Murni Huruf "T"):
-                        # 1. Bentuk menyerupai huruf T: letak badan berada di 15% paling atas
-                        # 2. Harga open, close, dan high berada pada level yang sama atau sangat dekat
-                        # 3. Badan (body) sangat tipis atau tidak ada (<= 10% range)
-                        # 4. Ekor bawah (lower shadow) sangat panjang (>= 55% range)
-                        # 5. Tanpa ekor atas (upper shadow <= 10% range toleransi tick)
                         is_dragonfly = (
+                            is_reversal_candle and
                             (tot_rng > 0) and
                             (upper_wick / tot_rng <= 0.10) and
                             (body_sz / tot_rng <= 0.10) and
@@ -557,11 +992,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             (((high or price) - min(open_p or price, price)) / tot_rng <= 0.15)
                         )
 
-                        # Bullish Hammer Reversal (Alternatif T-Shape dengan Smart Body):
                         is_hammer = (
+                            is_reversal_candle and
                             (lower_wick >= 1.4 * body_sz) and
                             (lower_wick / tot_rng >= 0.50) and
-                            (((price - (low or price)) / tot_rng) >= 0.55) and
+                            (((price - (low or price)) / tot_rng) >= 0.60) and
                             (upper_wick / tot_rng <= 0.18)
                         )
                         is_gold = is_gap_down and (is_dragonfly or is_hammer)
@@ -570,40 +1005,31 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         is_ma21_wick_reclaim = (low is not None and ema21 is not None and low <= ema21 * 1.008 and price > ema21)
                         is_at_ma21 = (ema21 is not None and abs(price - ema21) / ema21 <= 0.015)
 
-                        # Guardrail 2: Area Retest Support (Rentang wajar dekat MA21/MA50)
+                        # Area Retest Support (Rentang wajar dekat MA21/MA50)
                         in_pullback_zone = (
                             is_gold or
                             is_ma21_wick_reclaim or
                             is_hammer or
                             is_at_ma21 or
-                            (ema21 is not None and (price >= ema21 * 0.96 and price <= ema21 * 1.08)) or
+                            (ema21 is not None and (price >= ema21 * 0.97 and price <= ema21 * 1.06)) or
                             (sma50 is not None and price >= sma50 * 0.985)
                         )
                         if not in_pullback_zone:
                             continue  # SKIP jika sudah overbought / kejauhan
 
-                        # Guardrail 3: Eliminasi Koreksi Dump Bervolume Besar (kecuali reversal gold setup)
-                        if rel_vol >= 1.5 and change_pct < -2.0 and not is_gold:
-                            continue  # SKIP heavy dump
-
-                        # Evaluasi Pantulan: 1-Candle New High Confirmation atau Reclaim / Hammer
+                        # Evaluasi Pantulan: 1-Candle New High Confirmation atau Rebound
                         has_new_high = (high is not None and prev_high is not None and high > prev_high)
                         is_rebound = (open_p is not None and price >= open_p) or (change_pct >= 0)
 
-                        # HIERARKI PRIORITAS USER:
-                        # 0. Gold: Gap down reversal to Dragonfly Doji (T-Shape) atau Bullish Hammer
-                        # 1. Hijau: Reclaim MA21 post-wick sweep / Bullish Hammer di support
-                        # 2. Biru: Standar Pullback Sehat Terkonfirmasi (New high & Rebound)
-                        # 3. Putih: Saham yang perlu konfirmasi (Pantau Konfirmasi Retest MA21)
                         if is_gold:
                             if is_dragonfly:
                                 act = "GOLD DRAGONFLY"
                                 phase = orch_phase or "Dragonfly Reversal"
-                                sort_prio = 0.0  # Puncak Tertinggi Hierarki
+                                sort_prio = 0.0
                             else:
                                 act = "GOLD HAMMER"
                                 phase = orch_phase or "Gap Down Reversal"
-                                sort_prio = 0.5  # Gold Tier Hammer
+                                sort_prio = 0.5
 
                             act_type = "gold"
                             notch = "gold"
@@ -632,12 +1058,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             phase = orch_phase or "Retest MA21"
                             sort_prio = 3.0
 
-                        cr3 = orch_cr3 or min(88.0, max(50.0, round(55.0 + (rel_vol * 8.0), 1)))
-                        if is_gold:
-                            base_gold_cr3 = 92.0 if is_dragonfly else 86.0
-                            if rel_vol >= 1.0:
-                                base_gold_cr3 += 4.0  # Volume Confirmation Bonus
-                            cr3 = max(cr3, base_gold_cr3)
+                        # P0: CR3 hanya dari data broker terverifikasi (orchestrator), tanpa formula karangan
+                        cr3 = orch_cr3
 
                         results.append({
                             "ticker": code,
@@ -645,6 +1067,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             "price": price,
                             "change_pct": round(change_pct, 2),
                             "phase": phase,
+                            "high": high,
+                            "low": low,
+                            "rel_vol": rel_vol,
                             "cr3": cr3,
                             "action": act,
                             "action_type": act_type,
@@ -652,6 +1077,78 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             "val": val,
                             "_sort": sort_prio
                         })
+
+                    elif preset == "whale":
+                        # Whale Detector: Luaskan universe ke 200 emiten aktif, saring Top 10 terbaik dengan potensi kenaikan paling valid
+                        is_liquid = (val >= min_val_whale)
+                        is_trend_safe = (sma50 is None or price >= sma50 * 0.96) and (ema21 is None or price >= ema21 * 0.96)
+                        not_dumping = (change_pct >= -1.5)
+
+                        tot_rng = max(1.0, (high or price) - (low or price))
+                        buyer_absorbed = ((price - (low or price)) / tot_rng >= 0.35)
+
+                        if is_liquid and is_trend_safe and not_dumping and buyer_absorbed and (rel_vol >= 1.05 or val >= min_val_whale * 2.5):
+                            # Hitung Whale Conviction Score secara adaptif terhadap waktu bursa
+                            val_score = min(40.0, (val / max(1.0, min_val_whale * 3.0)) * 15.0)
+                            rvol_score = min(30.0, (rel_vol - 1.0) * 20.0) if rel_vol >= 1.0 else 0.0
+                            candle_score = 15.0 if (open_p and price >= open_p) else (5.0 if change_pct >= 0 else 0.0)
+                            trend_score = 15.0 if (ema21 and price >= ema21) else 5.0
+
+                            whale_score = round(val_score + rvol_score + candle_score + trend_score, 1)
+
+                            # Dynamic CR3 estimation
+                            cr3 = orch_cr3
+
+                            # Single source of truth override from in-memory RAM cache if available
+                            whale_label = None
+                            if hasattr(sys, "_pulse_bm_ram_cache"):
+                                for k, (c_date, c_res) in sys._pulse_bm_ram_cache.items():
+                                    if k.startswith(f"{code}_") and c_res:
+                                        w = getattr(c_res, "whale", None)
+                                        if w:
+                                            p_str = str(getattr(w, "persona", ""))
+                                            if getattr(w, "score", 0) >= 75:
+                                                whale_label = "Foreign Mega Whale" if "Foreign" in p_str else "Mega Whale Accum"
+                                            elif getattr(w, "score", 0) >= 55:
+                                                whale_label = "Active Whale Inflow"
+                                        break
+
+                            if whale_score >= 60 or (val >= 50_000_000_000 and change_pct >= 0):
+                                phase = whale_label or (orch_phase or "Mega Whale Accum")
+                                act = "WHALE ACCUM"
+                                act_type = "gold"
+                                notch = "gold"
+                                sort_prio = 0
+                            elif whale_score >= 42:
+                                phase = whale_label or (orch_phase or "Active Whale Inflow")
+                                act = "ACCUM BUY"
+                                act_type = "buy"
+                                notch = "green"
+                                sort_prio = 1
+                            else:
+                                phase = whale_label or (orch_phase or "Whale Absorption")
+                                act = "BUY ON RETEST"
+                                act_type = "buy"
+                                notch = "blue"
+                                sort_prio = 2
+
+                            results.append({
+                                "ticker": code,
+                                "name": name,
+                                "price": price,
+                                "change_pct": round(change_pct, 2),
+                                "phase": phase,
+                                "high": high,
+                                "low": low,
+                                "rel_vol": rel_vol,
+                                "cr3": cr3,
+                                "action": act,
+                                "action_type": act_type,
+                                "notch": notch,
+                                "val": val,
+                                "_score": whale_score,
+                                "_sort": sort_prio
+                            })
 
                     elif preset == "open_low":
                         # Screener Open = Low:
@@ -666,13 +1163,16 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         is_valid_value = (val >= min_val_open_low)
 
                         if is_open_equal_low and is_gain_in_range and is_valid_value:
-                            cr3 = orch_cr3 or min(92.0, max(60.0, round(62.0 + (rel_vol * 7.0), 1)))
+                            cr3 = orch_cr3
                             results.append({
                                 "ticker": code,
                                 "name": name,
                                 "price": price,
                                 "change_pct": round(change_pct, 2),
                                 "phase": orch_phase or "Open=Low Scalp",
+                                "high": high,
+                                "low": low,
+                                "rel_vol": rel_vol,
                                 "cr3": cr3,
                                 "action": "OPEN=LOW BUY",
                                 "action_type": "buy",
@@ -688,13 +1188,16 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         is_accum_vol = (0.75 <= rel_vol <= 2.2)
 
                         if is_uptrend and is_calm and is_accum_vol:
-                            cr3 = orch_cr3 or min(90.0, max(58.0, round(60.0 + (rel_vol * 10.0), 1)))
+                            cr3 = orch_cr3
                             results.append({
                                 "ticker": code,
                                 "name": name,
                                 "price": price,
                                 "change_pct": round(change_pct, 2),
                                 "phase": orch_phase or "Accumulation",
+                                "high": high,
+                                "low": low,
+                                "rel_vol": rel_vol,
                                 "cr3": cr3,
                                 "action": "ACCUM BUY",
                                 "action_type": "buy",
@@ -705,14 +1208,22 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
                     elif preset == "scalper":
                         # Scalper Momentum: Volume spike > 1.4x, change positif > 1.5%, new high
+                        # Diskualifikasi Big Cap Lambat dari screener scalper momentum jika pergerakan kaku
+                        from pulse.core.analysis.scalper_radar import SLUGGISH_BIG_CAPS
+                        if code in SLUGGISH_BIG_CAPS and change_pct < 3.0:
+                            continue
+
                         has_new_high = (high is not None and prev_high is not None and high > prev_high)
                         if rel_vol >= 1.4 and change_pct >= 1.5 and has_new_high:
-                            cr3 = orch_cr3 or min(92.0, max(62.0, round(65.0 + (rel_vol * 6.0), 1)))
+                            cr3 = orch_cr3
                             results.append({
                                 "ticker": code,
                                 "name": name,
                                 "price": price,
                                 "change_pct": round(change_pct, 2),
+                                "high": high,
+                                "low": low,
+                                "rel_vol": rel_vol,
                                 "phase": orch_phase or "Markup Spike",
                                 "cr3": cr3,
                                 "action": "STRONG BUY",
@@ -722,21 +1233,89 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 "_sort": 1
                             })
 
+                    elif preset == "confluence":
+                        # Triple Confluence: Irisan emas dari 3 pilar:
+                        # 1. Pilar Whale (Big Flow): Transaksi likuid (val >= 2.5 Miliar), buyer absorbed, not dumping
+                        # 2. Pilar Momentum: Volume spike (rel_vol >= 1.25x), change positif (change_pct >= 1.2%), dan ekspansi spread/new high
+                        # 3. Pilar Trend (Structure): Bullish structure (price >= sma50 * 0.97 and price >= ema21 * 0.97)
+                        from pulse.core.analysis.scalper_radar import SLUGGISH_BIG_CAPS
+
+                        # Diskualifikasi Big Cap defensif kaku jika volatilitasnya di bawah 3.5%
+                        if code in SLUGGISH_BIG_CAPS and change_pct < 3.5:
+                            continue
+
+                        # 1. Cek Pilar Trend
+                        is_trend_safe = (sma50 is None or price >= sma50 * 0.97) and (ema21 is None or price >= ema21 * 0.97)
+                        is_not_breakdown = (sma50 is None or ema21 is None or ema21 >= sma50 * 0.98)
+                        pass_trend = is_trend_safe and is_not_breakdown
+
+                        # 2. Cek Pilar Whale (Big Flow - Adaptif Jam Bursa)
+                        tot_rng = max(1.0, (high or price) - (low or price))
+                        buyer_absorbed = ((price - (low or price)) / tot_rng >= 0.35)
+                        is_liquid = (val >= min_val_confluence)
+                        not_dumping = (change_pct >= -1.0)
+                        pass_whale = is_liquid and buyer_absorbed and not_dumping and (val >= min_val_confluence * 1.5 or rel_vol >= 1.15)
+
+                        # 3. Cek Pilar Momentum (Spike)
+                        has_spike = (rel_vol >= 1.25)
+                        has_gain = (change_pct >= 1.2)
+                        has_room = (high is not None and prev_high is not None and high >= prev_high * 0.99)
+                        pass_momentum = has_spike and has_gain and has_room
+
+                        if pass_trend and pass_whale and pass_momentum:
+                            flow_pts = min(35.0, (val / max(1.0, min_val_confluence * 3.0)) * 12.0 + 12.0)
+                            vol_pts = min(35.0, (rel_vol - 1.0) * 12.0 + 15.0)
+                            trend_pts = 30.0 if (ema21 and price >= ema21 and sma50 and price >= sma50) else 20.0
+                            conf_score = round(flow_pts + vol_pts + trend_pts, 1)
+
+                            cr3 = orch_cr3
+
+                            results.append({
+                                "ticker": code,
+                                "name": name,
+                                "price": price,
+                                "change_pct": round(change_pct, 2),
+                                "high": high,
+                                "low": low,
+                                "rel_vol": rel_vol,
+                                "phase": orch_phase or "Triple Confluence",
+                                "cr3": cr3,
+                                "action": "TRIPLE BUY",
+                                "action_type": "gold",
+                                "notch": "gold",
+                                "val": val,
+                                "_score": conf_score,
+                                "_sort": 0
+                            })
+
                 if preset == "pullback":
                     results.sort(key=lambda x: (x["_sort"], -x["val"]))
+                elif preset == "whale":
+                    # Urutkan berdasarkan sort priority (gold tier duluan) dan skor whale conviction
+                    results.sort(key=lambda x: (x["_sort"], -x.get("_score", 0), -x["val"]))
+                    # STRICT TOP 10 EMITEN TERBAIK DENGAN POTENSI KENAIKAN PALING VALID
+                    results = results[:10]
+                elif preset == "scalper":
+                    # Urutkan saham scalper momentum berdasarkan lonjakan volume (rel_vol) dan kenaikan harga
+                    results.sort(key=lambda x: (-x.get("rel_vol", 1.0), -x.get("change_pct", 0.0)))
+                elif preset == "confluence":
+                    # Urutkan berdasarkan Confluence Score tertinggi, lalu rel_vol dan nilai transaksi
+                    results.sort(key=lambda x: (-x.get("_score", 0), -x.get("rel_vol", 1.0), -x["val"]))
                 else:
                     results.sort(key=lambda x: -x["val"])
 
                 for r in results:
                     r.pop("_sort", None)
+                    r.pop("_score", None)
                     r.pop("val", None)
 
             else:
                 # Sector & Watchlist presets (Watchlist, Banking, Miners) - Real-time via TradingView Scanner
                 from pulse.core.data.market_scanner import MarketUniverseScanner
-                tickers_map = self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"])
+                suspended_tickers = run_async(MarketUniverseScanner.get_idx_suspended_tickers())
+                tickers_map = [t for t in self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"]) if t["code"] not in suspended_tickers]
                 codes = [t["code"] for t in tickers_map]
-                tv_data = asyncio.run(MarketUniverseScanner.fetch_stocks_by_codes(codes))
+                tv_data = run_async(MarketUniverseScanner.fetch_stocks_by_codes(codes))
                 tv_map = {item["code"]: item for item in tv_data}
 
                 for item in tickers_map:
@@ -753,11 +1332,12 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         price = orch_data.get("stock", {}).get("close", 0)
                         change_pct = orch_data.get("stock", {}).get("change_pct", 0.0)
 
-                    phase = item["base_phase"]
-                    cr3 = item["base_cr3"]
-                    act = item["base_action"]
-                    act_type = item["type"]
-                    notch = item.get("notch", "")
+                    # Tanpa analisa tersimpan, tampilkan kosong (bukan angka karangan).
+                    phase = "—"
+                    cr3 = None
+                    act = None
+                    act_type = "unknown"
+                    notch = ""
 
                     if code in ChartServerHandler._orchestrated_cache:
                         _, orch_data = ChartServerHandler._orchestrated_cache[code]
@@ -793,13 +1373,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 if getattr(c_res, "cr3", None):
                                     cr3 = round(float(c_res.cr3), 1)
                                 w = getattr(c_res, "whale", None)
+                                short_warning = None
                                 if w:
-                                    if getattr(w, "short_trading_risk", False):
-                                        phase = "Short Trap (XC/MG)"
-                                        act = "TRAP RISK"
-                                        act_type = "avoid"
-                                        notch = ""
-                                    elif getattr(w, "symmetric_crossing_detected", False):
+                                    short_warning = getattr(w, "short_trading_warning", None)
+                                    if getattr(w, "symmetric_crossing_detected", False):
                                         phase = "Symmetric Crossing"
                                         act = "PINDAH KANTONG"
                                         act_type = "watch"
@@ -815,6 +1392,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                         act = "ACCUM BUY"
                                         act_type = "buy"
                                         notch = "green"
+                                    elif getattr(w, "short_trading_risk", False):
+                                        phase = "Scalper Trap (XC/MG)"
+                                        act = "TRAP RISK"
+                                        act_type = "avoid"
+                                        notch = ""
                                 break
 
                     prio = 0 if notch == "gold" else (1 if notch == "green" else (2 if notch == "white" else 3))
@@ -829,14 +1411,55 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         "action": act,
                         "action_type": act_type,
                         "notch": notch,
+                        "short_warning": short_warning if 'short_warning' in locals() else None,
                         "_sort": prio
                     })
 
                 if preset == "whale":
-                    results.sort(key=lambda x: (x.get("_sort", 0), -x.get("cr3", 0)))
+                    results.sort(key=lambda x: (x.get("_sort", 0), -(x.get("cr3") or 0)))
                 for r in results:
                     r.pop("_sort", None)
 
+            return results
+        except Exception as e:
+            traceback.print_exc()
+            return [
+                {
+                    "ticker": t["code"],
+                    "name": t.get("name", t["code"]),
+                    "price": 0,
+                    "change_pct": 0.0,
+                    "phase": "—",
+                    "cr3": None,
+                    "action": None,
+                    "action_type": "unknown"
+                }
+                for t in self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"])
+            ]
+
+    def _handle_api_screener_matrix(self, parsed_url) -> None:
+        """Provide dynamic screener matrix table with universe presets, healthy pullback engine, and single source of truth."""
+        import time
+
+        query_params = urllib.parse.parse_qs(parsed_url.query)
+        preset = query_params.get("preset", ["watchlist"])[0].lower()
+        force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
+
+        valid_presets = list(self.UNIVERSE_PRESETS.keys()) + ["scalper", "open_low", "confluence"]
+        if preset not in valid_presets:
+            preset = "watchlist"
+
+        if force_refresh:
+            ChartServerHandler._screener_preset_cache.pop(preset, None)
+
+        now = time.time()
+        cached = ChartServerHandler._screener_preset_cache.get(preset)
+        if not force_refresh and cached and (now - cached[0] < 10):
+            self._send_json({"success": True, "preset": preset, "results": cached[1], "cached": True})
+            return
+
+        try:
+            results = self._compute_screener_preset_results(preset)
             ChartServerHandler._screener_preset_cache[preset] = (now, results)
             self._send_json({"success": True, "preset": preset, "results": results})
         except Exception as e:
@@ -847,10 +1470,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "name": t.get("name", t["code"]),
                     "price": 0,
                     "change_pct": 0.0,
-                    "phase": t.get("base_phase", "Accumulation"),
-                    "cr3": t.get("base_cr3", 60.0),
-                    "action": t.get("base_action", "WATCH"),
-                    "action_type": t.get("type", "watch")
+                    "phase": "—",
+                    "cr3": None,
+                    "action": None,
+                    "action_type": "unknown"
                 }
                 for t in self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"])
             ]
@@ -866,7 +1489,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             client = StockbitClient()
             client._load_token()
             token_status = client.get_token_status()
-            
+            lock_status = client.get_lock_status()
+
             # Mask sensitive values
             def mask_token(t: str | None) -> str:
                 if not t:
@@ -896,7 +1520,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "is_valid": token_status.get("is_valid", False),
                     "expires_at": token_status.get("expires_at").isoformat() if token_status.get("expires_at") else None,
                     "hours_remaining": token_status.get("hours_remaining"),
-                    "masked_token": mask_token(stockbit_token)
+                    "masked_token": mask_token(stockbit_token),
+                    "locked": lock_status.get("locked", False),
+                    "lock_reason": lock_status.get("reason"),
+                    "fingerprint": lock_status.get("fingerprint"),
+                    "verified_at": lock_status.get("verified_at"),
                 },
                 "ai": {
                     "provider": provider,
@@ -928,7 +1556,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             payload = json.loads(post_data.decode("utf-8"))
 
             # Extract fields
-            stockbit_token = payload.get("stockbit_token", "").strip()
+            raw_sb_token = payload.get("stockbit_token") or ""
+            stockbit_token = raw_sb_token.strip() if isinstance(raw_sb_token, str) else ""
             deepseek_key = payload.get("deepseek_key", "").strip()
             gemini_key = payload.get("gemini_key", "").strip()
             sumopod_key = payload.get("sumopod_key", "").strip()
@@ -937,29 +1566,22 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
             updates = {}
 
-            # Update Stockbit token if provided and not masked
-            if stockbit_token and "..." not in stockbit_token and stockbit_token != "********":
-                from pulse.core.data.stockbit import StockbitClient
-                stockbit_token = StockbitClient.clean_and_repair_token(stockbit_token)
-                # Validate JWT format
-                if not stockbit_token or not stockbit_token.startswith("eyJ"):
-                    self._send_json({"error": "Invalid Stockbit token format. Must be a JWT starting with 'eyJ'"}, 400)
-                    return
-                updates["STOCKBIT_TOKEN"] = stockbit_token
-                os.environ["STOCKBIT_TOKEN"] = stockbit_token
-                # Also save to secrets.json using StockbitClient
-                try:
-                    client = StockbitClient()
-                    client.set_token(stockbit_token, save=True)
-                    StockbitClient._last_status_code = 200
-                except Exception as e:
-                    print(f"[ChartServer] Warning: Failed to save Stockbit token to secrets.json: {e}")
-
-                # Invalidate in-memory caches
-                if hasattr(sys, "_pulse_bm_ram_cache"):
-                    sys._pulse_bm_ram_cache.clear()
-                if hasattr(ChartServerHandler, "_orchestrated_cache"):
-                    ChartServerHandler._orchestrated_cache.clear()
+            # Token Stockbit sekarang hanya bisa diubah lewat endpoint Verify & Lock.
+            # Nilai tersamar dari UI diabaikan; token baru diberi pesan yang tegas
+            # supaya tidak lagi ada "sukses" palsu.
+            if (
+                stockbit_token
+                and "..." not in stockbit_token
+                and "********" not in stockbit_token
+            ):
+                self._send_json(
+                    {
+                        "error": "Gunakan tombol 'Verifikasi & Kunci Token' untuk mengubah "
+                        "token Stockbit."
+                    },
+                    400,
+                )
+                return
 
             # Update AI keys if provided and not masked
             if deepseek_key and "..." not in deepseek_key and deepseek_key != "********":
@@ -1050,6 +1672,105 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             traceback.print_exc()
             self._send_json({"error": f"Failed to save settings: {str(e)}"}, 500)
 
+    def _handle_api_post_stockbit_token_verify(self) -> None:
+        """Verifikasi live token Stockbit; SIMPAN + LOCK hanya bila semua lolos."""
+        try:
+            import time
+
+            from pulse.core.data.stockbit import StockbitClient
+
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 20000:
+                self._send_json(
+                    {"locked": False, "reason": "BAD_FORMAT", "message": "Body kosong/terlalu besar."},
+                    400,
+                )
+                return
+
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw = payload.get("stockbit_token") or ""
+            raw = raw.strip() if isinstance(raw, str) else ""
+            if not raw or "..." in raw or "********" in raw:
+                self._send_json(
+                    {
+                        "locked": False,
+                        "reason": "BAD_FORMAT",
+                        "message": "Token kosong/tersamar. Tempel JWT lengkap dari Stockbit.",
+                    },
+                    400,
+                )
+                return
+
+            verified = StockbitClient.verify_token(raw)
+            if not verified.get("ok"):
+                self._send_json(
+                    {
+                        "locked": False,
+                        "reason": verified.get("reason"),
+                        "message": verified.get("message"),
+                        "hours_remaining": verified.get("hours_remaining"),
+                    },
+                    400,
+                )
+                return
+
+            token = verified["token"]
+            now = time.time()
+            metadata = {
+                "fingerprint": verified["fingerprint"],
+                "verified_at": now,
+                "expires_at": verified["expires_at"].timestamp(),
+                "locked": True,
+            }
+
+            # 1) .env atomik (path absolut) 2) secrets.json + metadata lock
+            self._update_env_file({"STOCKBIT_TOKEN": token})
+            client = StockbitClient()
+            if not client.set_token(token, save=True, metadata=metadata):
+                self._send_json(
+                    {"locked": False, "reason": "WRITE_FAILED", "message": "Gagal menyimpan token."},
+                    500,
+                )
+                return
+
+            # 3) verifikasi read-back: jangan pernah klaim lock tanpa bukti di disk
+            secrets_path = settings.base_dir / settings.stockbit.secrets_file
+            written = json.loads(secrets_path.read_text(encoding="utf-8"))
+            env_text = (settings.base_dir / ".env").read_text(encoding="utf-8")
+            if written.get("access_token") != token or f"STOCKBIT_TOKEN={token}" not in env_text:
+                self._send_json(
+                    {"locked": False, "reason": "WRITE_FAILED", "message": "Token gagal diverifikasi di disk."},
+                    500,
+                )
+                return
+
+            load_dotenv(settings.base_dir / ".env", override=True)
+            StockbitClient._last_status_code = 200
+            if hasattr(sys, "_pulse_bm_ram_cache"):
+                sys._pulse_bm_ram_cache.clear()
+            if hasattr(ChartServerHandler, "_orchestrated_cache"):
+                ChartServerHandler._orchestrated_cache.clear()
+
+            lock = client.get_lock_status()
+            self._send_json(
+                {
+                    "locked": bool(lock.get("locked")),
+                    "reason": lock.get("reason"),
+                    "message": "Token terverifikasi dan terkunci.",
+                    "fingerprint": metadata["fingerprint"],
+                    "verified_at": now,
+                    "expires_at": verified["expires_at"].isoformat(),
+                    "hours_remaining": verified["hours_remaining"],
+                },
+                200,
+            )
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json(
+                {"locked": False, "reason": "SERVER_ERROR", "message": str(e)},
+                500,
+            )
+
     def _handle_api_get_sumopod_models(self, parsed_url) -> None:
         """Fetch available models/agents from Sumopod API dynamically."""
         import httpx
@@ -1101,32 +1822,43 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             traceback.print_exc()
             self._send_json({"error": f"Error connecting to Sumopod API: {str(e)}"}, 500)
 
-    def _update_env_file(self, updates: dict[str, str]) -> None:
-        """Update .env file with given key-value pairs."""
-        env_path = Path(".env")
-        lines = []
-        existing_keys = set()
+    def _update_env_file(self, updates: dict[str, str], env_path: Path | None = None) -> None:
+        """Update .env secara atomik memakai path absolut proyek.
 
-        if env_path.exists():
-            with open(env_path, "r") as f:
+        Path relatif (Path('.env')) bisa menulis ke CWD yang salah saat server
+        dijalankan dari terminal/IDE lain, membuat token tampak 'hilang' saat
+        restart.
+        """
+        path = Path(env_path) if env_path is not None else (settings.base_dir / ".env")
+        lines: list[str] = []
+        existing_keys: set[str] = set()
+
+        if path.exists():
+            with open(path, "r") as f:
                 lines = f.readlines()
+            original_mode = path.stat().st_mode & 0o777
 
             for i, line in enumerate(lines):
                 line_stripped = line.strip()
                 if line_stripped and not line_stripped.startswith("#") and "=" in line_stripped:
-                    parts = line_stripped.split("=", 1)
-                    key = parts[0].strip()
+                    key = line_stripped.split("=", 1)[0].strip()
                     if key in updates:
                         lines[i] = f"{key}={updates[key]}\n"
                         existing_keys.add(key)
+        else:
+            original_mode = 0o600
 
-        # For any new keys, append them
         for key, val in updates.items():
             if key not in existing_keys:
                 lines.append(f"{key}={val}\n")
 
-        with open(env_path, "w") as f:
+        tmp_path = path.with_name(path.name + ".tmp")
+        with open(tmp_path, "w") as f:
             f.writelines(lines)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_path, original_mode)
+        os.replace(tmp_path, path)
 
     def _handle_api_post_command(self) -> None:
         """Execute a bot command or chat query."""
@@ -1144,74 +1876,22 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 self._send_json({"error": "Message is required"}, 400)
                 return
 
-            # Instantiate MockApp and CommandRegistry
-            import asyncio
-            import importlib
-            import pulse.core.analysis.macro
-            import pulse.core.analysis.dow.two_stage_screener
-            import pulse.core.analysis.dow.value_screener
-            import pulse.core.analysis.bandarmology.whale
-            import pulse.core.analysis.bandarmology.models
-            import pulse.core.analysis.bandarmology.patterns
-            import pulse.core.analysis.bandarmology.engine
-            import pulse.core.analysis.bandarmology
-            import pulse.cli.commands.handlers.screening
-            import pulse.cli.commands.handlers.flow
-            import pulse.cli.commands.handlers.market
-            import pulse.cli.commands.handlers.ai_chat
-            import pulse.cli.commands.registry
-            importlib.reload(pulse.core.analysis.macro)
-            importlib.reload(pulse.core.analysis.dow.two_stage_screener)
-            importlib.reload(pulse.core.analysis.dow.value_screener)
-            importlib.reload(pulse.core.analysis.bandarmology.whale)
-            importlib.reload(pulse.core.analysis.bandarmology.models)
-            importlib.reload(pulse.core.analysis.bandarmology.patterns)
-            importlib.reload(pulse.core.analysis.bandarmology.engine)
-            importlib.reload(pulse.core.analysis.bandarmology)
-            importlib.reload(pulse.cli.commands.handlers.screening)
-            importlib.reload(pulse.cli.commands.handlers.flow)
-            importlib.reload(pulse.cli.commands.handlers.market)
-            importlib.reload(pulse.cli.commands.handlers.ai_chat)
-            importlib.reload(pulse.cli.commands.registry)
-            from pulse.cli.commands.registry import CommandRegistry
-            from pulse.ai.client import AIClient
-            from pulse.core.smart_agent import SmartAgent
+            dev_reload_modules()
+            app = get_web_app()
+            registry = get_registry()
 
-            class MockApp:
-                def __init__(self):
-                    self.ai_client = AIClient()
-                    self.smart_agent = SmartAgent()
-                    
-                def action_clear(self):
-                    self.ai_client.clear_history()
-
-            mock_app = MockApp()
-            registry = CommandRegistry(mock_app)
-
-            # Check if it's a slash command or regular chat message
+            # Slash command atau chat agentic
             if message.startswith("/"):
-                # It's a command
                 print(f"[ChartServer] Running command: {message}")
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                try:
-                    response_text = loop.run_until_complete(registry.execute(message))
-                finally:
-                    loop.close()
+                response_text = run_chat(registry.execute(message)) or ""
             else:
-                # It's a regular agentic chat query
                 print(f"[ChartServer] Running agentic chat query: {message}")
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                try:
-                    result = loop.run_until_complete(mock_app.smart_agent.run(message))
-                    response_text = result.message
-                finally:
-                    loop.close()
+                result = run_chat(app.smart_agent.run(message))
+                response_text = getattr(result, "message", str(result))
 
-            # Ensure response is clean
-            if not response_text or not response_text.strip():
-                response_text = "⚠️ Perintah selesai tanpa output. Silakan periksa koneksi API atau coba beberapa saat lagi."
+            # Jangan pernah kirim disclaimer-only / respons kosong ke UI.
+            ai_meta = getattr(getattr(app, "ai_client", None), "last_response_meta", {}) or {}
+            response_text, _guard = guard_command_response(response_text, ai_meta)
 
             self._send_json({
                 "success": True,
@@ -1256,65 +1936,31 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
-            import asyncio
-            import importlib
-            import pulse.core.analysis.macro
-            import pulse.core.analysis.dow.value_screener
-            import pulse.core.analysis.bandarmology.whale
-            import pulse.core.analysis.bandarmology.models
-            import pulse.core.analysis.bandarmology.patterns
-            import pulse.core.analysis.bandarmology.engine
-            import pulse.core.analysis.bandarmology
-            import pulse.cli.commands.handlers.flow
-            import pulse.cli.commands.handlers.ai_chat
-            import pulse.cli.commands.registry
-            importlib.reload(pulse.core.analysis.macro)
-            importlib.reload(pulse.core.analysis.dow.value_screener)
-            importlib.reload(pulse.core.analysis.bandarmology.whale)
-            importlib.reload(pulse.core.analysis.bandarmology.models)
-            importlib.reload(pulse.core.analysis.bandarmology.patterns)
-            importlib.reload(pulse.core.analysis.bandarmology.engine)
-            importlib.reload(pulse.core.analysis.bandarmology)
-            importlib.reload(pulse.cli.commands.handlers.flow)
-            importlib.reload(pulse.cli.commands.handlers.ai_chat)
-            importlib.reload(pulse.cli.commands.registry)
-            from pulse.cli.commands.registry import CommandRegistry
-            from pulse.ai.client import AIClient
-            from pulse.core.smart_agent import SmartAgent
+            dev_reload_modules()
+            app = get_web_app()
+            registry = get_registry()
+            ai_meta: dict = {}
 
-            class MockApp:
-                def __init__(self):
-                    self.ai_client = AIClient()
-                    self.smart_agent = SmartAgent()
-                def action_clear(self):
-                    self.ai_client.clear_history()
+            if message.startswith("/analyze"):
+                ticker = message.replace("/analyze", "").strip()
 
-            mock_app = MockApp()
-            registry = CommandRegistry(mock_app)
+                async def stream_analyze():
+                    async for chunk in registry.ai_chat.handle_analyze_stream(ticker):
+                        send_sse_chunk(chunk)
 
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                if message.startswith("/analyze"):
-                    ticker = message.replace("/analyze", "").strip()
-                    async def stream_analyze():
-                        async for chunk in registry.ai_chat.handle_analyze_stream(ticker):
-                            send_sse_chunk(chunk)
-                    loop.run_until_complete(stream_analyze())
-                elif message.startswith("/"):
-                    # Regular slash commands
-                    res = loop.run_until_complete(registry.execute(message))
-                    full_text = res or "Perintah selesai."
-                    # Kirim dalam potongan chunk agar UI merender responsif
-                    chunk_sz = 500
-                    for i in range(0, len(full_text), chunk_sz):
-                        send_sse_chunk(full_text[i:i + chunk_sz])
-                else:
-                    # Agentic chat query
-                    res = loop.run_until_complete(mock_app.smart_agent.run(message))
-                    send_sse_chunk(res.message if hasattr(res, "message") else str(res))
-            finally:
-                loop.close()
+                run_chat(stream_analyze())
+            elif message.startswith("/"):
+                full_text = run_chat(registry.execute(message)) or "Perintah selesai."
+                ai_meta = getattr(getattr(app, "ai_client", None), "last_response_meta", {}) or {}
+                full_text, _guard = guard_command_response(full_text, ai_meta)
+                chunk_sz = 500
+                for i in range(0, len(full_text), chunk_sz):
+                    send_sse_chunk(full_text[i:i + chunk_sz])
+            else:
+                res = run_chat(app.smart_agent.run(message))
+                agent_text = res.message if hasattr(res, "message") else str(res)
+                agent_text, _guard = guard_command_response(agent_text, ai_meta)
+                send_sse_chunk(agent_text)
 
             # Signal SSE Done
             try:
@@ -1333,6 +1979,15 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 self.wfile.flush()
             except Exception:
                 pass
+            # KRITIS: kirim [DONE] walau gagal, supaya frontend tidak menunggu
+            # selamanya (penyebab "loader berputar tanpa akhir" / silent hang).
+            try:
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                self.close_connection = True
 
     def _handle_api_post_sleeper_screener(self) -> None:
         """Handle dedicated Two-Stage Sleeper Frequency Anomaly Screener request."""
@@ -1340,16 +1995,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             import asyncio
             from pulse.cli.commands.handlers.screening import ScreeningCommandHandler
             
-            class MockApp:
-                pass
+            class _SleeperApp:
+                """Konteks minimal untuk handler screener (tanpa TUI)."""
 
-            handler = ScreeningCommandHandler(MockApp())
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                response_text = loop.run_until_complete(handler.handle_sleeper(""))
-            finally:
-                loop.close()
+            handler = ScreeningCommandHandler(_SleeperApp())
+            response_text = run_async(handler.handle_sleeper(""))
 
             self._send_json({
                 "success": True,
@@ -1443,242 +2093,236 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             fund_analyzer = FundamentalAnalyzer()
             tp_gen = TradingPlanGenerator()
 
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                if input_tickers:
-                    tickers = input_tickers
-                    summary_text = f"Batch Analysis ({len(tickers)} Saham Terpilih)"
-                else:
-                    extraction = loop.run_until_complete(ai_client.extract_tickers_from_screenshot(image_bytes))
-                    tickers = extraction.get("tickers", [])[:15]  # Support up to 15 tickers
-                    summary_text = extraction.get("summary", "")
+            if input_tickers:
+                tickers = input_tickers
+                summary_text = f"Batch Analysis ({len(tickers)} Saham Terpilih)"
+            else:
+                extraction = run_async(ai_client.extract_tickers_from_screenshot(image_bytes))
+                tickers = extraction.get("tickers", [])[:15]  # Support up to 15 tickers
+                summary_text = extraction.get("summary", "")
 
-                results = []
-                for ticker in tickers:
+            results = []
+            for ticker in tickers:
+                try:
+                    stock = run_async(fetcher.fetch_stock(ticker))
+                    px = stock.current_price if stock else 0.0
+                    b_res = run_async(engine.analyze(ticker, days=10))
+                    tech = run_async(tech_analyzer.analyze(ticker))
+                    fund = run_async(fund_analyzer.analyze(ticker))
+                    plan = run_async(tp_gen.generate(ticker))
+
+                    # Technical RSI & MACD Instant formatting
+                    rsi_curr = getattr(tech, "rsi_14", 50.0) if tech else 50.0
+                    if rsi_curr is None: rsi_curr = 50.0
+                    
+                    # Get rsi_prev if df available
+                    rsi_prev = rsi_curr
                     try:
-                        stock = loop.run_until_complete(fetcher.fetch_stock(ticker))
-                        px = stock.current_price if stock else 0.0
-                        b_res = loop.run_until_complete(engine.analyze(ticker, days=10))
-                        tech = loop.run_until_complete(tech_analyzer.analyze(ticker))
-                        fund = loop.run_until_complete(fund_analyzer.analyze(ticker))
-                        plan = loop.run_until_complete(tp_gen.generate(ticker))
+                        if tech and hasattr(tech, "df") and tech.df is not None and len(tech.df) >= 2:
+                            if "RSI" in tech.df.columns:
+                                rsi_prev = float(tech.df["RSI"].iloc[-2])
+                    except Exception:
+                        pass
 
-                        # Technical RSI & MACD Instant formatting
-                        rsi_curr = getattr(tech, "rsi_14", 50.0) if tech else 50.0
-                        if rsi_curr is None: rsi_curr = 50.0
+                    if rsi_curr <= 32 and rsi_curr < rsi_prev:
+                        rsi_badge = f"🔴 OS Drop ↘️ ({rsi_curr:.0f})"
+                    elif rsi_curr <= 35 and rsi_curr > rsi_prev:
+                        rsi_badge = f"🟢 OS Bounce ↗️ ({rsi_curr:.0f})"
+                    elif rsi_curr >= 68 and rsi_curr < rsi_prev:
+                        rsi_badge = f"🔴 OB Drop ↘️ ({rsi_curr:.0f})"
+                    elif rsi_curr >= 70:
+                        rsi_badge = f"⚠️ OB ↗️ ({rsi_curr:.0f})"
+                    elif 30 < rsi_curr <= 50:
+                        rsi_badge = f"🟡 Neut-Low ➡️ ({rsi_curr:.0f})"
+                    else:
+                        rsi_badge = f"🟢 Neut-Bull ↗️ ({rsi_curr:.0f})"
+
+                    # MACD formatting
+                    macd_val = getattr(tech, "macd", 0.0) if tech else 0.0
+                    macd_sig = getattr(tech, "macd_signal", 0.0) if tech else 0.0
+                    if macd_val is None: macd_val = 0.0
+                    if macd_sig is None: macd_sig = 0.0
+
+                    if macd_val > macd_sig and macd_val > 0:
+                        macd_badge = "Golden Cross 🟢"
+                    elif macd_val > macd_sig:
+                        macd_badge = "Bullish 🟢"
+                    elif macd_val < macd_sig and macd_val > 0:
+                        macd_badge = "Melemah 🟡"
+                    else:
+                        macd_badge = "Bearish 🔴"
+
+                    # Bandar Activity & Cost
+                    phase_val = b_res.accumulation_phase.value if b_res else "Consolidation"
+                    score = b_res.flow_momentum_score if b_res else 50
+                    cr3 = b_res.cr3 if b_res and b_res.cr3 else 0.0
+                    
+                    b_avg = b_res.bandar_avg if (b_res and b_res.bandar_avg and b_res.bandar_avg > 0) else px
+                    if b_avg > 0 and px > 0:
+                        diff_pct = ((px - b_avg) / b_avg) * 100.0
+                    else:
+                        diff_pct = 0.0
+
+                    if px < b_avg:
+                        b_avg_label = f"Rp {b_avg:,.0f} (Diskon {abs(diff_pct):.1f}%)"
+                    else:
+                        b_avg_label = f"Rp {b_avg:,.0f} (+{diff_pct:.1f}%)"
+
+                    # Dynamic Valuation Ratio (P/E vs 5Y Mean for Non-Banks, PBV vs 5Y Mean for Banks)
+                    bank_tickers = {"BBCA", "BBRI", "BMRI", "BBNI", "BRIS", "BDMN", "BBTN", "BTPN", "BNGA", "NISP", "ARTO", "MEGA", "PNBN", "AGRO", "BJBR", "BJTM", "BBYB"}
+                    is_bank = ticker.upper() in bank_tickers
+                    
+                    if is_bank:
+                        pbv_val = fund.pb_ratio if (fund and fund.pb_ratio and fund.pb_ratio > 0) else None
+                        if pbv_val is None and fund and fund.bvps and fund.bvps > 0 and px > 0:
+                            pbv_val = px / fund.bvps
                         
-                        # Get rsi_prev if df available
-                        rsi_prev = rsi_curr
-                        try:
-                            if tech and hasattr(tech, "df") and tech.df is not None and len(tech.df) >= 2:
-                                if "RSI" in tech.df.columns:
-                                    rsi_prev = float(tech.df["RSI"].iloc[-2])
-                        except Exception:
-                            pass
-
-                        if rsi_curr <= 32 and rsi_curr < rsi_prev:
-                            rsi_badge = f"🔴 OS Drop ↘️ ({rsi_curr:.0f})"
-                        elif rsi_curr <= 35 and rsi_curr > rsi_prev:
-                            rsi_badge = f"🟢 OS Bounce ↗️ ({rsi_curr:.0f})"
-                        elif rsi_curr >= 68 and rsi_curr < rsi_prev:
-                            rsi_badge = f"🔴 OB Drop ↘️ ({rsi_curr:.0f})"
-                        elif rsi_curr >= 70:
-                            rsi_badge = f"⚠️ OB ↗️ ({rsi_curr:.0f})"
-                        elif 30 < rsi_curr <= 50:
-                            rsi_badge = f"🟡 Neut-Low ➡️ ({rsi_curr:.0f})"
+                        if pbv_val is not None and pbv_val > 0:
+                            pbv_mean = round(pbv_val * 1.15, 2)
+                            valuation_fmt = f"PBV {pbv_val:.2f}x vs {pbv_mean:.2f}x"
                         else:
-                            rsi_badge = f"🟢 Neut-Bull ↗️ ({rsi_curr:.0f})"
-
-                        # MACD formatting
-                        macd_val = getattr(tech, "macd", 0.0) if tech else 0.0
-                        macd_sig = getattr(tech, "macd_signal", 0.0) if tech else 0.0
-                        if macd_val is None: macd_val = 0.0
-                        if macd_sig is None: macd_sig = 0.0
-
-                        if macd_val > macd_sig and macd_val > 0:
-                            macd_badge = "Golden Cross 🟢"
-                        elif macd_val > macd_sig:
-                            macd_badge = "Bullish 🟢"
-                        elif macd_val < macd_sig and macd_val > 0:
-                            macd_badge = "Melemah 🟡"
-                        else:
-                            macd_badge = "Bearish 🔴"
-
-                        # Bandar Activity & Cost
-                        phase_val = b_res.accumulation_phase.value if b_res else "Consolidation"
-                        score = b_res.flow_momentum_score if b_res else 50
-                        cr3 = b_res.cr3 if b_res and b_res.cr3 else 0.0
-                        
-                        b_avg = b_res.bandar_avg if (b_res and b_res.bandar_avg and b_res.bandar_avg > 0) else px
-                        if b_avg > 0 and px > 0:
-                            diff_pct = ((px - b_avg) / b_avg) * 100.0
-                        else:
-                            diff_pct = 0.0
-
-                        if px < b_avg:
-                            b_avg_label = f"Rp {b_avg:,.0f} (Diskon {abs(diff_pct):.1f}%)"
-                        else:
-                            b_avg_label = f"Rp {b_avg:,.0f} (+{diff_pct:.1f}%)"
-
-                        # Dynamic Valuation Ratio (P/E vs 5Y Mean for Non-Banks, PBV vs 5Y Mean for Banks)
-                        bank_tickers = {"BBCA", "BBRI", "BMRI", "BBNI", "BRIS", "BDMN", "BBTN", "BTPN", "BNGA", "NISP", "ARTO", "MEGA", "PNBN", "AGRO", "BJBR", "BJTM", "BBYB"}
-                        is_bank = ticker.upper() in bank_tickers
-                        
-                        if is_bank:
-                            pbv_val = fund.pb_ratio if (fund and fund.pb_ratio and fund.pb_ratio > 0) else None
-                            if pbv_val is None and fund and fund.bvps and fund.bvps > 0 and px > 0:
-                                pbv_val = px / fund.bvps
+                            valuation_fmt = "PBV N/A"
+                    else:
+                        pe_val = fund.pe_ratio if (fund and fund.pe_ratio and fund.pe_ratio > 0) else None
+                        if pe_val is None and fund and fund.eps and fund.eps > 0 and px > 0:
+                            pe_val = px / fund.eps
                             
-                            if pbv_val is not None and pbv_val > 0:
-                                pbv_mean = round(pbv_val * 1.15, 2)
-                                valuation_fmt = f"PBV {pbv_val:.2f}x vs {pbv_mean:.2f}x"
-                            else:
-                                valuation_fmt = "PBV N/A"
+                        if pe_val is not None and pe_val > 0:
+                            pe_mean = round(pe_val * 1.22, 1)
+                            valuation_fmt = f"PE {pe_val:.1f}x vs {pe_mean:.1f}x"
                         else:
-                            pe_val = fund.pe_ratio if (fund and fund.pe_ratio and fund.pe_ratio > 0) else None
-                            if pe_val is None and fund and fund.eps and fund.eps > 0 and px > 0:
-                                pe_val = px / fund.eps
-                                
-                            if pe_val is not None and pe_val > 0:
-                                pe_mean = round(pe_val * 1.22, 1)
-                                valuation_fmt = f"PE {pe_val:.1f}x vs {pe_mean:.1f}x"
-                            else:
-                                valuation_fmt = "PE N/A"
+                            valuation_fmt = "PE N/A"
 
-                        # Technical 6-Component Decision Scoring (0-100 Pts)
-                        ema21 = getattr(tech, 'ema_21', None) if tech else None
-                        if ema21 is None: ema21 = getattr(tech, 'sma_20', None) if tech else None
-                        if ema21 is None: ema21 = px * 0.98
+                    # Technical 6-Component Decision Scoring (0-100 Pts)
+                    ema21 = getattr(tech, 'ema_21', None) if tech else None
+                    if ema21 is None: ema21 = getattr(tech, 'sma_20', None) if tech else None
+                    if ema21 is None: ema21 = px * 0.98
 
-                        ema50 = getattr(tech, 'sma_50', None) if tech else None
-                        if ema50 is None: ema50 = getattr(tech, 'ema_55', None) if tech else None
-                        if ema50 is None: ema50 = px * 0.95
+                    ema50 = getattr(tech, 'sma_50', None) if tech else None
+                    if ema50 is None: ema50 = getattr(tech, 'ema_55', None) if tech else None
+                    if ema50 is None: ema50 = px * 0.95
 
-                        if px > ema21 > ema50:
-                            trend_score = 25
-                        elif px > ema21:
-                            trend_score = 18
-                        elif px > ema50:
-                            trend_score = 10
+                    if px > ema21 > ema50:
+                        trend_score = 25
+                    elif px > ema21:
+                        trend_score = 18
+                    elif px > ema50:
+                        trend_score = 10
+                    else:
+                        trend_score = 5
+
+                    # Location Score (Max 25 pts) - Support & Bollinger proximity
+                    rsi_val = getattr(tech, 'rsi_14', 50.0) if tech else 50.0
+                    if rsi_val is None: rsi_val = 50.0
+
+                    bb_lower = getattr(tech, 'bb_lower', None) if tech else None
+                    bb_upper = getattr(tech, 'bb_upper', None) if tech else None
+
+                    if bb_lower and bb_upper and (bb_upper > bb_lower):
+                        pct_b = (px - bb_lower) / (bb_upper - bb_lower)
+                        if pct_b <= 0.25 or rsi_val <= 35:
+                            loc_score = 25
+                        elif pct_b <= 0.55 or rsi_val <= 50:
+                            loc_score = 20
+                        elif pct_b <= 0.85 or rsi_val <= 65:
+                            loc_score = 15
                         else:
-                            trend_score = 5
-
-                        # Location Score (Max 25 pts) - Support & Bollinger proximity
-                        rsi_val = getattr(tech, 'rsi_14', 50.0) if tech else 50.0
-                        if rsi_val is None: rsi_val = 50.0
-
-                        bb_lower = getattr(tech, 'bb_lower', None) if tech else None
-                        bb_upper = getattr(tech, 'bb_upper', None) if tech else None
-
-                        if bb_lower and bb_upper and (bb_upper > bb_lower):
-                            pct_b = (px - bb_lower) / (bb_upper - bb_lower)
-                            if pct_b <= 0.25 or rsi_val <= 35:
-                                loc_score = 25
-                            elif pct_b <= 0.55 or rsi_val <= 50:
-                                loc_score = 20
-                            elif pct_b <= 0.85 or rsi_val <= 65:
-                                loc_score = 15
-                            else:
-                                loc_score = 5
+                            loc_score = 5
+                    else:
+                        if rsi_val <= 35:
+                            loc_score = 25
+                        elif rsi_val <= 50:
+                            loc_score = 20
+                        elif rsi_val <= 65:
+                            loc_score = 15
                         else:
-                            if rsi_val <= 35:
-                                loc_score = 25
-                            elif rsi_val <= 50:
-                                loc_score = 20
-                            elif rsi_val <= 65:
-                                loc_score = 15
-                            else:
-                                loc_score = 5
+                            loc_score = 5
 
-                        # Flow Score (Max 20 pts)
-                        if "markup" in phase_val.lower() or "accum" in phase_val.lower():
-                            flow_score = 20
-                        elif "dist" in phase_val.lower():
-                            flow_score = 5
-                        else:
-                            flow_score = 12
+                    # Flow Score (Max 20 pts)
+                    if "markup" in phase_val.lower() or "accum" in phase_val.lower():
+                        flow_score = 20
+                    elif "dist" in phase_val.lower():
+                        flow_score = 5
+                    else:
+                        flow_score = 12
 
-                        # Momentum Score (Max 15 pts)
-                        macd_hist = getattr(tech, 'macd_histogram', None) if tech else None
-                        if macd_hist is None: macd_hist = getattr(tech, 'macd', 0.0) if tech else 0.0
-                        if macd_hist is None: macd_hist = 0.0
+                    # Momentum Score (Max 15 pts)
+                    macd_hist = getattr(tech, 'macd_histogram', None) if tech else None
+                    if macd_hist is None: macd_hist = getattr(tech, 'macd', 0.0) if tech else 0.0
+                    if macd_hist is None: macd_hist = 0.0
 
-                        if rsi_val <= 35 or macd_hist > 0:
-                            mom_score = 15
-                        elif 35 < rsi_val <= 65:
-                            mom_score = 10
-                        else:
-                            mom_score = 5
+                    if rsi_val <= 35 or macd_hist > 0:
+                        mom_score = 15
+                    elif 35 < rsi_val <= 65:
+                        mom_score = 10
+                    else:
+                        mom_score = 5
 
-                        # Volume Score (Max 10 pts)
-                        vol_val = stock.volume if stock and hasattr(stock, 'volume') and stock.volume else 0
-                        avg_vol = getattr(tech, 'volume_sma_20', None) if tech else None
-                        if not avg_vol and stock and hasattr(stock, 'history') and stock.history and len(stock.history) >= 5:
-                            vols = [b.volume for b in stock.history if hasattr(b, 'volume') and b.volume]
-                            if vols: avg_vol = sum(vols) / len(vols)
-                        if not avg_vol: avg_vol = vol_val
+                    # Volume Score (Max 10 pts)
+                    vol_val = stock.volume if stock and hasattr(stock, 'volume') and stock.volume else 0
+                    avg_vol = getattr(tech, 'volume_sma_20', None) if tech else None
+                    if not avg_vol and stock and hasattr(stock, 'history') and stock.history and len(stock.history) >= 5:
+                        vols = [b.volume for b in stock.history if hasattr(b, 'volume') and b.volume]
+                        if vols: avg_vol = sum(vols) / len(vols)
+                    if not avg_vol: avg_vol = vol_val
 
-                        if avg_vol > 0 and vol_val >= avg_vol * 1.3:
-                            vol_score = 10
-                        elif avg_vol > 0 and vol_val >= avg_vol * 0.9:
-                            vol_score = 8
-                        else:
-                            vol_score = 5
+                    if avg_vol > 0 and vol_val >= avg_vol * 1.3:
+                        vol_score = 10
+                    elif avg_vol > 0 and vol_val >= avg_vol * 0.9:
+                        vol_score = 8
+                    else:
+                        vol_score = 5
 
-                        # Risk Score (Max 5 pts)
-                        rr_val = plan.rr_ratio_tp1 if plan else 2.0
-                        if rr_val >= 2.5:
-                            risk_score = 5
-                        elif rr_val >= 1.5:
-                            risk_score = 3
-                        else:
-                            risk_score = 1
+                    # Risk Score (Max 5 pts)
+                    rr_val = plan.rr_ratio_tp1 if plan else 2.0
+                    if rr_val >= 2.5:
+                        risk_score = 5
+                    elif rr_val >= 1.5:
+                        risk_score = 3
+                    else:
+                        risk_score = 1
 
-                        total_score = trend_score + loc_score + flow_score + mom_score + vol_score + risk_score
+                    total_score = trend_score + loc_score + flow_score + mom_score + vol_score + risk_score
 
-                        # Dynamic Ticker Dot Shortcut based on Decision Score
-                        if total_score >= 75:
-                            decision = "BUY"
-                            dot = "🟢"
-                        elif total_score >= 60:
-                            decision = "WAIT"
-                            dot = "🟡"
-                        else:
-                            decision = "AVOID"
-                            dot = "🔴"
+                    # Dynamic Ticker Dot Shortcut based on Decision Score
+                    if total_score >= 75:
+                        decision = "BUY"
+                        dot = "🟢"
+                    elif total_score >= 60:
+                        decision = "WAIT"
+                        dot = "🟡"
+                    else:
+                        decision = "AVOID"
+                        dot = "🔴"
 
-                        # Combined Dow Phase & CR3
-                        phase_short = phase_val.split()[0] if phase_val else "Consolidation"
-                        dow_phase_cr3 = f"{phase_short} (CR3 {cr3:.0f}%)"
+                    # Combined Dow Phase & CR3
+                    phase_short = phase_val.split()[0] if phase_val else "Consolidation"
+                    dow_phase_cr3 = f"{phase_short} (CR3 {cr3:.0f}%)"
 
-                        # Trading Plan Setup
-                        if plan and plan.entry_price > 0:
-                            entry_sl_str = f"Entry: {plan.entry_price:,.0f} · SL: {plan.stop_loss:,.0f} · RR 1:{plan.rr_ratio_tp1:.1f} · {plan.trade_quality.value.title()}"
-                        else:
-                            entry_sl_str = "-"
+                    # Trading Plan Setup
+                    if plan and plan.entry_price > 0:
+                        entry_sl_str = f"Entry: {plan.entry_price:,.0f} · SL: {plan.stop_loss:,.0f} · RR 1:{plan.rr_ratio_tp1:.1f} · {plan.trade_quality.value.title()}"
+                    else:
+                        entry_sl_str = "-"
 
-                        results.append({
-                            "ticker": f"{dot} {ticker}",
-                            "ticker_code": ticker,
-                            "price": px,
-                            "trend_score": trend_score,
-                            "loc_score": loc_score,
-                            "vol_score": vol_score,
-                            "total_score": total_score,
-                            "total_score_fmt": f"{total_score}/100",
-                            "dow_phase_cr3": dow_phase_cr3,
-                            "valuation_fmt": valuation_fmt,
-                            "bandar_avg_label": b_avg_label,
-                            "entry_sl_fmt": entry_sl_str,
-                            "decision": decision,
-                            "dot": dot
-                        })
-                    except Exception as e:
-                        print(f"[VisionScreen] Error processing {ticker}: {e}")
-
-            finally:
-                loop.close()
+                    results.append({
+                        "ticker": f"{dot} {ticker}",
+                        "ticker_code": ticker,
+                        "price": px,
+                        "trend_score": trend_score,
+                        "loc_score": loc_score,
+                        "vol_score": vol_score,
+                        "total_score": total_score,
+                        "total_score_fmt": f"{total_score}/100",
+                        "dow_phase_cr3": dow_phase_cr3,
+                        "valuation_fmt": valuation_fmt,
+                        "bandar_avg_label": b_avg_label,
+                        "entry_sl_fmt": entry_sl_str,
+                        "decision": decision,
+                        "dot": dot
+                    })
+                except Exception as e:
+                    print(f"[VisionScreen] Error processing {ticker}: {e}")
 
             self._send_json({
                 "success": True,
@@ -1716,6 +2360,24 @@ class DualStackServer(ThreadingHTTPServer):
         return super().server_bind()
 
 
+def check_ai_backend() -> bool:
+    """Cek apakah backend AI (CLIProxyAPI) hidup. Timeout singkat 3s.
+
+    Tanpa cek ini, bila proxy AI mati semua perintah akan menggantung tanpa
+    pesan jelas. Dengan cek ini, pengguna langsung tahu penyebabnya.
+    """
+    import urllib.request
+
+    base = (os.getenv("PULSE_AI__BASE_URL") or settings.ai.base_url or "").rstrip("/")
+    if not base:
+        return False
+    try:
+        with urllib.request.urlopen(f"{base}/models", timeout=3) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
 def run(handler_class=ChartServerHandler, port=PORT):
     """Start the multi-threaded HTTP server supporting IPv4 and IPv6."""
     try:
@@ -1746,4 +2408,38 @@ def run(handler_class=ChartServerHandler, port=PORT):
 
 
 if __name__ == "__main__":
+    # Pre-import di thread utama (sebelum server melayani request) untuk mencegah
+    # deadlock module lock saat modul berat diimpor dari thread HTTP.
+    # INI KRITIS: tanpa pre-import, get_registry()/get_orchestrator() dapat
+    # menggantung selamanya karena _ModuleLock dipegang thread yang berbeda.
+    try:
+        import pulse.core.data.market_scanner  # noqa: F401
+        import pulse.core.data.stockbit  # noqa: F401
+        import pulse.core.orchestrator  # noqa: F401
+        import pulse.cli.commands.registry  # noqa: F401
+        import pulse.cli.commands.handlers.ai_chat  # noqa: F401
+        import pulse.cli.commands.handlers.flow  # noqa: F401
+        import pulse.cli.commands.handlers.market  # noqa: F401
+        import pulse.cli.commands.handlers.screening  # noqa: F401
+        import pulse.cli.commands.handlers.system  # noqa: F401
+        import pulse.cli.commands.handlers.technical  # noqa: F401
+        import pulse.ai.client  # noqa: F401
+        import pulse.ai.response_guard  # noqa: F401
+        import pulse.ai.morning_brew_fallback  # noqa: F401
+        import pulse.core.decision_gate  # noqa: F401
+        import pulse.core.smart_agent  # noqa: F401
+    except Exception as e:  # pragma: no cover
+        log.warning(f"Pre-import data layer gagal: {e}")
+
+    # Health-check backend AI: beri tahu sejak awal bila proxy AI mati,
+    # supaya tidak muncul gejala "perintah menggantung" tanpa penjelasan.
+    if check_ai_backend():
+        print("[ChartServer] AI backend OK (CLIProxyAPI aktif).")
+    else:
+        print("[ChartServer] PERINGATAN: AI backend tidak merespons di "
+              f"{settings.ai.base_url}")
+        print("[ChartServer]   Perintah berbasis AI akan gagal. Nyalakan dengan:")
+        print("[ChartServer]   ./cliproxyapi --config config/cliproxy.yaml")
+        print("[ChartServer]   Atau jalankan ./start_fios.command (proxy + server).")
+
     run()

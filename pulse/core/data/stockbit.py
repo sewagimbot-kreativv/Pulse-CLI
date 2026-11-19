@@ -1,5 +1,7 @@
 """Stockbit API client for broker flow data."""
 
+import base64
+import hashlib
 import json
 import os
 import time
@@ -22,11 +24,19 @@ from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
 
+# FIOS: token baru hanya dikunci ("LOCKED") bila lolos probe API Stockbit
+# dan sisa masa berlakunya masih >= ambang ini (default 3 jam).
+TOKEN_MIN_HOURS = float(os.getenv("FIOS_TOKEN_MIN_HOURS", "3"))
+TOKEN_VERIFY_CACHE_S = 600.0
+LOCK_VERIFY_MAX_AGE_S = 1800.0
+RS256_SIGNATURE_LEN = 342
+
 
 class StockbitClient:
     """Client for Stockbit API to fetch broker summary data."""
 
     _last_status_code: int = 200
+    _verify_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     def __init__(
         self,
@@ -47,104 +57,99 @@ class StockbitClient:
         )
         self._token: str | None = None
         self._token_loaded_at: float | None = None
+        self._disk_cache = None
+
+    @property
+    def disk_cache(self):
+        """Disk-based cache for immutable past daily broker summaries."""
+        if self._disk_cache is None:
+            from pulse.core.data.cache import DataCache
+            self._disk_cache = DataCache()
+        return self._disk_cache
 
     @staticmethod
     def clean_and_repair_token(token: str | None) -> str | None:
-        """Sanitize token, trim whitespace, and repair truncated RS256 signature if needed."""
+        """Normalisasi token: buang prefix Bearer/kutip/whitespace.
+
+        TIDAK pernah menambah karakter pada signature: signature yang terpotong
+        tidak bisa "diperbaiki" dengan menambah 'w' (merusak tanda tangan dan
+        memicu HTTP 401). Token cacat ditolak oleh verify_token().
+        """
         if not token:
             return None
-        token = token.strip().replace("\r", "").replace("\n", "")
-        if not token.startswith("eyJ"):
-            return token
-
-        parts = token.split(".")
-        if len(parts) == 3:
-            sig = parts[2]
-            # RS256 2048-bit signature in base64url has 342 characters (341 characters indicates 1 missing character)
-            if len(sig) == 341:
-                log.info("Detected truncated JWT signature (341 chars). Auto-repairing by appending 'w'.")
-                token = f"{parts[0]}.{parts[1]}.{sig}w"
-        return token
+        token = str(token).strip().strip('"').strip("'").strip()
+        if token.lower().startswith("bearer "):
+            token = token[7:].strip()
+        token = token.replace("\r", "").replace("\n", "").replace(" ", "").replace("\t", "")
+        return token or None
 
     def _load_token(self) -> str | None:
-        """Load access token from environment variable or secrets file.
+        """Muat token dari secrets.json (rujukan utama) atau .env (fallback).
 
-        Priority:
-        1. STOCKBIT_TOKEN environment variable (if valid/not expired)
-        2. secrets.json file
+        Read path sengaja TIDAK menulis file dan TIDAK memanggil
+        load_dotenv(override=True): token yang baru dikunci tidak boleh kembali
+        ke token lama hanya karena .env belum tersinkron.
         """
-        # Priority 1: Environment variable
-        env_token = self.clean_and_repair_token(os.getenv("STOCKBIT_TOKEN"))
-        if env_token:
-            expiry = self.get_token_expiry(env_token)
-            if expiry is None or expiry > datetime.now():
-                log.debug("Using valid token from STOCKBIT_TOKEN environment variable")
-                self._token = env_token
-                self._token_loaded_at = time.time()
-                return self._token
-            else:
-                log.warning(f"STOCKBIT_TOKEN env variable is expired (expired at {expiry}). Checking secrets file...")
+        file_token = None
+        if self.secrets_file.exists():
+            try:
+                with open(self.secrets_file) as f:
+                    file_token = self.clean_and_repair_token((json.load(f) or {}).get("access_token"))
+            except Exception as e:
+                log.debug(f"Could not read secrets file: {e}")
 
-        # Priority 2: Secrets file
-        if not self.secrets_file.exists():
+        env_token = self.clean_and_repair_token(os.getenv("STOCKBIT_TOKEN"))
+        selected_token = file_token or env_token
+        if not selected_token:
             log.warning(f"No token found. Set STOCKBIT_TOKEN env var or create {self.secrets_file}")
             return None
 
-        try:
-            with open(self.secrets_file) as f:
-                data = json.load(f)
-                file_token = self.clean_and_repair_token(data.get("access_token"))
-                if file_token:
-                    expiry = self.get_token_expiry(file_token)
-                    if expiry is None or expiry > datetime.now():
-                        self._token = file_token
-                        self._token_loaded_at = data.get("updated_at", time.time())
-                        os.environ["STOCKBIT_TOKEN"] = file_token
-                        log.debug(f"Using valid token from {self.secrets_file}")
-                        return self._token
-                    else:
-                        log.warning(f"Token in {self.secrets_file} is expired (expired at {expiry})")
-                        self._token = file_token
-                        return self._token
-                return None
-        except Exception as e:
-            log.error(f"Error loading token: {e}")
-            return None
+        expiry = self.get_token_expiry(selected_token)
+        self._token = selected_token
+        self._token_loaded_at = time.time()
+        os.environ["STOCKBIT_TOKEN"] = selected_token
 
-    def _save_token(self, token: str) -> None:
-        """Save access token to secrets file."""
+        if expiry is None or expiry > datetime.now():
+            StockbitClient._last_status_code = 200
+        else:
+            log.warning(f"Stockbit token is expired (expired at {expiry})")
+        return self._token
+
+    def _save_token(self, token: str, metadata: dict | None = None) -> None:
+        """Simpan token beserta metadata lock (opsional) ke secrets.json."""
         self.secrets_file.parent.mkdir(parents=True, exist_ok=True)
 
+        payload: dict[str, Any] = {"access_token": token, "updated_at": time.time()}
+        if metadata:
+            payload.update(metadata)
         with open(self.secrets_file, "w") as f:
-            json.dump({"access_token": token, "updated_at": time.time()}, f)
+            json.dump(payload, f)
 
         self._token = token
         self._token_loaded_at = time.time()
         os.environ["STOCKBIT_TOKEN"] = token
         log.info(f"Token saved to {self.secrets_file}")
 
-    def set_token(self, token: str, save: bool = True) -> bool:
+    def set_token(self, token: str, save: bool = True, metadata: dict | None = None) -> bool:
         """Set access token manually.
 
         Args:
             token: JWT access token from Stockbit
             save: Whether to save to secrets file (default True)
+            metadata: Info lock (fingerprint/verified_at/locked/expires_at)
 
         Returns:
             True if token is valid and set successfully
         """
         token = self.clean_and_repair_token(token)
-        # Validate token format
-        if not token or not token.startswith("eyJ"):
-            log.error("Invalid token format. Token should be a JWT starting with 'eyJ'")
+        if not token or not token.startswith("eyJ") or len(token.split(".")) != 3:
+            log.error("Invalid token format. Token should be a complete JWT starting with 'eyJ'")
             return False
 
-        # Reset last status code on new token set
         StockbitClient._last_status_code = 200
 
-        # Check token expiry
         expiry = self.get_token_expiry(token)
-        if expiry and expiry < datetime.now():
+        if expiry and expiry <= datetime.now():
             log.error(f"Token is expired (expired at {expiry})")
             return False
 
@@ -153,7 +158,7 @@ class StockbitClient:
         os.environ["STOCKBIT_TOKEN"] = token
 
         if save:
-            self._save_token(token)
+            self._save_token(token, metadata=metadata)
 
         if expiry:
             hours_left = (expiry - datetime.now()).total_seconds() / 3600
@@ -172,8 +177,6 @@ class StockbitClient:
         Returns:
             Expiry datetime or None if cannot parse
         """
-        import base64
-
         token = token or self._token
         if not token:
             return None
@@ -189,7 +192,7 @@ class StockbitClient:
             if padding != 4:
                 payload += "=" * padding
 
-            decoded = base64.b64decode(payload)
+            decoded = base64.urlsafe_b64decode(payload)
             claims = json.loads(decoded)
 
             exp = claims.get("exp")
@@ -233,11 +236,177 @@ class StockbitClient:
             "hours_remaining": hours_remaining,
         }
 
+    @staticmethod
+    def token_fingerprint(token: str) -> str:
+        """Sidik jari token (8 hex SHA-256) untuk pembuktian tanpa membocorkan token."""
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()[:8]
+
+    @classmethod
+    def verify_token(cls, raw_token: str, probe: bool = True) -> dict[str, Any]:
+        """Validasi format + expiry + probe live ke API Stockbit.
+
+        Fungsi ini TIDAK menulis file. Lock hanya boleh muncul bila ok=True.
+        """
+        result: dict[str, Any] = {
+            "ok": False,
+            "reason": None,
+            "message": "",
+            "token": None,
+            "fingerprint": None,
+            "expires_at": None,
+            "hours_remaining": None,
+        }
+
+        def fail(reason: str, message: str) -> dict[str, Any]:
+            result.update({"reason": reason, "message": message})
+            return result
+
+        token = cls.clean_and_repair_token(raw_token)
+        if not token or "..." in token or "*" in token or not token.startswith("eyJ"):
+            return fail("BAD_FORMAT", "Token kosong/tersamar. Tempel JWT lengkap dari Stockbit.")
+
+        parts = token.split(".")
+        if len(parts) != 3 or any(not part for part in parts):
+            return fail("BAD_FORMAT", "Format JWT tidak lengkap (harus 3 bagian).")
+
+        def pad(value: str) -> str:
+            return value + "=" * (-len(value) % 4)
+
+        try:
+            header = json.loads(base64.urlsafe_b64decode(pad(parts[0])))
+            claims = json.loads(base64.urlsafe_b64decode(pad(parts[1])))
+        except Exception:
+            return fail("BAD_FORMAT", "Token tidak bisa dibaca (salah ketik / terpotong).")
+
+        if not isinstance(header, dict) or header.get("alg") != "RS256":
+            return fail("BAD_FORMAT", "Header token bukan RS256.")
+        if not isinstance(claims, dict) or not isinstance(claims.get("exp"), (int, float)):
+            return fail("BAD_FORMAT", "Klaim 'exp' tidak ditemukan di token.")
+        if len(parts[2]) < RS256_SIGNATURE_LEN:
+            return fail(
+                "BAD_FORMAT",
+                f"Signature terpotong ({len(parts[2])} char). Salin ulang token lengkap.",
+            )
+
+        expiry = datetime.fromtimestamp(float(claims["exp"]))
+        hours = (expiry - datetime.now()).total_seconds() / 3600
+        result.update(
+            {
+                "token": token,
+                "fingerprint": cls.token_fingerprint(token),
+                "expires_at": expiry,
+                "hours_remaining": hours,
+            }
+        )
+
+        if hours <= 0:
+            return fail("TOKEN_EXPIRED", "Token sudah kedaluwarsa.")
+        if hours < TOKEN_MIN_HOURS:
+            return fail(
+                "TOKEN_TOO_SHORT",
+                f"Token tinggal {hours:.1f} jam (minimum {TOKEN_MIN_HOURS:.0f} jam).",
+            )
+
+        cached = cls._verify_cache.get(result["fingerprint"])
+        if cached and (time.time() - cached[0]) < TOKEN_VERIFY_CACHE_S and cached[1].get("ok"):
+            result.update({"ok": True, "message": "Terverifikasi (cache)."})
+            return result
+
+        if probe:
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+                "Origin": "https://stockbit.com",
+                "Referer": "https://stockbit.com/",
+            }
+            url = f"{settings.stockbit.api_base_url}/keystats/BBCA"
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    response = client.get(url, headers=headers)
+                code = response.status_code
+            except Exception as e:
+                cls._verify_cache[result["fingerprint"]] = (
+                    time.time(),
+                    {"ok": False, "reason": "VERIFY_FAILED"},
+                )
+                return fail("VERIFY_FAILED", f"Tidak bisa menghubungi Stockbit: {type(e).__name__}")
+
+            if code in (401, 403):
+                cls._verify_cache[result["fingerprint"]] = (
+                    time.time(),
+                    {"ok": False, "reason": "TOKEN_REJECTED"},
+                )
+                return fail("TOKEN_REJECTED", f"Stockbit menolak token (HTTP {code}).")
+            if code == 429:
+                return fail("RATE_LIMITED", "Stockbit membatasi permintaan. Coba beberapa saat lagi.")
+            if code != 200:
+                return fail("VERIFY_FAILED", f"Verifikasi gagal (HTTP {code}).")
+
+        cls._verify_cache[result["fingerprint"]] = (time.time(), {"ok": True})
+        result.update({"ok": True, "message": "Token terverifikasi."})
+        return result
+
+    def get_lock_status(self) -> dict[str, Any]:
+        """Lock hanya aktif bila token terverifikasi dan sisa >= TOKEN_MIN_HOURS."""
+        base: dict[str, Any] = {
+            "locked": False,
+            "reason": "NO_TOKEN",
+            "fingerprint": None,
+            "verified_at": None,
+            "expires_at": None,
+            "hours_remaining": None,
+        }
+        token = self.token
+        if not token:
+            return base
+
+        fingerprint = self.token_fingerprint(token)
+        expiry = self.get_token_expiry(token)
+        hours = (expiry - datetime.now()).total_seconds() / 3600 if expiry else None
+        base.update({"fingerprint": fingerprint, "expires_at": expiry, "hours_remaining": hours})
+
+        metadata: dict[str, Any] = {}
+        try:
+            if self.secrets_file.exists():
+                with open(self.secrets_file) as f:
+                    metadata = json.load(f) or {}
+        except Exception:
+            metadata = {}
+
+        if not metadata.get("locked") or metadata.get("fingerprint") != fingerprint:
+            base["reason"] = "NOT_LOCKED"
+            return base
+        if hours is None:
+            base["reason"] = "EXPIRY_UNKNOWN"
+            return base
+        if hours < TOKEN_MIN_HOURS:
+            base["reason"] = "TOKEN_TOO_SHORT"
+            return base
+
+        verified_at = metadata.get("verified_at")
+        if not isinstance(verified_at, (int, float)):
+            base["reason"] = "VERIFY_STALE"
+            return base
+        if time.time() - verified_at > LOCK_VERIFY_MAX_AGE_S:
+            base["reason"] = "VERIFY_STALE"
+            return base
+        if getattr(StockbitClient, "_last_status_code", 200) == 401:
+            base["reason"] = "TOKEN_REJECTED"
+            return base
+
+        base.update({"locked": True, "reason": None, "verified_at": verified_at})
+        return base
+
     @property
     def token(self) -> str | None:
-        """Get current access token."""
+        """Get current access token, auto-reloading if expired or missing."""
         if not self._token:
             self._load_token()
+        else:
+            expiry = self.get_token_expiry(self._token)
+            if expiry and expiry <= datetime.now():
+                log.debug("Cached Stockbit token has expired. Reloading...")
+                self._load_token()
         return self._token
 
     @property
@@ -379,8 +548,9 @@ class StockbitClient:
         params = {
             "start_date": start_date,
             "end_date": end_date,
-            "from": start_date,
-            "to": end_date,
+            # CATATAN: parameter `from`/`to` TIDAK dipakai. Menyertakannya bersama
+            # start_date/end_date membuat Stockbit membalas HTTP 400 (bad request),
+            # yang membuat seluruh bandarmology gagal (cr3 & modal bandar kosong).
             "transaction_type": "TRANSACTION_TYPE_NET",
             "market_board": "MARKET_BOARD_REGULER",
             "investor_type": "INVESTOR_TYPE_ALL",
@@ -635,6 +805,7 @@ class StockbitClient:
         trading_days_found = 0
         days_checked = 0
         max_days_to_check = days * 2  # Account for weekends/holidays
+        today_str = datetime.now().strftime("%Y-%m-%d")
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             while trading_days_found < days and days_checked < max_days_to_check:
@@ -646,12 +817,21 @@ class StockbitClient:
                     days_checked += 1
                     continue
 
+                cache_key = f"sb_bs_{ticker}_{date_str}"
+                # For past closed market days, check disk cache first
+                if date_str != today_str:
+                    cached_summary = self.disk_cache.get(cache_key)
+                    if cached_summary and hasattr(cached_summary, "top_buyers") and cached_summary.top_buyers:
+                        results.append(cached_summary)
+                        trading_days_found += 1
+                        days_checked += 1
+                        continue
+
                 url = f"{self.base_url}/marketdetectors/{ticker}"
                 params = {
                     "start_date": date_str,
                     "end_date": date_str,
-                    "from": date_str,
-                    "to": date_str,
+                    # `from`/`to` sengaja dihapus: memic HTTP 400 di Stockbit.
                     "transaction_type": "TRANSACTION_TYPE_NET",
                     "market_board": "MARKET_BOARD_REGULER",
                     "investor_type": "INVESTOR_TYPE_ALL",
@@ -677,9 +857,27 @@ class StockbitClient:
                         if summary and summary.top_buyers:  # Has data
                             results.append(summary)
                             trading_days_found += 1
+                            if date_str != today_str:
+                                self.disk_cache.set(cache_key, summary, ttl=86400 * 30)
+                        elif date_str != today_str and days_checked <= 5:
+                            # Might be burst rate-limited with silent empty response. Backoff and retry once for past dates.
+                            await self._delay(1.2)
+                            retry_resp = await client.get(
+                                url,
+                                headers=self._get_headers(),
+                                params=params,
+                            )
+                            if retry_resp.status_code == 200:
+                                retry_data = retry_resp.json()
+                                retry_summary = self._parse_broker_summary_with_date(ticker, retry_data, check_date)
+                                if retry_summary and retry_summary.top_buyers:
+                                    results.append(retry_summary)
+                                    trading_days_found += 1
+                                    if date_str != today_str:
+                                        self.disk_cache.set(cache_key, retry_summary, ttl=86400 * 30)
 
-                    # Rate limiting
-                    await self._delay(0.3)
+                    # Polite rate limiting
+                    await self._delay(0.4)
 
                 except Exception as e:
                     log.warning(f"Error fetching {ticker} for {date_str}: {e}")

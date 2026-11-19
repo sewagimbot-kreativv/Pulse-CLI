@@ -54,6 +54,51 @@ Pulse-CLI/
 
 ### D. Web UI & API Server (`pulse/web/`)
 * **`server.py`**: Menjalankan server HTTP multi-route sederhana. Menyediakan API untuk mengambil data chart, memperbarui token/keys (.env), serta menjalankan command bot secara remote.
+
+#### D.1 Layout "Arch" (FIOS 2.0) — opsional, aktif dengan `?layout=arch`
+
+```
+pulse/web/static/
+├── index.html                 # shell tipis (default layout classic)
+├── css/
+│   ├── themes.css             # 3 profil tema (produksi)
+│   ├── themes-slate.css       # profil ke-4 "slate" (FIOS 2.0)
+│   ├── styles.css             # komponen produksi (tidak diubah)
+│   └── arch/
+│       ├── tokens.css         # alias token tema → nama arsitektural
+│       ├── shell.css          # kerangka 3-zona zero-scroll
+│       ├── panels.css         # rail, asset header, telemetri 6-kolom
+│       ├── controls.css       # bar, timeframe, chip indikator 4x2
+│       ├── hud.css            # HUD OHLCV, quick-pill, scrollbar
+│       ├── decision.css       # decision dock + level 2x2 + sizing
+│       ├── overlays.css       # reservoir analitik, tab screener/MULTI-TF
+│       └── responsive.css     # semua aturan @media layout arch
+├── js/
+│   ├── arch/
+│   │   ├── registry.js        # ?layout= + localStorage (dipanggil di <head>)
+│   │   ├── shell.js           # pembangun kerangka
+│   │   ├── adapter.js         # RELOCATION ADAPTER (pindahkan node produksi)
+│   │   ├── bootstrap.js       # orkestrator urutan init
+│   │   ├── bar.js             # command bar, tab view, toggle panel
+│   │   ├── indicator.js       # chip LEVELS (7 chip lain milik chart.js)
+│   │   ├── hud.js             # readout OHLCV dari series LightweightCharts
+│   │   ├── telemetry.js       # 6 kolom konsumen orchestrator
+│   │   ├── position-size.js   # SATU tempat matematika sizing
+│   │   ├── decision.js        # decision dock (konsumsi plan/verdict)
+│   │   ├── watchlist.js       # rail dari dropdown cepat + tabel screener
+│   │   ├── multitf.js         # konteks harga per horizon (/api/history)
+│   │   ├── palette.js         # peta semantik (bukan palet kedua)
+│   │   └── hotkeys.js         # pintasan → aksi produksi
+│   └── … (12 modul produksi, tidak diubah)
+└── designs/design1/           # ARSIP immutable design lama + DESIGN.md
+```
+
+Alur layout arch: `registry` (di `<head>`, hanya set `data-layout`) →
+`shell` + `adapter` (relokasi node SEBELUM modul produksi dievaluasi) →
+`bootstrap` (init modul panel saat `window.load`). Modul panel **hanya membaca**
+`getOrchestratorData()`, `activeIndicators`, `applyPlanOverlay()`, dan series
+LightweightCharts — nol fetch tambahan, nol perhitungan indikator baru.
+
 * **`index.html`**: Antarmuka berbasis browser yang memadukan visualisasi pergerakan harga saham (TradingView Lightweight Charts) dengan asisten virtual interaktif (Pulse Command Center).
 
 ---
@@ -72,3 +117,9 @@ graph TD
     Reg -- 8. Kirim JSON --> API_Server
     API_Server -- 9. Tampilkan di Chat Log --> UI
 ```
+
+### D.2 Response Guard & Decision Gate (FIOS 2.1)
+* **`pulse/ai/response_guard.py`**: kontrak murni untuk membedakan analisis sah dari disclaimer token, konten CJK, dan respons kosong. Dipakai `AIClient.chat()`, `server.py` (SSE/JSON), dan unit test.
+* **`pulse/core/decision_gate.py`**: turunan ringan dari state orchestrator (struktur, flow, provenance) yang menghasilkan `decision_gate`. Tidak menghitung ulang level TP/SL.
+* **`pulse/web/static/css/arch/decision-gate.css`**: gaya untuk *Decision Gate Strip* di AI Command Center; menggantikan selector `.ai-scenario-*` yang sudah dihapus.
+

@@ -167,6 +167,15 @@ class SaptaResult(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
+    # Money-flow exposure (Module 7: Bandarmology) — surfaced at top level so
+    # UI/Dow/agent layers can consume real flow signals without digging into
+    # the module dict. Falls back to Tier-A proxies (OBV divergence) when
+    # broker EOD data is unavailable (graceful degradation, Framework §1).
+    foreign_flow_status: str | None = None  # "net_buy" | "net_sell" | "flat" | None
+    broker_net_position: float | None = None  # Smart money net (IDR)
+    obv_divergence: str | None = None  # "bullish" | "bearish" | "none" | None
+    data_availability: str = "TECHNICAL_ONLY"  # "FULL" | "TECHNICAL_ONLY"
+
     # Penalties
     penalties: list[str] = Field(default_factory=list)
     penalty_score: float = 0.0
@@ -197,6 +206,10 @@ class SaptaResult(BaseModel):
             "wave_phase": self.wave_phase,
             "notes": self.notes,
             "warnings": self.warnings,
+            "foreign_flow_status": self.foreign_flow_status,
+            "broker_net_position": self.broker_net_position,
+            "obv_divergence": self.obv_divergence,
+            "data_availability": self.data_availability,
         }
 
 

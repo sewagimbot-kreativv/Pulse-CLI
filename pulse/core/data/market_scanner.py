@@ -6,7 +6,7 @@ Market Scanner module for live IDX universe discovery:
 """
 
 import httpx
-from typing import List, Optional
+from typing import List, Optional, Set, Tuple
 from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -16,6 +16,47 @@ TV_SCANNER_URL = "https://scanner.tradingview.com/indonesia/scan"
 
 class MarketUniverseScanner:
     """Scanner for discovering live market movers, anomalies, and trending stocks."""
+
+    _idx_suspended_cache: Tuple[float, Set[str]] = (0.0, set())
+
+    @classmethod
+    async def get_idx_suspended_tickers(cls, force_refresh: bool = False) -> Set[str]:
+        """
+        Fetch currently suspended tickers from IDX official endpoint (GetSuspendData).
+        Caches in-memory for 15 minutes (900s) to prevent rate-limits and lag.
+        """
+        import time
+        now = time.time()
+        cached_time, cached_set = cls._idx_suspended_cache
+        if not force_refresh and (now - cached_time < 900) and cached_set:
+            return cached_set
+
+        try:
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": "https://www.idx.co.id/id/berita/suspensi",
+                "Accept": "application/json, text/javascript, */*; q=0.01",
+            }
+            async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=8.0) as client:
+                res = await client.get("https://www.idx.co.id/primary/Home/GetSuspendData?resultCount=500")
+                if res.status_code == 200:
+                    results = res.json().get("Results", [])
+                    latest_status = {}
+                    for item in results:
+                        code = (item.get("Kode") or "").strip().upper()
+                        itype = (item.get("Info_Type") or "").strip().lower()
+                        if code and code not in latest_status:
+                            latest_status[code] = itype
+                    suspended = {code for code, status in latest_status.items() if status == "suspend"}
+                    if suspended:
+                        cls._idx_suspended_cache = (now, suspended)
+                        log.info(f"Loaded {len(suspended)} actively suspended tickers from IDX official feed")
+                        return suspended
+        except Exception as e:
+            log.warning(f"Error fetching IDX suspend data: {e}")
+
+        return cached_set or set()
 
     @staticmethod
     async def fetch_trending_stocks(limit: int = 40) -> List[str]:
@@ -153,7 +194,7 @@ class MarketUniverseScanner:
                 "columns": [
                     "name", "close", "change", "high", "high[1]", "close[1]",
                     "open", "SMA50", "SMA200", "EMA21", "relative_volume_10d_calc",
-                    "Value.Traded", "description", "low", "low[1]"
+                    "Value.Traded", "description", "low", "low[1]", "time"
                 ],
                 "sort": {"sortBy": "Value.Traded", "sortOrder": "desc"},
                 "range": [0, limit]
@@ -162,12 +203,39 @@ class MarketUniverseScanner:
                 res = await client.post(TV_SCANNER_URL, json=payload)
                 if res.status_code == 200:
                     data = res.json().get("data", [])
+                    
+                    # 1. Cari timestamp sesi aktif maksimum (current trading session)
+                    valid_times = [
+                        item["d"][15] for item in data
+                        if len(item.get("d", [])) > 15 and item["d"][15] is not None
+                    ]
+                    max_session_time = max(valid_times) if valid_times else 0
+
+                    # 2. Ambil daftar ticker yang sedang disuspensi resmi oleh IDX
+                    suspended_tickers = await MarketUniverseScanner.get_idx_suspended_tickers()
+
                     results = []
                     for item in data:
                         d = item.get("d", [])
                         if len(d) >= 13:
+                            code = str(d[0]).strip().upper()
+                            time_val = d[15] if len(d) > 15 and d[15] is not None else None
+
+                            # GUARDRAIL 1: Eliminasi saham yang masuk Suspend List resmi IDX
+                            if code in suspended_tickers:
+                                log.debug(f"[MarketScanner] Skipping {code}: actively suspended by IDX")
+                                continue
+
+                            # GUARDRAIL 2: Eliminasi Stale Bar (Saham tanpa flow transaksi di sesi berjalan)
+                            # Jika timestamp candle tertinggal >= 4 jam (14400s) dari sesi aktif bursa,
+                            # ini adalah candle kemarin/lampau yang terbawa karena hari ini volume = 0
+                            if max_session_time > 0 and time_val is not None:
+                                if (max_session_time - time_val) >= 14400:
+                                    log.debug(f"[MarketScanner] Skipping {code}: stale bar (no trades in current session)")
+                                    continue
+
                             results.append({
-                                "code": d[0],
+                                "code": code,
                                 "close": float(d[1]) if d[1] is not None else 0.0,
                                 "change_pct": float(d[2]) if d[2] is not None else 0.0,
                                 "high": float(d[3]) if d[3] is not None else None,
@@ -180,9 +248,10 @@ class MarketUniverseScanner:
                                 "ema20": float(d[9]) if d[9] is not None else None,
                                 "rel_vol": float(d[10]) if d[10] is not None else 1.0,
                                 "value_traded": float(d[11]) if d[11] is not None else 0.0,
-                                "description": d[12] or d[0],
+                                "description": d[12] or code,
                                 "low": float(d[13]) if len(d) > 13 and d[13] is not None else None,
                                 "prev_low": float(d[14]) if len(d) > 14 and d[14] is not None else None,
+                                "trade_time": time_val,
                             })
                     if results:
                         log.info(f"Fetched {len(results)} active liquid stocks from TradingView scanner")

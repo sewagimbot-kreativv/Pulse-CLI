@@ -1,0 +1,78 @@
+/* ==========================================================================
+   FIOS Arch Layout — RAIL MENU
+   Dua grup menu di kiri bawah, sejajar dengan Watchlist:
+   1. Tampilan (TERMINAL / MULTI-TF / SCREENER)
+   2. Alat (Vision / Backup / Settings — node produksi hasil relokasi)
+   ========================================================================== */
+
+.arch-rail-menu {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px;
+    background: var(--panel-2);
+    border-top: 1px solid var(--grid-line);
+}
+
+.arch-rail-menu-group {
+    min-width: 0;
+}
+
+/* Garis pemisah antar dua grup. */
+.arch-rail-menu-group + .arch-rail-menu-group {
+    padding-top: 8px;
+    border-top: 1px solid var(--grid-focus);
+}
+
+/* Grup 1 — tab view mengisi penuh lebar rail. */
+.arch-rail-menu .arch-tabs {
+    display: flex;
+    width: 100%;
+}
+
+.arch-rail-menu .arch-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 7px 4px;
+    font-size: 9px;
+    text-align: center;
+}
+
+/* Grup 2 — tombol aksi produksi tetap memakai handler aslinya. */
+.arch-rail-menu #arch-actions-slot,
+.arch-rail-menu .omnibar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+}
+
+.arch-rail-menu .omnibar-actions .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: center;
+}
+
+@media (max-width: 420px) {
+    .arch-rail-menu .omnibar-actions {
+        flex-wrap: nowrap;
+        gap: 5px;
+    }
+
+    .arch-rail-menu .omnibar-actions .btn {
+        padding: 6px 8px !important;
+        font-size: 0.76rem !important;
+    }
+
+    .arch-rail-menu #vision-btn,
+    .arch-rail-menu #backup-github-btn {
+        flex: 1 1 0;
+    }
+
+    .arch-rail-menu #settings-toggle-btn {
+        flex: 0 0 38px;
+        padding: 6px 0 !important;
+    }
+}

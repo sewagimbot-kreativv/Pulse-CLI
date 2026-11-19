@@ -1,0 +1,120 @@
+/* ==========================================================================
+   FIOS Arch Layout — 6/6 · HUD, QUICK-PILL & SCROLLBAR
+   Readout OHLCV di atas chart, pill ganti emiten, scrollbar arsitektural.
+   Dipisah dari controls.css agar setiap modul CSS tetap di bawah 300 baris.
+   ========================================================================== */
+
+/* ---------------------------------------------------------- HUD OHLCV --- */
+.arch-hud {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px;
+    background: var(--canvas);
+    border-bottom: 1px solid var(--grid-line);
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--tx-primary);
+}
+
+.arch-hud-vals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.arch-hud-vals .k { color: var(--tx-muted); }
+.arch-hud-vals .v { font-weight: 500; }
+.arch-hud-vals .v.pos { color: var(--pos); }
+.arch-hud-vals .v.neg { color: var(--neg); }
+
+.arch-hud-mode {
+    color: var(--tx-muted);
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+/* -------------------------------------------------------- QUICK PILL ----- */
+.arch-quick {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 30px;
+    padding: 0 3px;
+    border: 1px solid var(--grid-focus);
+    border-radius: var(--radius-arch);
+    background: var(--panel);
+    box-shadow: 0 10px 26px -6px rgba(0, 0, 0, 0.7);
+    user-select: none;
+}
+
+.arch-quick button {
+    border: 0;
+    background: transparent;
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    cursor: pointer;
+    transition: color var(--t-fast), background-color var(--t-fast);
+}
+
+.arch-quick button:hover { color: var(--tx-primary); background: var(--elevated); }
+
+.arch-quick .arch-q-step {
+    width: 26px;
+    height: 24px;
+    font-size: 14px;
+}
+
+.arch-quick .arch-q-open {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 10.5px;
+    color: var(--tx-primary);
+}
+
+.arch-quick .arch-q-ticker {
+    color: var(--chartreuse);
+    font-weight: 700;
+}
+
+/* Pemisah segment di dalam pill (Ganti Emiten │ ANALITIK). */
+.arch-quick .arch-q-sep {
+    width: 1px;
+    height: 16px;
+    margin: 0 2px;
+    background: var(--grid-line);
+    flex: 0 0 auto;
+}
+
+/* Segment aksi (ANALITIK) — sedikit lebih tegas dari segment teks biasa. */
+.arch-quick .arch-q-act {
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    border-radius: var(--radius-arch);
+}
+
+.arch-quick .arch-q-act:hover { color: var(--chartreuse); }
+
+.arch-quick .arch-q-act.is-on {
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+}
+
+/* ------------------------------------------------------- SCROLLBARS ------ */
+html[data-layout="arch"] ::-webkit-scrollbar { width: 4px; height: 4px; }
+html[data-layout="arch"] ::-webkit-scrollbar-track { background: var(--canvas); }
+html[data-layout="arch"] ::-webkit-scrollbar-thumb { background: var(--grid-line); border-radius: 2px; }
+html[data-layout="arch"] ::-webkit-scrollbar-thumb:hover { background: var(--grid-focus); }

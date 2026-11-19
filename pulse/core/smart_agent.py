@@ -1107,11 +1107,32 @@ Apakah layak dieksekusi? Apa yang perlu diperhatikan?"""
                 else "Tidak ada sinyal khusus"
             )
 
+            # Money-flow context (Module 7) — sinyal alur dana nyata bila ada,
+            # atau proxy Tier-A (OBV divergence) bila data broker absen.
+            flow_lines = [f"Data availability: {result.data_availability}"]
+            flow_status_map = {
+                "net_buy": "Asing NET BUY (akumulasi)",
+                "net_sell": "Asing NET SELL (distribusi)",
+                "flat": "Asing netral",
+            }
+            if result.foreign_flow_status:
+                flow_lines.append(f"Foreign flow: {flow_status_map.get(result.foreign_flow_status, result.foreign_flow_status)}")
+            if result.broker_net_position is not None:
+                flow_lines.append(f"Smart money net: Rp {result.broker_net_position/1e9:.1f}B")
+            if result.obv_divergence and result.obv_divergence != "none":
+                flow_lines.append(f"OBV divergence (proxy Tier-A): {result.obv_divergence}")
+            if result.data_availability != "FULL":
+                flow_lines.append("Catatan: data broker EOD tidak tersedia — sinyal flow dinilai dari price action/OBV.")
+            flow_str = "\n".join(f"- {line}" for line in flow_lines)
+
             ai_prompt = f"""SAPTA Analysis {ticker}:
 Status: {result.status.value}
 Score: {result.final_score:.1f}/100
 Confidence: {result.confidence.value}
 Wave Phase: {result.wave_phase or "N/A"}
+
+Alur dana & ketersediaan data:
+{flow_str}
 
 Sinyal terdeteksi:
 {notes_str}
@@ -1119,7 +1140,8 @@ Sinyal terdeteksi:
 User bertanya: "{user_message}"
 
 Berikan interpretasi singkat (2-3 kalimat) tentang hasil analisis SAPTA ini.
-Apakah {ticker} layak untuk dibeli? Kapan waktu yang tepat?"""
+Apakah {ticker} layak untuk dibeli? Kapan waktu yang tepat?
+Jika data broker absen, sebutkan bahwa sinyal dinilai dari price action."""
 
             ai_comment = await ai.chat(
                 ai_prompt,

@@ -224,6 +224,7 @@ class BandarmologyEngine:
             market_cap=market_cap_val,
             live_foreign_net=cumulative_flow.total_foreign_net if cumulative_flow else 0.0,
             cmf_val=cmf_val,
+            cumulative_flow=cumulative_flow,
         )
 
         # Apply Whale penalties to markup readiness score if short trap or symmetric crossing
@@ -232,6 +233,8 @@ class BandarmologyEngine:
             confidence = max(20, confidence - 15)
             if whale_activity.short_trading_warning:
                 risks.append(f"WHALE RISK: {whale_activity.short_trading_warning}")
+        elif whale_activity.short_trading_warning:
+            insights.append(f"WHALE NOTE: {whale_activity.short_trading_warning}")
 
         if whale_activity.symmetric_crossing_detected:
             markup_readiness_score = max(10, markup_readiness_score - 15)
@@ -239,9 +242,23 @@ class BandarmologyEngine:
             if whale_activity.symmetric_crossing_details:
                 risks.append(f"WHALE RISK: {whale_activity.symmetric_crossing_details}")
 
-        if whale_activity.status == WhaleStatus.MEGA_WHALE_ACCUMULATION:
+        if whale_activity.status == WhaleStatus.PANCINGAN_BELI:
+            markup_readiness_score = max(10, markup_readiness_score - 25)
+            confidence = max(20, confidence - 20)
+            risks.append(
+                f"WHALE ALERT: Terdeteksi Pancingan Beli ({whale_activity.persona.value}). Inflow harian belum mampu menutupi guyuran mayor 10 hari."
+            )
+        elif whale_activity.status in [WhaleStatus.BALIK_ARAH_NYATA, WhaleStatus.MEGA_WHALE_ACCUMULATION]:
             insights.append(
-                f"WHALE SIGNAL: Terdeteksi {whale_activity.persona.value} memimpin akumulasi (Score: {whale_activity.score}/100)"
+                f"WHALE SIGNAL: Terdeteksi {whale_activity.persona.value} memimpin balik arah nyata (Score: {whale_activity.score}/100)"
+            )
+        elif whale_activity.status == WhaleStatus.AKUMULASI_SENYAP:
+            insights.append(
+                f"WHALE SIGNAL: Terdeteksi {whale_activity.persona.value} akumulasi senyap di zona dasar (Score: {whale_activity.score}/100)"
+            )
+        elif whale_activity.status == WhaleStatus.ALIRAN_RUTIN:
+            insights.append(
+                f"WHALE NOTE: Terdeteksi {whale_activity.persona.value} aliran rutin / pasif rebalancing."
             )
 
         final_res = BandarmologyResult(
@@ -485,7 +502,10 @@ class BandarmologyEngine:
         # Streak insight
         streak = cumulative_flow.current_streak
         if streak > 0:
-            insights.append(f"Akumulasi streak: {streak} hari")
+            if phase == AccumulationPhase.MARKDOWN or cumulative_flow.total_foreign_net < -10_000_000_000:
+                insights.append(f"Akumulasi streak: {streak} hari (Technical Rebound minor di tren Markdown)")
+            else:
+                insights.append(f"Akumulasi streak: {streak} hari")
         elif streak < 0:
             insights.append(f"Distribusi streak: {abs(streak)} hari")
 
@@ -589,6 +609,85 @@ class BandarmologyEngine:
         ]
         results.sort(key=lambda x: x.markup_readiness_score, reverse=True)
         return results
+
+    async def scan_foreign_shift(
+        self,
+        tickers: List[str],
+        days: int = 10,
+    ) -> List[BandarmologyResult]:
+        """
+        Scan untuk deteksi PERUBAHAN ALIRAN DANA ASING (foreign shift).
+
+        Mencari saham yang mengalami pembalikan arah flow asing dari outflow
+        ke inflow: net asing TURNAROUND dari negatif (periode awal) menjadi
+        positif (periode akhir). Ini sinyal dini masuknya dana asing.
+
+        Args:
+            tickers: List ticker saham yang dipindai
+            days: Jumlah hari analisis per saham
+
+        Returns:
+            List BandarmologyResult yang lolos detector, urut berdasarkan
+            besaran net inflow asing terbaru (descending).
+        """
+        sem = asyncio.Semaphore(5)
+
+        async def _worker(t: str) -> Optional[BandarmologyResult]:
+            async with sem:
+                try:
+                    return await self.analyze(t, days)
+                except Exception as e:
+                    log.warning(f"Error analyzing {t} for foreign shift scan: {e}")
+                    return None
+
+        tasks = [_worker(t) for t in tickers]
+        all_results = await asyncio.gather(*tasks)
+
+        results: List[BandarmologyResult] = []
+        for r in all_results:
+            if not r:
+                continue
+            if self._detect_foreign_shift(r):
+                results.append(r)
+
+        # Urutkan: net inflow asing terbaru terbesar di atas.
+        results.sort(key=lambda x: getattr(x, "foreign_net_total", 0.0), reverse=True)
+        return results
+
+    @staticmethod
+    def _detect_foreign_shift(result: BandarmologyResult) -> bool:
+        """
+        Detektor inti foreign shift: ada turnaround flow asing ke arah inflow.
+
+        Syarat:
+        1. Net asing TERBARU positif (net inflow asing sekarang).
+        2. Ada bukti outflow sebelumnya (darah keluar dulu, baru masuk) ATAU
+           net asing terbaru signifikan positif (>= Rp 1 miliar) sebagai proxy
+           migrasi dana asing masuk.
+        """
+        try:
+            foreign_net = float(getattr(result, "foreign_net_total", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return False
+
+        if foreign_net <= 0:
+            return False
+
+        # Ambil total transaksi untuk ambang proporsional (ADT proxy).
+        total_value = 0.0
+        cf = getattr(result, "cumulative_flow", None)
+        if cf is not None:
+            try:
+                total_value = float(getattr(cf, "total_buy_value", 0.0) or 0.0) + float(
+                    getattr(cf, "total_sell_value", 0.0) or 0.0
+                )
+            except (TypeError, ValueError):
+                total_value = 0.0
+
+        # Ambang minimum: Rp 1 miliar ATAU >= 1% dari total turnover (ADT proxy).
+        min_nominal = 1_000_000_000.0
+        ratio_gate = (total_value > 0 and foreign_net >= total_value * 0.01)
+        return foreign_net >= min_nominal or ratio_gate
 
     async def scan_whale_ready(
         self,
@@ -872,5 +971,42 @@ class BandarmologyEngine:
 
         lines.append("")
         lines.append(f"Total: {len(results)} stocks")
+
+        return "\n".join(lines)
+
+    def format_foreign_shift_results(
+        self,
+        results: List[BandarmologyResult],
+        title: str = "Foreign Shift Scan Results",
+    ) -> str:
+        """Format hasil scan Foreign Shift (turnaround aliran dana asing)."""
+        if not results:
+            return "No stocks found matching criteria."
+
+        lines = []
+        lines.append(f"{'=' * 78}")
+        lines.append(title)
+        lines.append("Perubahan Aliran Dana Asing (outflow -> inflow)")
+        lines.append(f"{'=' * 78}")
+        lines.append("")
+        lines.append(
+            f"{'Ticker':<7} {'Asing Net':>14} {'Smart Money':>14} {'Markup':>7} {'Phase':<18} {'Signal':<12}"
+        )
+        lines.append("-" * 78)
+
+        for r in results:
+            fn = getattr(r, "foreign_net_total", 0.0) or 0.0
+            sm = getattr(r, "smart_money_net_total", 0.0) or 0.0
+            fn_str = f"+{fn/1e9:.1f}B" if fn >= 0 else f"-{abs(fn)/1e9:.1f}B"
+            sm_str = f"+{sm/1e9:.1f}B" if sm >= 0 else f"-{abs(sm)/1e9:.1f}B"
+            phase_short = r.accumulation_phase.value[:16]
+            lines.append(
+                f"{r.ticker:<7} {fn_str:>14} {sm_str:>14} {r.markup_readiness_score:>6}% "
+                f"{phase_short:<18} {r.signal.value:<12}"
+            )
+
+        lines.append("")
+        lines.append(f"Total: {len(results)} stocks (net inflow asing terdeteksi)")
+        lines.append("Catatan: metrik 'Asing Net' = net beli asing kumulatif periode analisis.")
 
         return "\n".join(lines)

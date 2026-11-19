@@ -1,0 +1,41 @@
+# MANDATORY PROJECT RULES (.clinerules) - TRADING SYSTEM REFACTORING
+
+> **CORE DIRECTIVE (READ BEFORE EVERY ACTION):**
+> 1. **Calculate Once, Consume Everywhere** (Zero duplicate calculation logic).
+> 2. **No Jumbo Files** (Strictly enforce modular architecture; split large files).
+> 3. **Zero-Error Execution** (Every script must run cleanly and pass verification without errors).
+> 4. **Preserve `pulse.cli`** (Never alter, replace, or remove the original `pulse.cli` library/interface).
+
+---
+
+## 1. ARCHITECTURAL PRINCIPLE: CALCULATE ONCE, CONSUME EVERYWHERE
+- **Single Source of Truth:** All trading indicators, position sizing, risk-reward ratios, fees, slippage, and PnL formulas MUST be computed in ONE dedicated module/function and passed downstream as structured data/state.
+- **No Redundant Math:** Never recalculate the same metric across execution, logging, or UI/CLI layers. Downstream modules must strictly *consume* pre-calculated values.
+- **Financial Precision:** Use exact decimal representations (e.g., `Decimal` / `BigNumber`) for all prices, balances, and lot sizes. Avoid standard floating-point arithmetic (`float`) for currency or order calculations.
+
+## 2. MODULAR STRUCTURE (NO JUMBO FILES)
+- **Strict File Size Limit:** Never create or maintain monolithic/jumbo files. Keep every file focused on a single responsibility (ideally under 250–300 lines of code).
+- **Mandatory Separation of Concerns:** Separate code cleanly into dedicated modules:
+  - `core/` or `calculators/`: Pure mathematical & trading logic (*Calculate Once*).
+  - `executors/`: Exchange API calls and order placement (*Consume Everywhere*).
+  - `risk/`: Hard stop-loss, max drawdown, and exposure validation.
+  - `cli/`: Entry points powered strictly by `pulse.cli`.
+- **Refactor Before Expanding:** If an existing file becomes too large or handles multiple responsibilities, split it into clean submodules before adding new logic.
+
+## 3. PRESERVE `pulse.cli` LIBRARY (DO NOT MODIFY)
+- **Locked Dependency:** Keep the existing `pulse.cli` library, its command structure, decorators, and initialization flow intact.
+- **No Unsolicited Replacements:** Do NOT migrate to `argparse`, `click`, `typer`, or any other CLI framework. Do NOT modify the internal source or wrapper signatures of `pulse.cli` unless explicitly instructed by the user.
+
+## 4. VERIFICATION & ZERO-ERROR EXECUTION
+- **Test Every Change:** Ensure every modified or newly created script runs smoothly without syntax, import, or runtime errors before marking a task complete.
+- **Unit Testing:** Write or update isolated unit tests for calculation and risk modules using mock market data to verify mathematical accuracy.
+- **Safe Dry-Run:** Never execute live orders against real exchange endpoints during verification. Run terminal checks in dry-run/test mode to confirm zero errors.
+
+---
+
+## MANDATORY PRE-COMPLETION CHECKLIST (REPEAT & VERIFY)
+Before finishing any **Plan** or **Act** step, explicitly verify these 4 non-negotiable rules:
+- [ ] **Calculate Once, Consume Everywhere:** Is every trading metric calculated in only one place and reused everywhere else?
+- [ ] **No Jumbo Files / Modular Structure:** Are all files small, modular, and strictly separated by responsibility?
+- [ ] **Zero-Error Execution:** Have all scripts been executed/tested to confirm they run smoothly without errors?
+- [ ] **Intact `pulse.cli`:** Is the original `pulse.cli` library completely preserved without unauthorized changes?

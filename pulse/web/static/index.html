@@ -19,8 +19,29 @@
     <!-- TradingView Lightweight Charts CDN -->
     <script src="https://unpkg.com/lightweight-charts@4.0.1/dist/lightweight-charts.standalone.production.js"></script>
     <!-- Pulse Multi-Theme Engine & Modular Stylesheet -->
-    <link rel="stylesheet" href="/css/themes.css?v=20260914_v6">
-    <link rel="stylesheet" href="/css/styles.css?v=20260914_v6">
+    <link rel="stylesheet" href="/css/themes.css?v=20260918_v1">
+    <link rel="stylesheet" href="/css/themes-slate.css?v=20261118_arch_v1">
+    <!-- Tombol ganti layout (tampil di layout classic) -->
+    <link rel="stylesheet" href="/css/arch/switcher.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/styles.css?v=20261118_header_v2">
+    <!-- FIOS Arch Layout (aktif hanya dengan ?layout=arch) -->
+    <link rel="stylesheet" href="/css/arch/tokens.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/shell.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/panels.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/watchlist.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/controls.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/hud.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/decision.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/overlays.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/responsive.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/command-center.css?v=20261119_compact_v3">
+    <link rel="stylesheet" href="/css/arch/decision-gate.css?v=20261119_gate_v1">
+    <link rel="stylesheet" href="/css/arch/rail-menu.css?v=20261119_railmenu_v2">
+    <link rel="stylesheet" href="/css/arch/compact-pills.css?v=20261119_compactpills_v1">
+    <!-- Registry layout (hanya atribut data-layout — aman di head, tanpa FOUC).
+         Shell + adapter + bootstrap dimuat di akhir body karena memindahkan
+         node DOM produksi dan wajib berjalan SEBELUM theme.js/chart.js. -->
+    <script src="/js/arch/registry.js?v=20261118_arch_v1"></script>
 </head>
 
 <body>
@@ -66,7 +87,7 @@
             </a>
         </nav>
         <div class="fios-sidebar-footer">
-            <button class="theme-toggle-btn" id="sidebar-theme-toggle" onclick="toggleTheme()" title="Klik untuk rotasi tema: Neon Lime ➔ Dark Yellow ➔ Earthy Soft UI">
+            <button class="theme-toggle-btn" id="sidebar-theme-toggle" onclick="toggleTheme()" title="Klik untuk rotasi tema: Neon Lime ➔ Dark Yellow ➔ Earthy Soft UI ➔ Slate Arch">
                 <span id="sidebar-theme-label">⚡ Neon Lime</span>
             </button>
         </div>
@@ -167,35 +188,78 @@
                 </div>
 
                 <div class="chart-header">
-                    <div class="chart-info">
-                        <div class="chart-ticker-name">
-                            <span class="chart-title-symbol" id="symbol-display">BBCA</span>
-                            <span class="chart-title-fullname" id="name-display">IDX Equities</span>
-                        </div>
+                    <div class="chart-identity">
+                        <span class="chart-title-symbol" id="symbol-display">BBCA</span>
+                        <span class="chart-title-meta">
+                            <span class="chart-title-fullname" id="name-display">Memuat profil…</span>
+                            <span class="chart-title-sector" id="sector-display" hidden></span>
+                        </span>
                     </div>
                     <div class="price-metrics">
                         <span class="current-price" id="price-display">Rp 0</span>
                         <span class="price-change" id="change-display">0.00%</span>
                     </div>
-                    <!-- Technical Indicator Toggles -->
-                    <div class="legend-indicator" style="display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto;">
-                        <div class="legend-item active" id="ind-ema" onclick="toggleIndicator('ema')" style="cursor: pointer;" title="EMA 21 & EMA 50">
-                            <span class="color-dot" style="background-color: #f0883e"></span>
-                            <span>EMA 21/50</span>
-                        </div>
-                        <div class="legend-item active" id="ind-bb1" onclick="toggleIndicator('bb1')" style="cursor: pointer;" title="Bollinger Bands (20, 0.7)">
-                            <span class="color-dot" style="background-color: #38bdf8"></span>
-                            <span>BB (20,0.7)</span>
-                        </div>
-                        <div class="legend-item active" id="ind-bb2" onclick="toggleIndicator('bb2')" style="cursor: pointer;" title="Bollinger Bands (20, 2.0)">
-                            <span class="color-dot" style="background-color: #fbbf24"></span>
-                            <span>BB (20,2.0)</span>
-                        </div>
-                        <div class="legend-item active" id="ind-rsi" onclick="toggleIndicator('rsi')" style="cursor: pointer;" title="RSI (14) Sub-chart (20-50-80)">
-                            <span class="color-dot" style="background-color: #f97316"></span>
-                            <span>RSI(14)</span>
-                        </div>
+                </div>
+
+                <!-- Technical Indicator Toggles (baris terpisah, tidak menekan header) -->
+                <div class="legend-indicator chart-controls" id="chart-controls">
+                    <span class="legend-caption chart-controls-label">Tampilan</span>
+                    <div class="chart-controls-row">
+                    <span class="legend-candle" id="legend-candle-swatch" title="Warna candle &amp; volume mengikuti tema aktif">
+                        <span class="legend-candle-up" id="legend-candle-up"></span>
+                        <span class="legend-candle-down" id="legend-candle-down"></span>
+                        <span class="legend-candle-lbl">Candle / Volume</span>
+                    </span>
+                    <!-- Tipe Candle: Standar vs Heikin Ashi (OHLC sintetis) -->
+                    <div class="chart-mode-switch" id="chart-mode-switch" role="group" aria-label="Tipe Candle">
+                        <span class="chart-switch-label">Tipe</span>
+                        <button type="button" class="chart-mode-btn active" id="chart-mode-candle" data-chart-mode="candlestick" aria-pressed="true" onclick="setChartMode('candlestick')" title="Candle standar (OHLC aktual)">Candle</button>
+                        <button type="button" class="chart-mode-btn" id="chart-mode-ha" data-chart-mode="heikin_ashi" aria-pressed="false" onclick="setChartMode('heikin_ashi')" title="Heikin Ashi: OHLC sintetis (rata-rata), bukan harga transaksi. Level Entry/SL/TP tetap harga aktual.">Heikin Ashi</button>
                     </div>
+                    <!-- Sumber Indikator: Harga Aktual vs HA (aktif hanya saat candle HA) -->
+                    <div class="chart-mode-switch is-disabled" id="indicator-source-switch" role="group" aria-label="Sumber Indikator" aria-disabled="true">
+                        <span class="chart-switch-label">Sumber</span>
+                        <button type="button" class="chart-mode-btn active" id="indicator-source-actual" data-indicator-source="actual" aria-pressed="true" onclick="setIndicatorSource('actual')" title="Indikator dihitung dari harga aktual — konsisten dengan kartu analisis FIOS">Harga Aktual</button>
+                        <button type="button" class="chart-mode-btn" id="indicator-source-ha" data-indicator-source="heikin_ashi" aria-pressed="false" aria-disabled="true" onclick="setIndicatorSource('heikin_ashi')" title="Aktifkan Heikin Ashi dulu untuk memilih sumber indikator HA">HA</button>
+                    </div>
+                    </div>
+
+                    <span class="legend-caption chart-controls-label">Indikator</span>
+                    <div class="chart-controls-row chart-controls-row--indicators">
+                    <div class="legend-item" id="ind-ema" onclick="toggleIndicator('ema')" title="EMA 21 &amp; EMA 50">
+                        <span class="color-dot" style="background-color: #f0883e"></span>
+                        <span>EMA 21/50</span>
+                    </div>
+                    <div class="legend-item" id="ind-bb1" onclick="toggleIndicator('bb1')" title="Bollinger Bands (20, 0.7)">
+                        <span class="color-dot" style="background-color: rgba(255, 255, 255, 0.55)"></span>
+                        <span>BB (20,0.7)</span>
+                    </div>
+                    <div class="legend-item" id="ind-bb2" onclick="toggleIndicator('bb2')" title="Bollinger Bands (20, 2.0)">
+                        <span class="color-dot" style="background-color: #fbbf24"></span>
+                        <span>BB (20,2.0)</span>
+                    </div>
+                    <div class="legend-item" id="ind-rsi" onclick="toggleIndicator('rsi')" title="RSI (14) Sub-chart (20-50-80)">
+                        <span class="color-dot" style="background-color: #f97316"></span>
+                        <span>RSI (14)</span>
+                    </div>
+                    <div class="legend-item" id="ind-obv" onclick="toggleIndicator('obv')" title="On-Balance Volume (Tier-A): proxy alur dana saat data broker EOD absen">
+                        <span class="color-dot" style="background-color: #38bdf8"></span>
+                        <span>OBV</span>
+                    </div>
+                    <div class="legend-item" id="ind-flow" onclick="toggleIndicator('flow')" title="Alur Dana (SAPTA/Dow): status broker/asing, OBV divergence, &amp; provenance data">
+                        <span class="color-dot" style="background-color: #a855f7"></span>
+                        <span>Flow</span>
+                    </div>
+                    <div class="legend-item" id="ind-vpd" onclick="toggleIndicator('vpd')" title="Volume-Price Divergence (VPD): konflik tren harga vs volume (pivot-based)">
+                        <span class="color-dot" style="background-color: #22d3ee"></span>
+                        <span>VPD</span>
+                    </div>
+                    </div>
+                </div>
+
+                <!-- Panel Flow: status alur dana & provenance data (SAPTA/Dow) -->
+                <div id="flow-panel" style="display:none; margin:6px 0 0; padding:8px 12px; border:1px solid rgba(168,85,247,0.35); border-radius:8px; background:rgba(168,85,247,0.08); font-size:0.78rem; color:var(--text-muted);">
+                    <span id="flow-panel-content">Memuat alur dana…</span>
                 </div>
 
                 <div class="chart-container-wrapper">
@@ -209,10 +273,11 @@
                 <div class="bento-card">
                     <div class="bento-card-header">
                         <span class="bento-card-title">FIOS VIEW & STATUS</span>
+                        <span id="hero-buy-area-badge" style="font-size: 0.72rem; font-weight: 700; color: var(--accent, #e3b341); padding: 2px 8px; border-radius: 4px; background: rgba(227, 179, 65, 0.1); border: 1px solid rgba(227, 179, 65, 0.25);">AREA: --</span>
                         <span id="hero-confidence-ring" style="display: none;">--</span>
                     </div>
                     <div class="bento-radial-body">
-                        <div>
+                        <div style="flex: 1; min-width: 0;">
                             <div class="bento-status-badge" id="hero-thesis-title">ANALYZING...</div>
                             <div class="bento-phase-desc" id="hero-thesis-sub">Memuat Data Pasar...</div>
                         </div>
@@ -227,7 +292,7 @@
                             </div>
                         </div>
                     </div>
-                    <p class="bento-phase-desc" id="hero-facts-prose">Mengambil data multi-layer Dow Phase, Bandarmology, & Kalman Equilibrium...</p>
+                    <div class="cio-thesis-box" id="hero-facts-prose">Mengambil data multi-layer Dow Phase, Bandarmology, & Kalman Equilibrium...</div>
                 </div>
 
                 <!-- Bento 2: Phase Metrics & Dynamic Progress Bars -->
@@ -383,7 +448,7 @@
                     <div class="bandar-subcard">
                         <div class="broker-side-title buy">
                             <span>Top 5 Net Buyers (Daily)</span>
-                            <span id="total-buy-val" style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;">+Rp 409.7B</span>
+                            <span id="total-buy-val" style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;">--</span>
                         </div>
                         <div id="top-buyers-list" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
                             <!-- Injected with proportional bars -->
@@ -394,7 +459,7 @@
                     <div class="bandar-subcard">
                         <div class="broker-side-title sell">
                             <span>Top 5 Net Sellers (Daily)</span>
-                            <span id="total-sell-val" style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;">-Rp 674.8B</span>
+                            <span id="total-sell-val" style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;">--</span>
                         </div>
                         <div id="top-sellers-list" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
                             <!-- Injected with proportional bars -->
@@ -486,11 +551,9 @@
                                     <span style="font-size: 0.72rem; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.5px;">
                                         🎯 Zona Serap Bandar (Absorption Band)
                                     </span>
-                                    <span id="diag-safety-pill" style="font-size: 0.68rem; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,0.3);">--</span>
                                 </div>
-                                <div style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px;">
+                                <div style="margin-top: 6px;">
                                     <span style="font-size: 1.05rem; font-weight: 800; font-family: 'JetBrains Mono', monospace; color: var(--text-main);" id="diag-abs-range">Rp -- s/d Rp --</span>
-                                    <span style="font-size: 0.7rem; color: var(--text-muted);">Modal Avg: <b id="diag-abs-avg" style="color: var(--text-main);">--</b></span>
                                 </div>
                                 <div style="font-size: 0.68rem; color: var(--text-muted); margin-top: 4px;" id="diag-abs-note">
                                     Rentang harga konsentrasi akumulasi bandar selama 10 hari terakhir
@@ -643,6 +706,7 @@
                         </div>
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <select id="screener-universe-select" class="screener-universe-dropdown" onchange="changeScreenerUniverse(this.value)" title="Pilih Universe Screener">
+                                <option value="confluence">👑 Triple Confluence (Whale + Scalper + Trend)</option>
                                 <option value="watchlist">⭐ Watchlist Utama</option>
                                 <option value="whale">🐋 Whale Detector (Institusi Global)</option>
                                 <option value="pullback">🎯 Pullback Sehat (Priority Notch)</option>
@@ -652,6 +716,10 @@
                                 <option value="banking">🏦 Sektor Perbankan</option>
                                 <option value="miners">⛏️ Komoditas & Energi</option>
                             </select>
+                            <button id="funnel-intraday-btn" class="btn btn-sm" onclick="openFunnelModal('intraday')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(63, 185, 80, 0.15); color: #3fb950; border: 1px solid rgba(63, 185, 80, 0.35); border-radius: 6px; cursor: pointer;" title="Screener Funnel: vote seluruh preset + verifikasi engine, gaya intraday">🎯 Funnel Intraday</button>
+                            <button id="funnel-btst-btn" class="btn btn-sm" onclick="openFunnelModal('btst')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(88, 166, 255, 0.15); color: #58a6ff; border: 1px solid rgba(88, 166, 255, 0.35); border-radius: 6px; cursor: pointer;" title="Screener Funnel gaya BTST: beli sore, jual pagi">🌙 Funnel BTST</button>
+                            <button id="funnel-swing-btn" class="btn btn-sm" onclick="openFunnelModal('swing')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(163, 113, 247, 0.15); color: #a371f7; border: 1px solid rgba(163, 113, 247, 0.35); border-radius: 6px; cursor: pointer;" title="Screener Funnel gaya Swing: satu-satunya profil net-positif (TP 8%/SL 4%, tahan 5-10 hari)">📈 Funnel Swing</button>
+                            <button id="scalper-radar-btn" class="btn btn-sm" onclick="openScalperRadarModal()" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(227, 179, 65, 0.15); color: #e3b341; border: 1px solid rgba(227, 179, 65, 0.35); border-radius: 6px; cursor: pointer;" title="Buka Two-Stage Scalper Radar">⚡ Radar Scalper</button>
                             <button id="screener-refresh-btn" class="btn btn-sm btn-secondary" onclick="loadScreenerMatrix(true)" style="padding: 4px 8px; font-size: 0.75rem;" title="Refresh Data Realtime">🔄</button>
                         </div>
                     </div>
@@ -693,36 +761,22 @@
                             style="background-color: transparent; border: 1px solid var(--border-color); padding: 4px 8px; font-size: 0.8rem; cursor: pointer; color: var(--text-muted);">Clear</button>
                     </div>
                     <div class="bot-messages" id="bot-messages">
-                        <div class="message welcome" id="ai-welcome-box">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; gap: 6px;">
-                                <b style="font-size: 0.88rem; color: var(--text-main);">Trading Thesis & Skenario Taktis</b>
-                                <span class="broker-badge buy" id="ai-scenario-ticker-badge" style="font-size: 0.75rem; font-weight: 800; padding: 2px 8px; font-family: 'JetBrains Mono', monospace;">BBCA</span>
+                        <!-- Decision Gate Strip: ringkas, tanpa angka TP/SL (sudah di chart). -->
+                        <div class="decision-gate is-wait" id="ai-decision-gate" aria-live="polite">
+                            <div class="dg-head">
+                                <span class="dg-ticker" id="dg-ticker">—</span>
+                                <span class="dg-status" id="dg-status">MENUNGGU</span>
+                                <span class="dg-count" id="dg-count">— / 3</span>
                             </div>
-                            <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px;" id="ai-scenario-subtitle">
-                                Status pasar & kalkulasi target/risiko tervalidasi secara sistematis.
+                            <div class="dg-body" id="dg-body">Menunggu payload orchestrator…</div>
+                            <div class="dg-meta">
+                                <span id="dg-veto">Veto —</span>
+                                <span id="dg-prov">Data —</span>
+                                <button type="button" id="dg-reasons-btn" class="dg-btn"
+                                    aria-expanded="false" aria-controls="dg-reasons"
+                                    onclick="toggleDecisionGateReasons()">Alasan</button>
                             </div>
-
-                            <!-- Expandable Scenarios (Mockup 3) -->
-                            <div class="ai-scenario-accordion" style="margin-top: 10px;">
-                                <div class="ai-scenario-header" onclick="toggleAccordion('bull-scenario')">
-                                    <span id="ai-bull-title">📈 Skenario Bullish Target (BBCA)</span>
-                                    <span id="bull-arrow">▼</span>
-                                </div>
-                                <div class="ai-scenario-body open" id="bull-scenario">
-                                    <p style="margin: 0 0 6px 0; font-size: 0.84rem; color: var(--profit); font-weight: 700; font-family: 'JetBrains Mono', monospace;" id="ai-bull-target">Target BBCA: Rp 6.575 – Rp 6.850 (+4.0%)</p>
-                                    <p style="margin: 0; font-size: 0.77rem; color: var(--text-muted); line-height: 1.45;" id="ai-bull-desc">Di Area Demand Zone (Modal Bandar Avg) — Akumulasi Bertahap</p>
-                                </div>
-                            </div>
-                            <div class="ai-scenario-accordion" style="margin-top: 8px;">
-                                <div class="ai-scenario-header" onclick="toggleAccordion('bear-scenario')">
-                                    <span id="ai-bear-title">📉 Skenario Risiko Bearish (BBCA)</span>
-                                    <span id="bear-arrow">▼</span>
-                                </div>
-                                <div class="ai-scenario-body" id="bear-scenario">
-                                    <p style="margin: 0 0 6px 0; font-size: 0.84rem; color: var(--loss); font-weight: 700; font-family: 'JetBrains Mono', monospace;" id="ai-bear-target">Stop Loss / Invalidation BBCA: &lt; Rp 6.225 (-1.6%)</p>
-                                    <p style="margin: 0; font-size: 0.77rem; color: var(--text-muted); line-height: 1.45;" id="ai-bear-desc">Anti-Sweep SL (Support Kunci - 2 Tick BEI)</p>
-                                </div>
-                            </div>
+                            <ul class="dg-reasons hidden" id="dg-reasons"></ul>
                         </div>
                     </div>
                     <div class="quick-commands">
@@ -820,6 +874,7 @@
                     <option value="neon">⚡ Neon Lime Dark (High Contrast)</option>
                     <option value="yellow">🟡 Dark Yellow Gold (Wealth Terminal)</option>
                     <option value="earthy">🌿 Earthy Minimalism (Soft UI Light)</option>
+                    <option value="slate">▦ Slate Arch (FIOS 2.0 — default layout Arch)</option>
                 </select>
                 <small style="color: var(--text-muted); font-size: 0.76rem; margin-top: 6px; display: block;">Perubahan tema aktif secara instan tanpa perlu memuat ulang halaman.</small>
             </div>
@@ -843,6 +898,12 @@
                     <span class="status-dot" id="sb-status-dot"></span>
                     <span id="sb-status-text">Status: Loading...</span>
                 </div>
+                <div class="token-lock-badge unlocked" id="sb-lock-badge">
+                    <span id="sb-lock-icon">🔓</span>
+                    <span id="sb-lock-text">Belum terverifikasi — tempel token lalu klik Verifikasi &amp; Kunci</span>
+                </div>
+                <button class="btn" type="button" id="sb-verify-btn"
+                    style="width: 100%; margin-top: 10px; padding: 10px;">🔍 Verifikasi &amp; Kunci Token</button>
             </div>
         </div>
 
@@ -1051,19 +1112,76 @@
             <span>💡 <b>Tip:</b> Tekan <code>Esc</code> untuk menutup · Tekan <code>⌘K</code> atau <code>Ctrl+K</code> kapan saja untuk membuka</span>
             <span style="color: var(--accent); font-weight: 600;">FIOS Pulse-CLI</span>
         </div>
-    </div>
-
+    </div> <!-- End cmd-palette-modal -->
 
     </div> <!-- End fios-main-wrapper -->
 
+    <!-- Two-Stage Scalper Radar Modal & Backdrop -->
+    <div class="scalper-radar-backdrop" id="scalper-radar-backdrop" style="display: none;" onclick="closeScalperRadarModal()"></div>
+    <div class="scalper-radar-backdrop" id="funnel-backdrop" style="display: none;" onclick="closeFunnelModal()"></div>
+    <div class="scalper-radar-modal" id="funnel-modal" style="display: none;">
+        <div class="scalper-radar-header">
+            <h3 id="funnel-modal-title" style="margin: 0; font-size: 1rem; font-weight: 800; color: var(--text-main);">🎯 Screener Funnel</h3>
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <button class="btn btn-sm" onclick="showFunnelJournal()" style="padding: 4px 10px; font-size: 0.74rem; background: rgba(88, 166, 255, 0.15); color: #58a6ff; border: 1px solid rgba(88, 166, 255, 0.35); border-radius: 6px; cursor: pointer;" title="Statistik hit-rate jurnal sinyal">📊 Statistik Jurnal</button>
+                <button class="btn btn-sm btn-secondary" onclick="closeFunnelModal()" style="padding: 4px 10px; font-size: 0.8rem;">✕</button>
+            </div>
+        </div>
+        <div class="scalper-radar-body" id="funnel-content"></div>
+    </div>
+
+    <div class="scalper-radar-modal" id="scalper-radar-modal" style="display: none;">
+        <div class="scalper-radar-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <span style="font-size: 1.2rem;">⚡</span>
+                <div>
+                    <h3 style="font-size: 1rem; font-weight: 800; color: var(--accent, #e3b341); margin: 0;">Two-Stage Scalper Radar</h3>
+                    <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
+                        Stage 1: Filter Presisi Matematika (Surge, CR3, Asimetri) &rarr; Stage 2: Taktik Eksekusi AI
+                    </div>
+                </div>
+            </div>
+            <button onclick="closeScalperRadarModal()" style="background: transparent; border: none; color: var(--text-muted); font-size: 1.4rem; cursor: pointer; padding: 0 4px;" title="Tutup">&times;</button>
+        </div>
+        <div class="scalper-radar-body" id="scalper-radar-content">
+            <div style="padding: 24px; text-align: center; color: var(--text-muted); font-size: 0.82rem;">
+                <span class="spinner" style="display:inline-block; width:16px; height:16px; border:2px solid var(--primary); border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:8px;"></span>
+                Memindai universe emiten & menyusun skenario scalper...
+            </div>
+        </div>
+    </div>
+
+    <!-- FIOS Arch Layout — shell + relocation adapter + bootstrap.
+         Diletakkan SEBELUM modul produksi agar relokasi node selesai lebih dulu
+         (chart.js merekam #chart-container / #ticker-input / .tf-btn saat eval). -->
+    <script src="/js/arch/shell.js?v=20261119_railmenu_v1"></script>
+    <script src="/js/arch/adapter.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/bootstrap.js?v=20261118_arch_v1"></script>
+
     <!-- Pulse Modular Frontend & Global Orchestrator -->
-    <script src="/js/theme.js?v=20260914_v6"></script>
-    <script src="/js/commands.js?v=20260914_v6"></script>
-    <script src="/js/chart.js?v=20260914_v6"></script>
-    <script src="/js/broker.js?v=20260914_v6"></script>
-    <script src="/js/screener.js?v=20260914_v6"></script>
-    <script src="/js/settings.js?v=20260914_v6"></script>
-    <script src="/js/terminal.js?v=20260914_v6"></script>
-    <script src="/js/orchestrator.js?v=20260914_v6"></script>
+    <script src="/js/theme.js?v=20261116_funnel_v2"></script>
+    <script src="/js/commands.js?v=20261116_funnel_v2"></script>
+    <script src="/js/chart.js?v=20261118_header_v2"></script>
+    <script src="/js/broker.js?v=20261116_funnel_v2"></script>
+    <script src="/js/screener.js?v=20261116_funnel_v2"></script>
+    <script src="/js/settings.js?v=20261116_fios_jwt_v1"></script>
+    <script src="/js/terminal.js?v=20261116_funnel_v2"></script>
+    <script src="/js/orchestrator.js?v=20261119_smcplan_v1"></script>
+    <script src="/js/plan-overlay.js?v=20261119_smcplan_v1"></script>
+    <script src="/js/chart-markers.js?v=20261118_ha_dual_v1"></script>
+    <script src="/js/chart-mode.js?v=20261118_ha_dual_v1"></script>
+    <!-- FIOS Arch Layout — modul panel (hanya aktif di layout arch) -->
+    <script src="/js/arch/position-size.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/quotes.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/modal-watch.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/bar.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/indicator.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/hud.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/telemetry.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/decision.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/watchlist.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/multitf.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/palette.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/hotkeys.js?v=20261118_arch_v1"></script>
 </body>
 </html>

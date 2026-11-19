@@ -1,12 +1,34 @@
-// Pulse Theme Engine Module (3 Distinct Financial Themes)
-// Neon Lime Dark | Dark Yellow Gold | Earthy Minimalism Soft UI
+// Pulse Theme Engine Module (4 Distinct Financial Themes)
+// Neon Lime Dark | Dark Yellow Gold | Earthy Minimalism Soft UI | Slate (FIOS 2.0 Arch)
 
-const THEME_CYCLE = ['neon', 'yellow', 'earthy'];
+const THEME_CYCLE = ['neon', 'yellow', 'earthy', 'slate'];
 const THEME_LABELS = {
     'neon': '⚡ Neon Lime',
     'yellow': '🟡 Dark Yellow',
-    'earthy': '🌿 Earthy Soft UI'
+    'earthy': '🌿 Earthy Soft UI',
+    'slate': '▦ Slate Arch'
 };
+
+const LS_THEME = 'fios_theme';
+const LS_THEME_EXPLICIT = 'fios_theme_explicit';
+
+// Default tema mengikuti LAYOUT: Arch (FIOS 2.0) → Slate, Classic → Neon.
+const LAYOUT_DEFAULT_THEME = { arch: 'slate', classic: 'neon' };
+
+function currentLayoutName() {
+    return document.documentElement.getAttribute('data-layout') === 'arch' ? 'arch' : 'classic';
+}
+
+function defaultThemeForLayout() {
+    return LAYOUT_DEFAULT_THEME[currentLayoutName()] || 'neon';
+}
+
+// Pilihan pengguna hanya dianggap eksplisit bila dibuat lewat tombol tema /
+// dropdown drawer (ditandai LS_THEME_EXPLICIT). Nilai yang hanya hasil default
+// otomatis TIDAK dianggap pilihan, sehingga default per-layout tetap berlaku.
+function isThemeExplicit() {
+    try { return localStorage.getItem(LS_THEME_EXPLICIT) === '1'; } catch (e) { return false; }
+}
 
 function getSavedTheme() {
     try {
@@ -15,25 +37,29 @@ function getSavedTheme() {
         if (paramTheme && THEME_CYCLE.includes(paramTheme)) {
             return paramTheme;
         }
-        const saved = localStorage.getItem('fios_theme');
-        if (saved && THEME_CYCLE.includes(saved)) {
-            return saved;
+        if (isThemeExplicit()) {
+            const saved = localStorage.getItem(LS_THEME);
+            if (saved && THEME_CYCLE.includes(saved)) return saved;
         }
     } catch (e) {
         console.warn('LocalStorage error reading theme:', e);
     }
-    return 'neon'; // Default: Neon Lime Dark
+    return defaultThemeForLayout();
 }
 
-function applyTheme(themeName) {
+// Penerap tema INTERNAL. Dipanggil dengan (nama, isExplicit).
+// Nama sengaja berbeda dari window.applyTheme agar penimpaan ekspor publik
+// di bawah tidak menciptakan rekursi (applyTheme → applyTheme → ...).
+function applyThemeInternal(themeName, isExplicit) {
     if (!THEME_CYCLE.includes(themeName)) {
-        themeName = 'neon';
+        themeName = defaultThemeForLayout();
     }
 
     document.documentElement.setAttribute('data-theme', themeName);
 
     try {
-        localStorage.setItem('fios_theme', themeName);
+        localStorage.setItem(LS_THEME, themeName);
+        if (isExplicit) localStorage.setItem(LS_THEME_EXPLICIT, '1');
     } catch (e) {
         console.warn('LocalStorage error saving theme:', e);
     }
@@ -67,24 +93,31 @@ function toggleTheme() {
     const current = document.documentElement.getAttribute('data-theme') || 'neon';
     const nextIndex = (THEME_CYCLE.indexOf(current) + 1) % THEME_CYCLE.length;
     const nextTheme = THEME_CYCLE[nextIndex];
-    applyTheme(nextTheme);
+    applyThemeInternal(nextTheme, true); // aksi pengguna → pilihan eksplisit
 
     if (typeof showToast === 'function') {
         showToast(`🎨 Tema: ${THEME_LABELS[nextTheme]}`);
     }
 }
 
-// Auto-initialize theme on script execution
+// Auto-initialize theme on script execution.
+// Tidak bertanda eksplisit: bila pengguna belum pernah memilih tema, tema
+// mengikuti layout aktif (Arch → Slate, Classic → Neon).
 (function initTheme() {
-    const initialTheme = getSavedTheme();
-    applyTheme(initialTheme);
+    applyThemeInternal(getSavedTheme());
 })();
 
 window.PulseTheme = {
-    apply: applyTheme,
+    // Dipakai dropdown drawer & tombol tema → selalu pilihan EKSPLISIT.
+    apply: function (themeName) { return applyThemeInternal(themeName, true); },
     toggle: toggleTheme,
-    get: () => document.documentElement.getAttribute('data-theme') || 'neon'
+    get: () => document.documentElement.getAttribute('data-theme') || 'neon',
+    defaultForLayout: defaultThemeForLayout,
+    isExplicit: isThemeExplicit,
+    clearExplicit: function () {
+        try { localStorage.removeItem(LS_THEME_EXPLICIT); } catch (e) { /* noop */ }
+    }
 };
 window.toggleTheme = toggleTheme;
-window.applyTheme = applyTheme;
+window.applyTheme = function (themeName) { return applyThemeInternal(themeName, true); };
 window.getSavedTheme = getSavedTheme;

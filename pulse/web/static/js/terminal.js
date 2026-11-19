@@ -4,6 +4,28 @@
         let botThinkingTimer = null;
         let botAbortController = null;
 
+        function isIncompleteResponse(text) {
+            return /^⚠️ Respons AI dari model/.test(String(text || '').trim());
+        }
+
+        async function syncActiveAgentModel() {
+            try {
+                const response = await fetch('/api/settings');
+                if (!response.ok) return;
+                const data = await response.json();
+                const model = data && data.ai && data.ai.model;
+                const label = document.getElementById('active-agent-label');
+                if (label && model) label.textContent = model;
+                document.querySelectorAll('.agent-dropdown-item').forEach(function (btn) {
+                    btn.classList.remove('active');
+                });
+            } catch (err) {
+                console.warn('Model label sync skipped:', err);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', syncActiveAgentModel);
+
         function showThinkingLoader(initialText = 'Sedang memproses...') {
             if (botThinkingId) {
                 removeMessage(botThinkingId);
@@ -153,7 +175,12 @@
                         try {
                             const parsed = JSON.parse(dataContent);
                             if (parsed.error) {
-                                throw new Error(parsed.error);
+                                // Tampilkan error ke user, jangan telan di console.
+                                // Ini mencegah loader berputar tanpa akhir.
+                                clearThinkingLoader();
+                                appendMessage('⚠️ ' + parsed.error, 'system');
+                                isStreamFinished = true;
+                                break;
                             }
                             if (parsed.chunk) {
                                 if (!botMsgEl) {
@@ -180,7 +207,7 @@
                     }
                 }
 
-                if (botMsgEl && accumulatedText) {
+                if (botMsgEl && accumulatedText && !isIncompleteResponse(accumulatedText)) {
                     const copyBtn = document.createElement('button');
                     copyBtn.className = 'copy-msg-btn';
                     copyBtn.title = 'Copy response text for WhatsApp / Telegram';
@@ -481,20 +508,8 @@
 
         function clearBotChat() {
             const container = document.getElementById('bot-messages');
-            if (container) {
-                const welcomeBox = document.getElementById('ai-welcome-box');
-                const welcomeClone = welcomeBox ? welcomeBox.cloneNode(true) : null;
-                container.innerHTML = '';
-                if (welcomeClone) {
-                    container.appendChild(welcomeClone);
-                } else {
-                    container.innerHTML = `
-                        <div class="message welcome">
-                            Chat cleared. Halo Aku FIOS 5.0, asisten personal Anda untuk mengarungi IHSG. Silahkan gunakan tombol cepat untuk kebutuhan akses, atau <code>/analyze IHSG</code>
-                        </div>
-                    `;
-                }
-            }
+            // Decision Gate berada di luar container ini — sengaja dipertahankan.
+            if (container) container.innerHTML = '';
             // Clear backend session history
             fetch('/api/command', {
                 method: 'POST',
@@ -633,32 +648,44 @@
         function runQuickCommand(cmdType) {
             const botInput = document.getElementById('bot-input');
             if (!botInput) return;
+            // Beberapa alias dari sisi user agar semua shortcut konsisten.
+            if (cmdType === 'macro') cmdType = 'overview';
 
-            let cmdText = '';
-            if (cmdType === 'overview') {
-                cmdText = '/overview';
-                botInput.value = cmdText;
-                sendBotMessage();
-                return;
-            } else if (cmdType === 'fast') {
-                cmdText = '/fast';
-                botInput.value = cmdText;
-                sendBotMessage();
-                return;
-            } else if (cmdType === 'dow') {
-                cmdText = '/dow ';
-            } else if (cmdType === 'bandar') {
-                cmdText = '/bandar ';
-            } else if (cmdType === 'analyze') {
-                cmdText = '/analyze ';
-            } else if (cmdType === 'technical') {
-                cmdText = '/ta ';
-            } else if (cmdType === 'fios') {
-                cmdText = '/fios ';
+            // Peta perintah: yang butuh ticker akan diisi dari chart aktif.
+            const cmdMap = {
+                overview: '/overview',
+                fast: '/fast',
+                dow: '/dow ',
+                bandar: '/bandar ',
+                analyze: '/analyze ',
+                technical: '/ta ',
+                fios: '/fios ',
+            };
+            let cmdText = cmdMap[cmdType];
+            if (!cmdText) return;
+
+            const needsTicker = /\/\w+\s$/.test(cmdText);
+            if (needsTicker) {
+                const active = (window.currentScreenerTicker || (typeof tickerInput !== 'undefined' && tickerInput && tickerInput.value) || '').trim().toUpperCase();
+                if (!active) {
+                    // Tidak ada ticker aktif: beri konteks singkat, lalu fokuskan input.
+                    if (typeof appendMessage === 'function') {
+                        appendMessage('Pilih saham dulu (ketik kode atau klik chip di atas), lalu klik lagi tombol ini.', 'system');
+                    }
+                    botInput.focus();
+                    return;
+                }
+                cmdText += active;
             }
 
-            botInput.value = cmdText;
-            botInput.focus();
+            // Selalu KIRIM perintah, bukan sekadar mengisi input (perilaku lama
+            // yang membuat tombol terasa "tidak berfungsi").
+            if (typeof sendBotMessage === 'function') {
+                sendBotMessage(cmdText);
+            } else {
+                botInput.value = cmdText;
+                botInput.focus();
+            }
         }
 
         // Command palette functions are modularized in /js/commands.js
@@ -708,25 +735,13 @@
             const labelEl = document.getElementById('active-agent-label');
             if (labelEl) labelEl.innerText = labelText;
 
-            // Dynamically update welcome greeting message
-            let personaName = 'Fio!';
-            if (modeKey === 'qwen' || modeKey === 'flash') {
-                personaName = 'Wen!';
-            } else if (modeKey === 'xmi' || modeKey === 'mimo') {
-                personaName = 'Mo!';
-            } else if (modeKey === 'mm27' || modeKey === 'minimax') {
-                personaName = 'Mini!';
-            }
-            const welcomeEl = document.querySelector('.message.welcome');
-            if (welcomeEl) {
-                welcomeEl.innerHTML = `Halo aku <b>${personaName}</b> barista pagi ini.<br>Silahkan gunakan tombol cepat dibawah untuk kebutuhan akses,<br><code>/help</code> untuk lihat semua menu atau coba langsung<br><code>/analyze IHSG</code>`;
-            }
-
             fetch('/api/command', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: `/models ${modelId}` })
-            }).then(res => res.json()).then(data => {
+            }).then(res => res.json()).then(() => {
+                const activeLabel = document.getElementById('active-agent-label');
+                if (activeLabel) activeLabel.innerText = modelId;
                 showToast(`⚡ AI Agent switched to ${toastMsg}`);
             }).catch(err => {
                 console.error('Failed to switch agent model:', err);

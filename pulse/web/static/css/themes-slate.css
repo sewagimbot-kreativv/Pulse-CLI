@@ -1,0 +1,70 @@
+/* ==========================================================================
+   FIOS Theme Profile 4 — "Slate" (FIOS 2.0 · 7-Hour Eye-Comfort Matte Slate)
+   --------------------------------------------------------------------------
+   Dimuat SETELAH css/themes.css sehingga menimpa :root untuk data-theme="slate".
+   Kosakata token identik dengan 3 profil lain agar seluruh css/styles.css dan
+   css/arch/*.css bekerja tanpa perubahan.
+
+   Palet diambil dari layout "Architectural Grid" (FIOS 2.0):
+     canvas #0B0D10 · surface #101318 · elevated #161A22
+     grid #1E222B · focus #2D3442
+     text #E6EAF0 / #D1D6DF / #7E8694 · accent chartreuse #D4F34A
+   ========================================================================== */
+
+[data-theme="slate"] {
+    --theme-name: 'slate';
+
+    /* Permukaan */
+    --bg-outer: #0B0D10;
+    --bg-app: #0E1115;
+    --bg-card: #101318;
+    --bg-card-hover: #161A22;
+    --bg-input: #0B0D10;
+    --border-color: #1E222B;
+    --border-subtle: rgba(230, 234, 240, 0.06);
+    --border-strong: #2D3442;
+
+    /* Aksen & Color Statement */
+    --accent: #D4F34A;
+    --accent-hover: #E2FA79;
+    --accent-mint: #34D399;
+    --accent-green: #34D399;
+    --accent-gold: #FBBF24;
+    --accent-fg: #0B0D10;
+
+    /* Semantic Text */
+    --text-main: #E6EAF0;
+    --text-muted: #D1D6DF;
+    --text-dim: #7E8694;
+
+    /* Profit / Loss */
+    --profit: #34D399;
+    --loss: #F87171;
+    --warning: #FBBF24;
+
+    /* M3 Surface Container Mapping */
+    --surface-dim: #0B0D10;
+    --surface: #101318;
+    --surface-container-low: #0E1115;
+    --surface-container: #161A22;
+    --surface-container-high: #1B2029;
+    --surface-container-highest: #232A35;
+    --primary: #D4F34A;
+    --primary-container: rgba(212, 243, 74, 0.12);
+    --on-primary: #0B0D10;
+    --on-primary-container: #D4F34A;
+    --outline-variant: #2D3442;
+
+    /* Chart Background & Grid */
+    --chart-bg: #0B0D10;
+    --chart-grid: rgba(230, 234, 240, 0.045);
+    --chart-text: #7E8694;
+    --candle-up: #34D399;
+    --candle-down: #F87171;
+
+    /* Theme Character Tokens — arsitektural: radius kecil, bayangan tipis */
+    --card-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    --card-radius: 2px;
+    --accent-glow: 0 0 0 rgba(212, 243, 74, 0);
+    --pill-border: 1px solid rgba(212, 243, 74, 0.28);
+}

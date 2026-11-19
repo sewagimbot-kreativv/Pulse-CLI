@@ -1,0 +1,12 @@
+# CLIProxyAPI Configuration — Antigravity Local Proxy
+# Dipakai oleh Pulse-CLI sebagai backend AI (lihat PULSE_AI__BASE_URL).
+# Port 8317 konsisten dengan .env dan config/pulse.yaml.
+# Jalankan: PORT=8317 ./cliproxyapi --config config/cliproxy.yaml
+
+host: "127.0.0.1"
+port: 8317
+
+auth-dir: "~/.cli-proxy-api"
+
+# Nonaktifkan updater otomatis agar start cepat & tidak bergantung internet.
+remote-update: false

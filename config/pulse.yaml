@@ -7,19 +7,27 @@ debug: false
 
 # AI Configuration (CLIProxyAPI)
 ai:
+  provider: "cliproxy"
   base_url: "http://localhost:8317/v1"
   api_key: "opencode"
-  default_model: "gemini-2.5-flash"
+  default_model: "gemini-3-flash"
   temperature: 0.7
   max_tokens: 4096
   timeout: 120
   
   available_models:
-    gemini-2.5-flash: "Gemini 2.5 Flash [Antigravity]"
-    gemini-2.5-flash-lite: "Gemini 2.5 Flash Lite [Antigravity]"
-    gemini-claude-sonnet-4-5: "Claude Sonnet 4.5 [Antigravity]"
-    gemini-claude-sonnet-4-5-thinking: "Claude Sonnet 4.5 Thinking [Antigravity]"
-    gemini-claude-opus-4-5-thinking: "Claude Opus 4.5 Thinking [Antigravity]"
+    gemini-3-flash: "Gemini 3 Flash [Antigravity] · Cepat"
+    gemini-3.1-flash-lite: "Gemini 3.1 Flash Lite [Antigravity] · Teringan"
+    gemini-3.5-flash-lite: "Gemini 3.5 Flash Lite [Antigravity]"
+    gemini-3.8-flash-high: "Gemini 3.8 Flash High [Antigravity] · Reasoning"
+    gemini-3.8-flash-tiered: "Gemini 3.8 Flash Tiered [Antigravity]"
+    gemini-4-argon-high: "Gemini 4 Argon High [Antigravity] · Premium"
+    gemini-4-carbon-high: "Gemini 4 Carbon High [Antigravity] · Premium"
+    gemini-4-hydrogen-xhigh: "Gemini 4 Hydrogen XHigh [Antigravity] · Tertinggi"
+    claude-sonnet-4-6: "Claude Sonnet 4.6 [Antigravity]"
+    claude-sonnet-5-5-high: "Claude Sonnet 5.5 High [Antigravity]"
+    claude-opus-4-6-thinking: "Claude Opus 4.6 Thinking [Antigravity]"
+    claude-opus-5-5-high: "Claude Opus 5.5 High [Antigravity]"
     gpt-oss-120b-medium: "GPT OSS 120B Medium [Antigravity]"
 
 # Stockbit Configuration

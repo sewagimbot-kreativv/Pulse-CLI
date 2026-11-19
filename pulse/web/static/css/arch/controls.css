@@ -1,0 +1,274 @@
+/* ==========================================================================
+   FIOS Arch Layout — 3/4 · CONTROLS
+   Tombol bar, timeframe, search slot, chip indikator 4x2, HUD, quick-pill.
+   ========================================================================== */
+
+/* --------------------------------------------------------------- BUTTONS -- */
+.arch-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--elevated);
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color var(--t-fast), background-color var(--t-fast), color var(--t-fast);
+}
+
+.arch-btn:hover { border-color: var(--grid-focus); }
+
+.arch-btn.is-on {
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+    border-color: var(--chartreuse);
+    font-weight: 700;
+}
+
+.arch-btn kbd,
+.arch-kbd {
+    padding: 0 3px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 9px;
+    line-height: 14px;
+}
+
+/* ------------------------------------------------------------ TIMEFRAME -- */
+.arch-tf {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    overflow: hidden;
+}
+
+/* Node .omnibar-tf-btn / .tf-btn hasil relokasi dari omnibar klasik. */
+.arch-tf .omnibar-tf-btn,
+.arch-tf .tf-btn {
+    padding: 3px 7px;
+    border: 0;
+    border-left: 1px solid var(--grid-line);
+    background: transparent;
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color var(--t-fast), background-color var(--t-fast);
+}
+
+.arch-tf .omnibar-tf-btn:first-child { border-left: 0; }
+.arch-tf .tf-btn:hover { color: var(--tx-primary); }
+
+.arch-tf .tf-btn.active {
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+    font-weight: 700;
+}
+
+/* --------------------------------------------------------- SEARCH SLOT --- */
+/* #ticker-input + #load-btn (hasil relokasi) tampil sebagai kontrol bar. */
+.arch-search .stock-picker-inner {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 3px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+}
+
+.arch-search .stock-picker-input {
+    width: 92px;
+    border: 0;
+    background: transparent;
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    outline: none;
+}
+
+.arch-search .stock-picker-icon { color: var(--tx-muted); }
+
+.arch-search .stock-picker-btn {
+    padding: 2px 6px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--elevated);
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 10px;
+    cursor: pointer;
+}
+
+/* Dropdown saran cepat tetap bekerja, cukup diposisikan ulang. */
+.arch-search { position: relative; }
+.arch-search .stock-picker-dropdown { z-index: 40; }
+
+/* ----------------------------------------------------- DISPLAY ROW ------
+   Baris "Tampilan": swatch candle + Tipe Candle + Sumber Indikator.
+   Node-nya milik produksi (.chart-mode-switch / .chart-mode-btn) sehingga
+   grafik HA dan aturan "candle standar ⇒ indikator harga aktual" tetap utuh. */
+.arch-display {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--grid-line);
+}
+
+.arch-display .chart-controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.arch-display .legend-caption {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-muted);
+}
+
+/* Caption duplikatif (dipindahkan, tidak dihapus) disembunyikan di layout arch. */
+.arch-caption-hidden { display: none !important; }
+
+/* KUNCI grid 4x2: baris indikator produksi adalah SATU div bersarang
+   (.chart-controls-row.chart-controls-row--indicators). Dengan
+   `display: contents`, 7 chip produksi menjadi grid item langsung sehingga
+   grid menjadi 7 chip + 1 chip LEVELS = 4x2. Tanpa ini, seluruh baris akan
+   dianggap satu sel. */
+.arch-ind > .chart-controls-row { display: contents; }
+
+/* -------------------------------------------------- CHIP INDIKATOR 4x2 --- */
+.arch-ind {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-bottom: 1px solid var(--grid-line);
+    background: var(--panel);
+}
+
+/* Node .legend-item hasil relokasi (#ind-ema ... #ind-vpd). */
+.arch-ind .legend-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 4px;
+    border-right: 1px solid var(--grid-line);
+    border-bottom: 1px solid var(--grid-line);
+    background: var(--panel);
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--t-fast), color var(--t-fast);
+}
+
+.arch-ind .legend-item:nth-child(4n) { border-right: 0; }
+.arch-ind .legend-item:hover { background: var(--elevated); }
+
+/* Status aktif ditandai produksi lewat ABSENNYA kelas .is-off
+   (syncIndicatorLegend() di chart.js) — bukan kelas .active. */
+.arch-ind .legend-item:not(.is-off) {
+    background: var(--elevated);
+    color: var(--tx-primary);
+    font-weight: 600;
+}
+
+.arch-ind .legend-item:not(.is-off)::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--chip-accent, var(--chartreuse));
+}
+
+.arch-ind .legend-item.is-off .color-dot { opacity: 0.45; }
+
+.arch-ind .legend-item .color-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 0;
+    flex: 0 0 auto;
+    opacity: 1;
+}
+
+/* Warna aksen bar bawah per indikator (meniru legenda produksi). */
+#ind-ema  { --chip-accent: var(--ind-ema); }
+#ind-bb1  { --chip-accent: var(--ind-bb1); }
+#ind-bb2  { --chip-accent: var(--ind-bb2); }
+#ind-rsi  { --chip-accent: var(--ind-rsi); }
+#ind-obv  { --chip-accent: var(--ind-obv); }
+#ind-flow { --chip-accent: var(--ind-flow); }
+#ind-vpd  { --chip-accent: var(--ind-vpd); }
+
+/* Sel LEVELS (dibuat modul arch) memicu applyPlanOverlay(). */
+.arch-chip-levels {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--grid-line);
+    background: var(--panel);
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--t-fast), color var(--t-fast);
+}
+
+.arch-chip-levels:hover { background: var(--elevated); }
+
+.arch-chip-levels.is-on {
+    background: var(--elevated);
+    color: var(--tx-primary);
+    font-weight: 600;
+}
+
+.arch-chip-levels.is-on::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--ind-levels);
+}
+
+.arch-chip-levels .color-dot {
+    width: 6px;
+    height: 6px;
+    background: var(--ind-levels);
+}
+
+/* ---------------------------------------------------------- HUD OHLCV ---
+   Bagian HUD, quick-pill, dan scrollbar dipindahkan ke css/arch/hud.css
+   agar setiap modul CSS tetap di bawah 300 baris.
+   ------------------------------------------------------------------------ */

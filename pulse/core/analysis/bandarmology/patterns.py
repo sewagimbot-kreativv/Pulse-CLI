@@ -219,11 +219,34 @@ class PatternDetector:
             return None
 
         share_pct = (short_buy_val / total_buy_val) * 100.0
-        if share_pct >= 20.0:
+
+        top1 = summary.top_buyers[0] if summary.top_buyers else None
+        top1_code = getattr(top1, "broker_code", "").upper().strip() if top1 else ""
+        top1_val = abs(getattr(top1, "buy_value", 0.0) or getattr(top1, "net_value", 0.0)) if top1 else 0.0
+
+        # Check institutional dominance
+        inst_buy_val = sum(
+            abs(getattr(b, "buy_value", 0.0) or getattr(b, "net_value", 0.0))
+            for b in summary.top_buyers[:5]
+            if getattr(b, "broker_code", "").upper().strip() not in short_brokers
+            and (
+                str(getattr(b, "broker_type", "")).lower() in ["asing", "pemerintah"]
+                or getattr(b, "broker_code", "").upper().strip() in {
+                    "AK", "BK", "CC", "CS", "KZ", "RX", "ZP", "NI", "OD", "TP", "LG", "DX", "HP", "BB"
+                }
+            )
+        )
+
+        # If institutional whale absorption dominates, do not trigger trap alert!
+        if (top1_code not in short_brokers and top1_val >= short_buy_val) or inst_buy_val >= short_buy_val:
+            return None
+
+        # Genuine trap: XC/MG holds >= 35% and is Top 1
+        if share_pct >= 35.0 and top1_code in short_brokers:
             names_str = ", ".join(f"{c} ({short_names.get(c, c)})" for c in set(active_codes))
             desc = (
                 f"Peringatan Short-Trading Trap: Akumulasi beli didominasi {names_str} "
-                f"({share_pct:.1f}% Top 5). Waspada potensi aksi jual balik / guyuran mendadak."
+                f"({share_pct:.1f}% Top 5) tanpa serapan institusi. Waspada potensi aksi jual balik / guyuran mendadak."
             )
             return PatternAlert(
                 pattern=BandarPattern.SHORT_TRADING_TRAP,

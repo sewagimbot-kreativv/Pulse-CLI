@@ -17,144 +17,12 @@
             const topSellersStr = topSellersArr.length > 0 ? topSellersArr.slice(0, 3).join(', ') : 'Retail';
             const foreignPct = data && data.broker_composition ? (data.broker_composition.foreign_pct || 0) : 0;
 
-            // 1. Update Hero Card FIOS View & M3 Bento Radial Arc
-            const heroThesisTitle = document.getElementById('hero-thesis-title');
-            const heroThesisSub = document.getElementById('hero-thesis-sub');
-            const heroConfRing = document.getElementById('hero-confidence-ring');
-            const heroFactsProse = document.getElementById('hero-facts-prose');
-            const radialArc = document.getElementById('radial-confidence-arc');
-            const radialVal = document.getElementById('radial-confidence-val');
-
-            if (heroThesisTitle) {
-                heroThesisTitle.innerText = phase;
-                if (phase.includes('ACC') || phase.includes('MARKUP')) {
-                    heroThesisTitle.style.color = 'var(--accent)';
-                    if (heroThesisSub) heroThesisSub.innerText = score >= 75 ? 'Strong Smart Money Accumulation' : 'Early Markup Phase';
-                } else if (phase.includes('DIST') || phase.includes('MARKDOWN')) {
-                    heroThesisTitle.style.color = 'var(--loss)';
-                    if (heroThesisSub) heroThesisSub.innerText = 'Distribution Warning Phase';
-                } else {
-                    heroThesisTitle.style.color = 'var(--text-muted)';
-                    if (heroThesisSub) heroThesisSub.innerText = 'Consolidation / Sideways';
-                }
-            }
-
-            if (heroConfRing) heroConfRing.innerText = `${score}%`;
-            if (radialVal) radialVal.innerText = `${score}%`;
-            if (radialArc) {
-                const circum = 264;
-                const offset = Math.max(0, circum - (circum * score / 100));
-                radialArc.style.strokeDashoffset = offset;
-                radialArc.style.stroke = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'var(--profit)' : (phase.includes('DIST') || phase.includes('MARKDOWN') ? 'var(--loss)' : 'var(--accent)');
-            }
-
-            if (heroFactsProse) {
-                let prose = `${ticker} terdeteksi dalam fase ${phase} dengan Flow Score ${score}/100. Akumulasi utama dipimpin oleh [${topBuyersStr}] vs tekanan jual dari [${topSellersStr}]. Rata-rata harga bandar berada di Rp ${Math.round(avgBandar).toLocaleString('id-ID')}.`;
-                if (data && data.whale) {
-                    const w = data.whale;
-                    if (w.short_trading_risk) {
-                        prose += ` ⚠️ Peringatan: Pembelian didominasi broker short-trading (${w.short_ab_share_pct ? w.short_ab_share_pct.toFixed(1) : '20+'}% Top 5). Waspada guyuran mendadak!`;
-                    } else if (w.symmetric_crossing_detected) {
-                        prose += ` 🔄 Peringatan: Terdeteksi Crossing / Tukar Lot Simetris (Volume semu pindah kantong).`;
-                    } else if (w.status && w.status.includes('Mega Whale')) {
-                        prose += ` 🐋 Mega Whale Inflow aktif (${w.persona}) dengan penguasaan ${w.whale_inflow_share_pct ? w.whale_inflow_share_pct.toFixed(1) : ''}% inflow.`;
-                    }
-                }
-                heroFactsProse.innerText = prose;
-            }
-
-            // Update Bento Progress Bars
-            const barDowVal = document.getElementById('bar-dow-val');
-            const barDowFill = document.getElementById('bar-dow-fill');
-            const bentoGrade = document.getElementById('bento-flow-grade');
-            if (barDowVal) barDowVal.innerText = `${score}%`;
-            if (barDowFill) {
-                barDowFill.style.width = `${Math.min(100, Math.max(8, score))}%`;
-                barDowFill.style.background = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'var(--profit)' : 'var(--loss)';
-            }
-            if (bentoGrade) {
-                bentoGrade.innerText = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'TRENDING UP / ACCUMULATION' : 'TRENDING DOWN / DISTRIBUTION';
-                bentoGrade.style.color = (phase.includes('ACC') || phase.includes('MARKUP')) ? 'var(--profit)' : 'var(--loss)';
-            }
-
-            const barFlowVal = document.getElementById('bar-flow-val');
-            const barFlowFill = document.getElementById('bar-flow-fill');
-            if (barFlowVal) barFlowVal.innerText = `${score}/100`;
-            if (barFlowFill) {
-                barFlowFill.style.width = `${Math.min(100, Math.max(8, score))}%`;
-                barFlowFill.style.background = score >= 60 ? 'var(--profit)' : (score >= 40 ? 'var(--accent)' : 'var(--loss)');
-            }
-
-            const barKalmanVal = document.getElementById('bar-kalman-val');
-            const barKalmanFill = document.getElementById('bar-kalman-fill');
+            // NOTE: Hero Bento Cards (Bento 1, 2, 3) are strictly managed by loadUnifiedOrchestrator
+            // in orchestrator.js to ensure Single Source of Truth and eliminate race condition inconsistencies.
             const diffBandarPct = avgBandar > 0 ? ((lastPrice - avgBandar) / avgBandar * 100) : 0;
-            if (barKalmanVal) barKalmanVal.innerText = `${diffBandarPct >= 0 ? '+' : ''}${diffBandarPct.toFixed(1)}% vs Modal Bandar`;
-            if (barKalmanFill) {
-                const fillW = Math.min(100, Math.max(10, 50 + diffBandarPct * 4));
-                barKalmanFill.style.width = `${fillW}%`;
-                barKalmanFill.style.background = diffBandarPct >= 0 ? 'var(--profit)' : 'var(--accent)';
-            }
-
-            // Signals
-            const sigTrend = document.getElementById('hero-sig-trend');
-            const sigMom = document.getElementById('hero-sig-momentum');
-            const sigVol = document.getElementById('hero-sig-volume');
-
-            if (sigTrend) {
-                if ((data && data.price_diff_pct >= 0) || phase.includes('ACC') || phase.includes('MARKUP')) {
-                    sigTrend.innerText = '↑ Uptrend';
-                    sigTrend.style.color = 'var(--profit)';
-                } else {
-                    sigTrend.innerText = '↓ Downtrend';
-                    sigTrend.style.color = 'var(--loss)';
-                }
-            }
-
-            if (sigMom) {
-                if (score >= 70) {
-                    sigMom.innerText = '↑ Strong';
-                    sigMom.style.color = 'var(--profit)';
-                } else if (score >= 40) {
-                    sigMom.innerText = '→ Neutral';
-                    sigMom.style.color = 'var(--text-muted)';
-                } else {
-                    sigMom.innerText = '↓ Weak';
-                    sigMom.style.color = 'var(--loss)';
-                }
-            }
-
-            if (sigVol) {
-                sigVol.innerText = cr3 > 50 ? '↑ High' : '-- Normal';
-            }
-
-            // Key Levels
-            const supLvl = Math.round(lastPrice * 0.94);
-            const pivLvl = Math.round(avgBandar);
             const resLvl = Math.round(lastPrice * 1.06);
-            const invLvl = Math.round(lastPrice * 0.93);
-
-            if (document.getElementById('hero-lvl-support')) document.getElementById('hero-lvl-support').innerText = `Rp ${supLvl.toLocaleString('id-ID')}`;
-            if (document.getElementById('hero-lvl-pivot')) document.getElementById('hero-lvl-pivot').innerText = `Rp ${pivLvl.toLocaleString('id-ID')}`;
-            if (document.getElementById('hero-lvl-resistance')) document.getElementById('hero-lvl-resistance').innerText = `Rp ${resLvl.toLocaleString('id-ID')}`;
-            if (document.getElementById('hero-lvl-invalidation')) document.getElementById('hero-lvl-invalidation').innerText = `< ${invLvl.toLocaleString('id-ID')}`;
-
-            // Trade Recommendation Action Pill
-            const bentoAction = document.getElementById('bento-action-pill');
-            if (bentoAction) {
-                if (phase.includes('ACC')) {
-                    bentoAction.className = 'screener-action-pill buy';
-                    bentoAction.innerText = score >= 75 ? 'STRONG BUY' : 'ACCUMULATION';
-                } else if (phase.includes('MARKUP')) {
-                    bentoAction.className = 'screener-action-pill buy';
-                    bentoAction.innerText = 'RIDE MARKUP';
-                } else if (phase.includes('DIST') || phase.includes('MARKDOWN')) {
-                    bentoAction.className = 'screener-action-pill avoid';
-                    bentoAction.innerText = 'AVOID / EXIT';
-                } else {
-                    bentoAction.className = 'screener-action-pill watch';
-                    bentoAction.innerText = 'WATCH';
-                }
-            }
+            const supLvl = data && data.support ? data.support : Math.round(lastPrice * 0.96);
+            const invLvl = data && data.invalidation ? data.invalidation : Math.round(lastPrice * 0.93);
 
             // Safety Margin & Smart Status Chips
             const safetyBadge = document.getElementById('broker-safety-badge');
@@ -299,13 +167,17 @@
                 let sumSell = 0;
 
                 // Render Participation Percentages & Draw Pie Chart
-                const foreignPct = data.broker_composition?.foreign_pct || 0;
-                const retailPct = data.broker_composition?.retail_pct || 0;
-                const domesticPct = Math.max(0, 100 - foreignPct - retailPct);
-                if (document.getElementById('pct-foreign')) document.getElementById('pct-foreign').innerText = `${foreignPct.toFixed(1)}%`;
-                if (document.getElementById('pct-domestic')) document.getElementById('pct-domestic').innerText = `${domesticPct.toFixed(1)}%`;
-                if (document.getElementById('pct-retail')) document.getElementById('pct-retail').innerText = `${retailPct.toFixed(1)}%`;
-                drawBrokerPieChart(foreignPct, retailPct);
+                try {
+                    const foreignPct = data.broker_composition?.foreign_pct || 0;
+                    const retailPct = data.broker_composition?.retail_pct || 0;
+                    const domesticPct = Math.max(0, 100 - foreignPct - retailPct);
+                    if (document.getElementById('pct-foreign')) document.getElementById('pct-foreign').innerText = `${foreignPct.toFixed(1)}%`;
+                    if (document.getElementById('pct-domestic')) document.getElementById('pct-domestic').innerText = `${domesticPct.toFixed(1)}%`;
+                    if (document.getElementById('pct-retail')) document.getElementById('pct-retail').innerText = `${retailPct.toFixed(1)}%`;
+                    drawBrokerPieChart(foreignPct, retailPct);
+                } catch (e) {
+                    console.warn("Pie chart render error:", e);
+                }
 
                 // Calculate maximum net value to size horizontal bars proportionally (Mockup 2)
                 const allBuyerVals = (data.top_buyers || []).map(b => Math.abs(b.net_value || 0));
@@ -448,77 +320,70 @@
                 }
 
                 // Render 10-Day Diagnostics
-                const streakVal = diag.accumulation_streak !== undefined ? diag.accumulation_streak : 0;
-                const total10dNet = diag.total_10d_net !== undefined ? diag.total_10d_net : 0;
+                try {
+                    const streakVal = diag.accumulation_streak !== undefined ? diag.accumulation_streak : 0;
+                    const total10dNet = diag.total_10d_net !== undefined ? diag.total_10d_net : 0;
 
-                const streakBadge = document.getElementById('flow-10d-streak-badge');
-                if (streakBadge) {
-                    const isAccStreak = streakVal >= 0;
-                    streakBadge.innerHTML = isAccStreak 
-                        ? `Streak: <b style="color: var(--profit);">${streakVal}H Inflow 🔥</b>`
-                        : `Streak: <b style="color: var(--loss);">${Math.abs(streakVal)}H Outflow ⚠️</b>`;
-                }
+                    const streakBadge = document.getElementById('flow-10d-streak-badge');
+                    if (streakBadge) {
+                        const isAccStreak = streakVal >= 0;
+                        streakBadge.innerHTML = isAccStreak 
+                            ? `Streak: <b style="color: var(--profit);">${streakVal}H Inflow 🔥</b>`
+                            : `Streak: <b style="color: var(--loss);">${Math.abs(streakVal)}H Outflow ⚠️</b>`;
+                    }
 
-                const totalBadge = document.getElementById('flow-10d-total-badge');
-                if (totalBadge) {
-                    const isPos = total10dNet >= 0;
-                    totalBadge.innerHTML = `10D Net: <b style="color: ${isPos ? 'var(--profit)' : 'var(--loss)'};">${fmtFlowCurrency(total10dNet)}</b>`;
-                }
+                    const totalBadge = document.getElementById('flow-10d-total-badge');
+                    if (totalBadge) {
+                        const isPos = total10dNet >= 0;
+                        totalBadge.innerHTML = `10D Net: <b style="color: ${isPos ? 'var(--profit)' : 'var(--loss)'};">${fmtFlowCurrency(total10dNet)}</b>`;
+                    }
 
-                const diagNetEl = document.getElementById('diag-10d-net');
-                if (diagNetEl) {
-                    diagNetEl.innerText = fmtFlowCurrency(total10dNet);
-                    diagNetEl.style.color = total10dNet >= 0 ? 'var(--profit)' : 'var(--loss)';
-                }
+                    const diagNetEl = document.getElementById('diag-10d-net');
+                    if (diagNetEl) {
+                        diagNetEl.innerText = fmtFlowCurrency(total10dNet);
+                        diagNetEl.style.color = total10dNet >= 0 ? 'var(--profit)' : 'var(--loss)';
+                    }
 
-                const diagStreakEl = document.getElementById('diag-10d-streak');
-                if (diagStreakEl) {
-                    diagStreakEl.innerText = streakVal >= 0 ? `${streakVal} Hari Inflow 🔥` : `${Math.abs(streakVal)} Hari Distribusi ⚠️`;
-                    diagStreakEl.style.color = streakVal >= 0 ? 'var(--profit)' : 'var(--loss)';
-                }
+                    const diagStreakEl = document.getElementById('diag-10d-streak');
+                    if (diagStreakEl) {
+                        diagStreakEl.innerText = streakVal >= 0 ? `${streakVal} Hari Inflow 🔥` : `${Math.abs(streakVal)} Hari Distribusi ⚠️`;
+                        diagStreakEl.style.color = streakVal >= 0 ? 'var(--profit)' : 'var(--loss)';
+                    }
 
-                const diagForeignEl = document.getElementById('diag-foreign-net');
-                if (diagForeignEl) {
-                    const fNet = diag.foreign_10d_net || 0;
-                    diagForeignEl.innerText = fmtFlowCurrency(fNet);
-                    diagForeignEl.style.color = fNet >= 0 ? 'var(--profit)' : 'var(--loss)';
-                }
+                    const diagForeignEl = document.getElementById('diag-foreign-net');
+                    if (diagForeignEl) {
+                        const fNet = diag.foreign_10d_net || 0;
+                        diagForeignEl.innerText = fmtFlowCurrency(fNet);
+                        diagForeignEl.style.color = fNet >= 0 ? 'var(--profit)' : 'var(--loss)';
+                    }
 
-                const diagRetailEl = document.getElementById('diag-retail-net');
-                if (diagRetailEl) {
-                    const rNet = diag.retail_10d_net || 0;
-                    diagRetailEl.innerText = fmtFlowCurrency(rNet);
-                    diagRetailEl.style.color = rNet >= 0 ? 'var(--profit)' : 'var(--loss)';
+                    const diagRetailEl = document.getElementById('diag-retail-net');
+                    if (diagRetailEl) {
+                        const rNet = diag.retail_10d_net || 0;
+                        diagRetailEl.innerText = fmtFlowCurrency(rNet);
+                        diagRetailEl.style.color = rNet >= 0 ? 'var(--profit)' : 'var(--loss)';
+                    }
+                } catch (e) {
+                    console.warn("Error rendering 10d diagnostics:", e);
                 }
 
                 // Render Bandar Absorption Zone
-                const absZone = diag.absorption_zone || {};
-                const absRangeEl = document.getElementById('diag-abs-range');
-                const absAvgEl = document.getElementById('diag-abs-avg');
-                const safetyPillEl = document.getElementById('diag-safety-pill');
-                const absNoteEl = document.getElementById('diag-abs-note');
-
                 const curPx = lastPriceOverride || data.bandar_avg || 0;
-                const bandarAvgPx = absZone.bandar_avg || data.bandar_avg || 0;
+                try {
+                    const absZone = diag.absorption_zone || {};
+                    const absRangeEl = document.getElementById('diag-abs-range');
+                    const absNoteEl = document.getElementById('diag-abs-note');
 
-                if (absRangeEl) {
-                    const low = absZone.low || Math.round(bandarAvgPx * 0.985);
-                    const high = absZone.high || Math.round(bandarAvgPx * 1.015);
-                    absRangeEl.innerText = `Rp ${low.toLocaleString('id-ID')} – Rp ${high.toLocaleString('id-ID')}`;
-                }
+                    const bandarAvgPx = absZone.bandar_avg || data.bandar_avg || 0;
 
-                if (absAvgEl) {
-                    absAvgEl.innerText = `Rp ${Math.round(bandarAvgPx).toLocaleString('id-ID')}`;
-                }
+                    if (absRangeEl) {
+                        const low = absZone.low || Math.round(bandarAvgPx * 0.985);
+                        const high = absZone.high || Math.round(bandarAvgPx * 1.015);
+                        absRangeEl.innerText = `Rp ${low.toLocaleString('id-ID')} – Rp ${high.toLocaleString('id-ID')}`;
+                    }
 
-                if (safetyPillEl && bandarAvgPx > 0 && curPx > 0) {
-                    const diffPct = ((curPx - bandarAvgPx) / bandarAvgPx) * 100;
-                    const isAbove = diffPct >= 0;
-                    safetyPillEl.innerText = `${isAbove ? '+' : ''}${diffPct.toFixed(1)}% ${isAbove ? 'Di Atas Bandar' : 'Di Bawah Bandar'}`;
-                    safetyPillEl.style.color = isAbove ? 'var(--profit)' : 'var(--loss)';
-                    safetyPillEl.style.border = `1px solid ${isAbove ? 'var(--profit)' : 'var(--loss)'}`;
-
-                    if (absNoteEl) {
+                    if (bandarAvgPx > 0 && curPx > 0 && absNoteEl) {
+                        const diffPct = ((curPx - bandarAvgPx) / bandarAvgPx) * 100;
                         if (Math.abs(diffPct) <= 2.5) {
                             absNoteEl.innerHTML = `Harga saat ini berada di <b>zona ekuilibrium modal bandar</b>. Risiko downside relatif terbatas.`;
                         } else if (diffPct > 2.5) {
@@ -527,18 +392,30 @@
                             absNoteEl.innerHTML = `Harga berada <b>${Math.abs(diffPct).toFixed(1)}% di bawah modal bandar</b> (Zona Diskon / Undervalued Bandar).`;
                         }
                     }
+                } catch (e) {
+                    console.warn("Error rendering absorption zone:", e);
                 }
 
                 // Render Whale Detector & Short-Trading Trap Radar Bento Card
-                renderWhaleDetector(data.whale, curPx, data.bandar_avg);
+                try {
+                    renderWhaleDetector(data.whale, curPx, data.bandar_avg);
+                } catch (e) {
+                    console.warn("Error rendering whale detector:", e);
+                }
 
-                // Dynamically update Hero Card FIOS View & FIOS Analysis Narrative Box
-                updateFIOSViewAndNarrative(ticker, data, lastPriceOverride);
+                // Update Broker Summary dynamic narrative
+                try {
+                    updateFIOSViewAndNarrative(ticker, data, lastPriceOverride);
+                } catch (e) {
+                    console.warn("Error updating narrative:", e);
+                }
 
             } catch (err) {
-                console.warn('Failed to load broker summary:', err);
+                console.error("Broker summary fetch error:", err);
             }
         }
+        window.loadBrokerSummary = loadBrokerSummary;
+        window.fetchBrokerSummary = loadBrokerSummary;
 
         // Render Whale Detector & Short-Trading Trap UI
         function renderWhaleDetector(w, currentPrice, fallbackCost) {
@@ -582,14 +459,38 @@
                 scoreBadge.style.color = (w.score >= 70) ? 'var(--profit)' : (w.score >= 40 ? 'var(--accent)' : 'var(--loss)');
             }
 
-            // Status & Persona
+            // Status & Persona (4 Concise Order Flow Conditions)
             if (statusTitle) {
-                const sEmoji = (w.status && w.status.includes('Mega')) ? '🐋' : ((w.status && w.status.includes('Active')) ? '🐬' : '⚪');
-                statusTitle.innerText = `${sEmoji} ${w.status || 'Neutral Flow'}`;
-                statusTitle.style.color = (w.status && (w.status.includes('Mega') || w.status.includes('Active'))) ? 'var(--profit)' : 'var(--text-main)';
+                const s = (w.status || 'Netral').toUpperCase();
+                let sEmoji = '⚪';
+                let sColor = '#8b949e';
+
+                if (s.includes('PANCINGAN') || s.includes('UMPAN')) {
+                    sEmoji = '⚠️';
+                    sColor = '#f85149';
+                } else if (s.includes('SENYAP') || s.includes('SERAP TENANG')) {
+                    sEmoji = '🤫';
+                    sColor = '#3fb950';
+                } else if (s.includes('BALIK ARAH') || s.includes('SERAP MASIF') || s.includes('MEGA')) {
+                    sEmoji = '🔥';
+                    sColor = '#e3b341';
+                } else if (s.includes('RUTIN') || s.includes('REBALANCE')) {
+                    sEmoji = '🔄';
+                    sColor = '#8b949e';
+                } else if (s.includes('ACTIVE') || s.includes('ACCUM')) {
+                    sEmoji = '🐬';
+                    sColor = '#3fb950';
+                }
+
+                statusTitle.innerText = `${sEmoji} ${w.status || 'Netral'}`;
+                statusTitle.style.color = sColor;
             }
             if (personaDesc) {
-                personaDesc.innerText = w.persona || 'General Institutional';
+                let pText = w.persona || 'General Institutional';
+                if (w.consecutive_whale_code && w.consecutive_days_count >= 2) {
+                    pText += ` | 🔥 Akumulasi ${w.consecutive_whale_code} (${w.consecutive_days_count}H Beruntun)`;
+                }
+                personaDesc.innerText = pText;
             }
             if (absLabel) {
                 absLabel.innerText = w.absorption_label || `${w.absorption_ratio ? w.absorption_ratio.toFixed(1) : 1.0}:1`;
@@ -632,6 +533,26 @@
                 if (shortWarning) {
                     shortWarning.innerText = w.short_trading_warning || 'Serapan didominasi broker short-trading resmi BEI (XC/MG). Waspada guyuran mendadak!';
                     shortWarning.style.color = '#f87171';
+                }
+            } else if (w.short_trading_warning) {
+                // Peringatan khusus advisory ketika serapan institusi dominan
+                if (shortTrapBadge) {
+                    shortTrapBadge.innerText = 'TERSERAP WHALE';
+                    shortTrapBadge.style.backgroundColor = 'rgba(56, 189, 248, 0.15)';
+                    shortTrapBadge.style.color = '#38bdf8';
+                    shortTrapBadge.style.borderColor = 'rgba(56, 189, 248, 0.4)';
+                }
+                if (shortTrapStatus) {
+                    shortTrapStatus.innerText = 'TERSERAP WHALE UTAMA';
+                    shortTrapStatus.style.color = '#38bdf8';
+                }
+                if (shortShare) {
+                    shortShare.innerText = `Partisipasi Scalper: ${(w.short_ab_share_pct || 0).toFixed(1)}% Top 5 (Termitigasi)`;
+                    shortShare.style.color = 'var(--text-muted)';
+                }
+                if (shortWarning) {
+                    shortWarning.innerText = w.short_trading_warning;
+                    shortWarning.style.color = '#cbd5e1';
                 }
             } else {
                 if (shortTrapBadge) {

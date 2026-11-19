@@ -239,6 +239,12 @@ class Settings(BaseSettings):
             if default_m and not any(m["id"] == default_m for m in base_list):
                 base_list.insert(0, {"id": default_m, "name": f"{default_m} (Sumopod)"})
             return base_list
+        elif provider in ("cliproxy", "antigravity", "local"):
+            # Model mengikuti katalog CLIProxyAPI lokal (lihat config/pulse.yaml).
+            return [
+                {"id": model_id, "name": name}
+                for model_id, name in self.ai.available_models.items()
+            ]
         else:
             return [
                 {"id": model_id, "name": name} for model_id, name in self.ai.available_models.items()

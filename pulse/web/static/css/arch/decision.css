@@ -1,0 +1,277 @@
+/* ==========================================================================
+   FIOS Arch Layout — DOCK
+   Dock kanan menampung DUA peran:
+     1. AI Command Center produksi (chat) — diisi adapter (relokasi).
+     2. Panel keputusan/rencana (kelas .arch-dock-*) — kini dirender oleh
+        decision.js ke dalam panel ANALITIK (#arch-plan), bukan ke dock.
+   ========================================================================== */
+
+/* ------------------------------------------- DOCK · AI COMMAND CENTER ---
+   Kartu chat produksi dibuat mengisi penuh tinggi dock dan melepas gaya kartu
+   klasik (bayangan/radius). Area pesan (#bot-messages) tetap menggulir sendiri
+   karena produksi sudah memberi `flex: 1; overflow-y: auto`. */
+html[data-layout="arch"] .arch-dock {
+    overflow: hidden;
+}
+
+html[data-layout="arch"] .arch-dock .bot-card {
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 10px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    gap: 8px;
+}
+
+html[data-layout="arch"] .arch-dock .bot-header {
+    flex: 0 0 auto;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--grid-line);
+}
+
+html[data-layout="arch"] .arch-dock .bot-messages {
+    min-height: 0;
+    padding-right: 2px;
+}
+
+/* ------------------------------------------------------------ DOCK CELL --- */
+.arch-dock-cell {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--grid-line);
+}
+
+.arch-dock-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-muted);
+}
+
+.arch-dock-body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.arch-sig {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.01em;
+}
+
+.arch-sig.pos { color: var(--pos); border-color: color-mix(in srgb, var(--pos) 35%, transparent); background: color-mix(in srgb, var(--pos) 10%, transparent); }
+.arch-sig.neg { color: var(--neg); border-color: color-mix(in srgb, var(--neg) 35%, transparent); background: color-mix(in srgb, var(--neg) 10%, transparent); }
+.arch-sig.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.arch-sig.muted { color: var(--tx-muted); }
+
+.arch-conf { text-align: right; flex: 0 0 auto; }
+
+.arch-conf-num {
+    font-family: var(--mono);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--tx-primary);
+}
+
+.arch-conf-lbl {
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 8.5px;
+    letter-spacing: 0.12em;
+    color: var(--tx-muted);
+}
+
+.arch-conf-bar {
+    width: 100%;
+    height: 2px;
+    margin-top: 7px;
+    background: var(--canvas);
+    overflow: hidden;
+}
+
+.arch-conf-fill {
+    height: 100%;
+    width: 0;
+    background: var(--tx-muted);
+    transition: width 180ms ease, background-color 180ms ease;
+}
+
+.arch-dock-note {
+    margin-top: 7px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--tx-primary);
+}
+
+.arch-rr {
+    padding: 1px 5px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--tx-primary);
+}
+
+.arch-rr b { font-weight: 600; }
+
+/* ---------------------------------------------------- LEVEL 2x2 GRID ---- */
+.arch-levels {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.arch-lvl {
+    padding: 7px 10px;
+    border-right: 1px solid var(--grid-line);
+    border-bottom: 1px solid var(--grid-line);
+}
+
+.arch-lvl:nth-child(2n) { border-right: 0; }
+.arch-lvl:nth-child(n + 3) { border-bottom: 0; }
+
+.arch-lvl-k {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-muted);
+}
+
+.arch-lvl-v {
+    margin-top: 3px;
+    font-family: var(--mono);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.arch-lvl-v.entry { color: var(--warn); }
+.arch-lvl-v.sl { color: var(--neg); }
+.arch-lvl-v.tp { color: var(--pos); }
+.arch-lvl-v.na { color: var(--tx-muted); font-size: 13px; }
+
+.arch-lvl-pct { font-size: 9.5px; }
+.arch-lvl-pct.pos { color: var(--pos); }
+.arch-lvl-pct.neg { color: var(--neg); }
+.arch-lvl-pct.muted { color: var(--tx-muted); }
+
+/* ------------------------------------------------- RISK SIZING INPUT --- */
+.arch-risk {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.arch-risk label {
+    font-size: 10.5px;
+    color: var(--tx-muted);
+    white-space: nowrap;
+}
+
+.arch-risk input {
+    width: 130px;
+    padding: 3px 7px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 11px;
+    text-align: right;
+    outline: none;
+}
+
+.arch-risk input:focus { border-color: var(--grid-focus); }
+
+.arch-size {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 7px;
+    border: 1px solid var(--grid-line);
+    background: var(--panel-2);
+}
+
+.arch-size > div { padding: 6px 8px; }
+.arch-size > div:first-child { border-right: 1px solid var(--grid-line); }
+
+.arch-size-k {
+    font-family: var(--mono);
+    font-size: 8.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--tx-muted);
+}
+
+.arch-size-v {
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--tx-primary);
+}
+
+.arch-size-v.sm { font-size: 12.5px; font-weight: 600; }
+
+.arch-est {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+}
+
+.arch-est > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 3px 6px;
+    border: 1px solid var(--grid-line);
+    background: var(--canvas);
+}
+
+.arch-est .k { color: var(--tx-muted); font-size: 9px; }
+.arch-est .v { color: var(--pos); font-weight: 500; }
+
+.arch-hint {
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--pos);
+}
+
+.arch-hint.warn { color: var(--warn); }
+.arch-hint.muted { color: var(--tx-muted); }
+
+.arch-na {
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 10.5px;
+}

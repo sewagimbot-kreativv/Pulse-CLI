@@ -11,6 +11,8 @@ berdasarkan sintesis multi-dimensi:
 """
 
 from typing import Any, Optional
+
+from pulse.ai.response_guard import strip_truncation_note
 from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -168,8 +170,7 @@ Output HANYA 1 kalimat teks kesimpulan tanpa tanda kutip dan tanpa kata penganta
             max_tokens=1000,
         )
         verdict = (
-            raw_res
-            .replace("*(Catatan: Sebagian analisis terpotong batas token provider. Gunakan model ⚡ Performance (DeepSeek-V4) untuk kelengkapan maksimal)*", "")
+            strip_truncation_note(raw_res)
             .strip()
             .strip('"')
             .strip("'")

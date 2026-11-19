@@ -5,7 +5,18 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
+from pulse.ai.morning_brew_fallback import build_morning_brew_fallback
 from pulse.ai.prompts import CHAT_SYSTEM_PROMPT
+from pulse.ai.response_guard import (
+    STRICT_LATIN_SUFFIX,
+    budget_for_prompt,
+    build_incomplete_message,
+    cjk_ratio,
+    has_meaningful_content,
+    is_short_prompt,
+    needs_latin_retry,
+    strip_truncation_note,
+)
 from pulse.core.config import settings
 from pulse.utils.logger import get_logger
 
@@ -13,6 +24,27 @@ log = get_logger(__name__)
 
 
 import re
+
+
+def enforce_char_limit(text: str, limit: int) -> str:
+    """
+    Jaring pengaman batas karakter: potong di batas kalimat/paragraf TERAKHIR
+    yang utuh sebelum limit, sehingga esensi analisa tidak terpenggal di tengah
+    kata atau di tengah kalimat. Baris tabel markdown dijaga utuh.
+    """
+    if not text or len(text) <= limit:
+        return text
+    cut_zone = text[:limit]
+    # Hindari memotong di tengah blok tabel/list: cari akhir baris terakhir yang utuh
+    last_full_line = cut_zone.rfind("\n")
+    if last_full_line > limit * 0.5:
+        cut_zone = cut_zone[:last_full_line]
+    # Lalu cari akhir kalimat terakhir dalam zona baris utuh
+    end = max(cut_zone.rfind(". "), cut_zone.rfind(".\n"), cut_zone.rfind("! "), cut_zone.rfind("? "))
+    if end > limit * 0.4:
+        return cut_zone[: end + 1].rstrip()
+    return cut_zone.rstrip() + "…"
+
 
 def sanitize_ai_output(text: str) -> str:
     """
@@ -74,6 +106,20 @@ class AIClient:
                 or getattr(settings.ai, "deepseek_api_key", None)
             )
             self.model = model or "deepseek-chat"
+        elif provider in ("cliproxy", "antigravity", "local"):
+            # CLIProxyAPI lokal (Antigravity) — WAJIB pakai base_url dari config,
+            # bukan memaksa ke cloud provider mana pun.
+            self.base_url = (
+                os.getenv("PULSE_AI__BASE_URL")
+                or getattr(settings.ai, "base_url", None)
+                or "http://localhost:8317/v1"
+            )
+            self.api_key = (
+                os.getenv("PULSE_AI__API_KEY")
+                or getattr(settings.ai, "api_key", None)
+                or "opencode"
+            )
+            self.model = model or getattr(settings.ai, "default_model", None) or "gemini-3-flash"
         elif provider == "google":
             self.base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
             self.api_key = (
@@ -144,6 +190,8 @@ class AIClient:
             )
 
         self._conversation_history: list[dict[str, str]] = []
+        self.last_response_meta: dict = {}
+        self._in_latin_retry = False
 
     def set_model(self, model: str) -> None:
         """
@@ -182,6 +230,7 @@ class AIClient:
         use_history: bool = True,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        char_limit: int | None = 1200,
     ) -> str:
         """
         Send a chat message and get response.
@@ -192,6 +241,7 @@ class AIClient:
             use_history: Whether to include conversation history
             temperature: Optional override temperature (e.g. 0.1 for strict precision)
             max_tokens: Optional override max tokens (e.g. 6144 to prevent truncation)
+            char_limit: Hard character cap (soft-cut at sentence boundary). None disables.
 
         Returns:
             AI response text
@@ -218,7 +268,15 @@ class AIClient:
         messages.append({"role": "user", "content": user_msg})
 
         eff_temp = temperature if temperature is not None else self.temperature
-        eff_max_tokens = max_tokens if max_tokens is not None else self.max_tokens
+        configured_tokens = max_tokens if max_tokens is not None else self.max_tokens
+        eff_max_tokens = budget_for_prompt(prompt, configured_tokens)
+        self.last_response_meta = {
+            "model": self.model,
+            "provider": getattr(settings.ai, "provider", "google"),
+            "truncated": False,
+            "retried": False,
+            "incomplete": False,
+        }
 
         try:
             response = await self.client.chat.completions.create(
@@ -229,11 +287,96 @@ class AIClient:
             )
 
             raw_choice = response.choices[0]
-            assistant_message = sanitize_ai_output(raw_choice.message.content or "")
-            if getattr(raw_choice, "finish_reason", None) == "length":
+            raw_content = raw_choice.message.content or ""
+            finish_reason = getattr(raw_choice, "finish_reason", None)
+            truncated = finish_reason == "length"
+            assistant_message = sanitize_ai_output(raw_content)
+
+            ratio = cjk_ratio(raw_content)
+            meta = {
+                "model": self.model,
+                "provider": getattr(settings.ai, "provider", "google"),
+                "finish_reason": finish_reason,
+                "truncated": truncated,
+                "cjk_ratio": round(ratio, 3),
+                "retried": False,
+                "incomplete": False,
+            }
+            if truncated:
                 log.warning(f"Response hit token limit (length) on model {self.model}")
-                if not assistant_message.endswith("───"):
-                    assistant_message += "\n\n*(Catatan: Sebagian analisis terpotong batas token provider. Gunakan model ⚡ Performance (DeepSeek-V4) untuk kelengkapan maksimal)*"
+            original_truncated = truncated
+
+            # Respons yang kosong setelah sanitize / didominasi CJK tidak boleh
+            # dikirim ke user. Coba sekali lagi dengan instruksi Latin ketat.
+            if needs_latin_retry(raw_content, assistant_message):
+                self._in_latin_retry = True
+                try:
+                    retry_messages = [
+                        {"role": "system", "content": prompt + STRICT_LATIN_SUFFIX},
+                        *messages[1:],
+                    ]
+                    retry_response = await self.client.chat.completions.create(
+                        model=self.model,
+                        messages=retry_messages,
+                        temperature=eff_temp,
+                        max_tokens=min(eff_max_tokens, 900),
+                    )
+                    retry_choice = retry_response.choices[0]
+                    retry_raw = retry_choice.message.content or ""
+                    retry_message = sanitize_ai_output(retry_raw)
+                    retry_truncated = getattr(retry_choice, "finish_reason", None) == "length"
+
+                    if has_meaningful_content(retry_message):
+                        assistant_message = retry_message
+                        original_truncated = truncated or retry_truncated
+                        truncated = retry_truncated
+                        raw_content = retry_raw
+                        ratio = cjk_ratio(retry_raw)
+                        meta.update(
+                            {
+                                "retried": True,
+                                "original_truncated": original_truncated,
+                                "truncated": retry_truncated,
+                                "cjk_ratio": round(ratio, 3),
+                            }
+                        )
+                        if retry_truncated:
+                            log.warning(
+                                f"Retry still hit token limit on model {self.model}"
+                            )
+                    else:
+                        meta["retry_failed"] = True
+                except Exception as exc:  # pragma: no cover - jaring pengaman
+                    log.warning(f"Strict Latin retry failed: {exc}")
+                    meta["retry_failed"] = True
+                finally:
+                    self._in_latin_retry = False
+
+            assistant_message = strip_truncation_note(assistant_message)
+            if not has_meaningful_content(assistant_message):
+                fallback = (
+                    build_morning_brew_fallback(prompt, message)
+                    if is_short_prompt(prompt)
+                    else None
+                )
+                if fallback and has_meaningful_content(fallback):
+                    assistant_message = fallback
+                    meta["fallback"] = "deterministic_morning_brew"
+                    meta["retried"] = True
+                    log.warning(
+                        f"Using deterministic Morning Brew fallback for {self.model}"
+                    )
+                else:
+                    assistant_message = build_incomplete_message(
+                        self.model,
+                        truncated=bool(truncated or meta.get("original_truncated")),
+                        cjk=ratio >= 0.20,
+                    )
+                    meta["incomplete"] = True
+
+            # Jaring pengaman batas karakter (potong di kalimat utuh, bukan tengah kata)
+            if char_limit:
+                assistant_message = enforce_char_limit(assistant_message, char_limit)
 
             # Update history
             if use_history:
@@ -242,10 +385,17 @@ class AIClient:
                     {"role": "assistant", "content": assistant_message}
                 )
 
+            self.last_response_meta = meta
             return assistant_message
 
         except Exception as e:
             log.error(f"AI request failed: {e}")
+            self.last_response_meta = {
+                "model": self.model,
+                "provider": getattr(settings.ai, "provider", "google"),
+                "error": str(e)[:300],
+                "incomplete": True,
+            }
             err_str = str(e)
             current_provider = getattr(settings.ai, "provider", "google").upper()
             if "Insufficient Balance" in err_str or "402" in err_str:

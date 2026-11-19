@@ -324,6 +324,60 @@ def classify_dow_phase_strict(
         elif cmf < -0.02:
             is_flow_outflow = True
 
+    # ─── LANGKAH 2.5: PANIC / CAPITULATION TEKNIKAL (Tier A, tanpa data broker) ───
+    # Framework §8: fase Panic/Markdown harus terdeteksi dari price action murni
+    # (OHLCV + RSI + volume), TIDAK boleh bergantung pada data broker EOD.
+    # Tanpa guard ini, saat data Stockbit kosong semua ticker crash jatuh ke
+    # NEUTRAL/DISTRIBUTION dan falling knife tidak pernah diberi label.
+    # Syarat WAJIB kombinasi (bukan RSI sendirian) agar tidak salah label
+    # saham lapis-3 yang RSI-nya rendah tapi tidak crash struktural.
+    try:
+        rel_vol_today = float(pams.get("rel_vol_today", 1.0) or 1.0)
+    except (TypeError, ValueError):
+        rel_vol_today = 1.0
+
+    is_structural_breakdown = bool(
+        pams.get("is_breakdown", False)
+        or pams.get("is_downtrend_structure", False)
+        or (price < sma20 and price < sma50)
+        or (trend or "").lower() in ("bearish", "strongly bearish")
+    )
+
+    is_panic_technical = (
+        # (a) Breakdown struktural + RSI oversold ekstrem
+        (is_structural_breakdown and rsi < 30.0)
+        # (b) Volume climax jual dengan gap jauh di bawah SMA20 + RSI lemah
+        or (rel_vol_today >= 2.0 and price < sma20 * 0.92 and rsi < 38.0)
+        # (c) RSI capitulation ekstrem + breakdown + candle jual besar
+        or (rsi < 25.0 and is_structural_breakdown and bool(pams.get("is_heavy_dump", False)))
+    )
+
+    if is_panic_technical:
+        phase = DowPhase.MARKDOWN
+        if rsi <= 30.0 or rel_vol_today >= 2.5 or pams.get("range_20d_pct", 10.0) > 20:
+            grade = PhaseGrade.CAPITULATION
+            insights.append(
+                "⚫ Capitulation / Panic Selling (teknikal) — tekanan jual ekstrem, "
+                "hindari menangkap pisau jatuh sampai ada tanda stabilisasi"
+            )
+        else:
+            grade = PhaseGrade.BREAKDOWN
+            insights.append(
+                "Breakdown struktural terkonfirmasi — perpindahan ke downtrend tajam"
+            )
+
+        if not has_broker:
+            insights.append("Data broker EOD tidak tersedia — fase dinilai dari price action (Tier A)")
+
+        confidence = min(
+            95,
+            60
+            + (15 if rsi < 30 else 5)
+            + (10 if rel_vol_today >= 2.0 else 0)
+            + (10 if pams.get("is_breakdown", False) else 0),
+        )
+        return phase, grade, confidence, insights
+
     # ─── LANGKAH 3: VALIDASI PRICE ACTION & BATAS FASE 1 VS FASE 2 PRAGMATIS ───
 
     # ─── CABANG A: ARUS DANA INFLOW (Akumulasi / Inflow Terkonfirmasi) ───

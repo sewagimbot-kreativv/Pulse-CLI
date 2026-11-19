@@ -227,6 +227,32 @@ class YFinanceFetcher:
         """
         return self.get_history_df(ticker, period)
 
+    def get_intraday_df(self, ticker: str, period: str = "60d", interval: str = "15m") -> pd.DataFrame | None:
+        """
+        Ambil data intraday (default 15m, ~60 hari) untuk analisa SMC price-action.
+
+        Sumber tunggal data intraday (dipakai gate SMC & settlement jurnal).
+        Kolom diturunkan ke lowercase agar konsisten dengan get_history_df.
+        """
+        formatted_ticker = self._format_ticker(ticker)
+        try:
+            hist = yf.download(
+                tickers=formatted_ticker,
+                period=period,
+                interval=interval,
+                progress=False,
+                auto_adjust=False,
+            )
+            if hist is None or hist.empty:
+                return None
+            if isinstance(hist.columns, pd.MultiIndex):
+                hist.columns = [c[0] for c in hist.columns]
+            hist.columns = [str(c).lower() for c in hist.columns]
+            return hist
+        except Exception as e:
+            log.debug(f"Error fetching intraday {interval} for {ticker}: {e}")
+            return None
+
     def get_history_df(self, ticker: str, period: str = "1y") -> pd.DataFrame | None:
         """
         Get historical data as pandas DataFrame (for technical analysis).

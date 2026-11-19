@@ -1,0 +1,274 @@
+/* ==========================================================================
+   FIOS Arch Layout — 1/4 · SHELL (kerangka 3-zona, zero-scroll 100vh)
+   Aktif hanya ketika <html data-layout="arch">. Butuh css/arch/tokens.css.
+   ========================================================================== */
+
+html[data-layout="arch"],
+html[data-layout="arch"] body {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+}
+
+/* --- Sembunyikan chrome layout klasik (node-nya sudah direlokasi) --- */
+html[data-layout="arch"] .fios-sidebar,
+html[data-layout="arch"] .fios-main-wrapper,
+html[data-layout="arch"] .market-tags-row {
+    display: none !important;
+}
+
+/* Panel Flow klasik digantikan TELEMETRI 6-KOLOM (sumber data identik). */
+html[data-layout="arch"] #flow-panel {
+    display: none !important;
+}
+
+html[data-layout="arch"] body {
+    background-color: var(--canvas);
+    color: var(--tx-primary);
+    font-family: var(--sans);
+}
+
+/* ---------------------------------------------------------------- ROOT --- */
+.arch-root {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    width: 100%;
+    background: var(--canvas);
+    overflow: hidden;
+}
+
+/* ----------------------------------------------------------- COMMAND BAR --- */
+.arch-bar {
+    flex: 0 0 auto;
+    min-height: var(--bar-h);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 8px;
+    padding: 4px 10px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--grid-line);
+    z-index: 30;
+}
+
+.arch-bar-left,
+.arch-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.arch-bar-center {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.arch-badge {
+    padding: 2px 6px;
+    border-radius: var(--radius-arch);
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+}
+
+.arch-bar-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--tx-primary);
+}
+
+.arch-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--grid-line);
+}
+
+/* --------------------------------------------------------- VIEW SWITCH --- */
+.arch-tabs {
+    display: inline-flex;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    overflow: hidden;
+}
+
+.arch-tab {
+    padding: 3px 8px;
+    border: 0;
+    border-left: 1px solid var(--grid-line);
+    background: transparent;
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color var(--t-fast), background-color var(--t-fast);
+}
+
+.arch-tab:first-child { border-left: 0; }
+.arch-tab:hover { color: var(--tx-primary); }
+
+.arch-tab.is-active {
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+    font-weight: 700;
+}
+
+/* ---------------------------------------------------------- BODY GRID --- */
+.arch-body {
+    flex: 1 1 auto;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.arch-rail {
+    flex: 0 0 var(--rail-w);
+    width: var(--rail-w);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border-right: 1px solid var(--grid-line);
+    overflow: hidden;
+}
+
+.arch-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--canvas);
+    position: relative;
+    overflow: hidden;
+}
+
+.arch-dock {
+    flex: 0 0 var(--dock-w);
+    width: var(--dock-w);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border-left: 1px solid var(--grid-line);
+    overflow-y: auto;
+}
+
+/* Toggle rail / dock (W / P). ResizeObserver chart menyesuaikan otomatis. */
+.arch-rail.is-collapsed,
+.arch-dock.is-collapsed {
+    display: none;
+}
+
+/* -------------------------------------------------------------- VIEWS --- */
+.arch-view {
+    display: none;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.arch-view.is-active { display: flex; }
+
+#arch-view-screener,
+#arch-view-multitf {
+    overflow-y: auto;
+    padding: 12px;
+    gap: 10px;
+}
+
+/* ----------------------------------------------------------- CHART ZONE --- */
+.arch-chartwrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 180px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Wrapper asli (hasil relokasi) mengisi zona chart.
+   Tinggi produksi (440px) di-NETRALKAN di sini: zona chart arsitektural
+   sepenuhnya ditentukan flex (flex-basis 0) supaya zero-scroll konsisten. */
+.arch-chartwrap > .chart-container-wrapper {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+    width: 100%;
+}
+
+.arch-chartwrap .overlay { z-index: 5; }
+
+/* --------------------------------------------------------------- FOOT --- */
+.arch-foot {
+    flex: 0 0 auto;
+    min-height: var(--foot-h);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 10px;
+    background: var(--panel);
+    border-top: 1px solid var(--grid-line);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--tx-muted);
+}
+
+.arch-foot-keys {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.arch-foot-feed {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.arch-dot {
+    width: 5px;
+    height: 5px;
+    background: var(--pos);
+    flex: 0 0 auto;
+}
+
+/* -------------------------------------------------------- OVERLAY LAYER --
+   Wadah node fixed hasil relokasi (palette, toast, drawer, modal). Sengaja
+   tanpa transform/filter agar position:fixed tetap relatif ke viewport.  */
+.arch-overlays { position: static; }
+
+/* ------------------------------------------------------- RESERVOIR ------
+   Panel analitik klasik (bento, bandarmology, AI) tetap hidup namun di luar
+   grid utama. Dibuka lewat tombol ANALITIK.                              */
+html[data-layout="arch"] .arch-reservoir {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9000;
+    background: var(--canvas);
+    overflow-y: auto;
+    padding: 16px;
+}
+
+html[data-layout="arch"] .arch-reservoir.is-open { display: block; }
+
+/* Aturan @media dipindahkan ke css/arch/responsive.css. */

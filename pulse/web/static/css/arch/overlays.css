@@ -1,0 +1,227 @@
+/* ==========================================================================
+   FIOS Arch Layout — 4/4 · OVERLAYS
+   Reservoir analitik, tab screener, dan penyesuaian node modal hasil relokasi.
+   ========================================================================== */
+
+/* ------------------------------------------------------- RESERVOIR ------
+   Wadah untuk isi klasik yang tidak masuk grid arch: bento, bandarmology,
+   analisa naratif, screener matrix, AI command center, kartu Vision.
+   Semua tetap hidup (script produksi berjalan apa adanya).               */
+.arch-res-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--grid-line);
+}
+
+.arch-res-title {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-primary);
+}
+
+.arch-res-sub {
+    font-size: 11px;
+    color: var(--tx-muted);
+}
+
+.arch-res-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+/* -------------------------------------------------- SCREENER TAB -------- */
+.arch-sc-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--grid-line);
+}
+
+.arch-sc-title {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tx-primary);
+}
+
+.arch-sc-sub {
+    font-size: 11px;
+    color: var(--tx-muted);
+    margin-top: 2px;
+}
+
+.arch-sc-slot > .bento-card {
+    margin: 0 !important;
+    background: var(--panel) !important;
+    border: 1px solid var(--grid-line) !important;
+    border-radius: var(--radius-arch) !important;
+    box-shadow: none !important;
+}
+
+/* -------------------------------------------------- MULTI-TF TAB -------- */
+.arch-mtf-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--grid-line);
+    border-left: 1px solid var(--grid-line);
+}
+
+.arch-mtf-cell {
+    padding: 10px;
+    background: var(--panel);
+    border-right: 1px solid var(--grid-line);
+    border-bottom: 1px solid var(--grid-line);
+}
+
+.arch-mtf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--tx-primary);
+}
+
+.arch-mtf-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 6px;
+    font-size: 10.5px;
+    color: var(--tx-muted);
+}
+
+.arch-mtf-meta b { color: var(--tx-primary); font-family: var(--mono); font-weight: 600; }
+
+.arch-mtf-canvas { display: block; width: 100%; height: 132px; margin-top: 6px; background: var(--canvas); border: 1px solid var(--grid-line); }
+
+.arch-mtf-note {
+    padding: 8px 10px;
+    border: 1px dashed var(--grid-line);
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--tx-muted);
+    line-height: 1.5;
+}
+
+/* Aturan @media multi-horizon ada di css/arch/responsive.css. */
+
+/* ------------------------------------- PENYESUAIAN NODE HASIL RELOKASI --
+   Node modal/toast/drawer tetap memakai gaya produksinya; hanya dirapikan
+   agar seragam dengan grid arsitektural.                                  */
+html[data-layout="arch"] .cmd-palette-modal,
+html[data-layout="arch"] .cmd-palette-backdrop {
+    border-radius: var(--radius-arch);
+}
+
+/* Overlay loading/error & HUD plan produksi: radius arsitektural 2px.
+   Posisi HUD produksi (kiri-atas) tidak bertabrakan dengan quick-pill
+   (tengah-bawah), jadi keduanya dibiarkan aktif. */
+html[data-layout="arch"] .overlay,
+html[data-layout="arch"] #chart-trade-hud {
+    border-radius: var(--radius-arch);
+}
+
+html[data-layout="arch"] #chart-trade-hud {
+    font-family: var(--sans);
+}
+
+html[data-layout="arch"] .scalper-radar-modal,
+html[data-layout="arch"] .scalper-radar-backdrop {
+    border-radius: var(--radius-arch);
+}
+
+html[data-layout="arch"] #toast {
+    font-family: var(--mono);
+}
+
+/* Tombol tutup reservoir. */
+.arch-res-close {
+    padding: 4px 9px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--elevated);
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 10px;
+    cursor: pointer;
+}
+
+.arch-res-close:hover { border-color: var(--grid-focus); }
+
+/* ------------------------------------------- SUSUNAN ISI RESERVOIR ------
+   Panel ANALITIK adalah overlay layar penuh. Aturan di bawah memastikan tiap
+   kartu memakai lebar penuh sehingga tidak ada kolom/kotak kosong. */
+html[data-layout="arch"] .arch-reservoir .split-screener-layout {
+    /* Tabel screener → tab SCREENER, AI Command Center → dock kanan. Wadah ini
+       praktis kosong; bila tersisa, tetap ditata satu kolom agar aman. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    margin-bottom: 0;
+    align-items: start;
+}
+
+html[data-layout="arch"] .arch-reservoir .m3-bento-grid {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+
+/* Blok rencana eksekusi (#arch-plan, dibuat decision.js) — memakai kelas dock
+   yang sama, dibingkai sebagai kartu agar konsisten di dalam panel analitik. */
+html[data-layout="arch"] .arch-reservoir #arch-plan {
+    background: var(--panel);
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    overflow: hidden;
+}
+
+/* Judul panel menempel di atas saat isi digulir. */
+html[data-layout="arch"] .arch-reservoir .arch-res-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--canvas);
+    padding: 2px 0 10px;
+}
+
+/* ------------------------------------------- PENGHITUNG WAKTU MODAL -----
+   Disuntikkan js/arch/modal-watch.js ke kepala modal Funnel / Radar Scalper
+   supaya proses panjang tidak terlihat seperti macet. */
+.arch-modal-elapsed {
+    padding: 1px 6px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    color: var(--tx-body);
+    font-family: var(--mono);
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.arch-modal-elapsed[data-level="warn"] {
+    color: var(--warn);
+    border-color: var(--warn);
+}
+
+.arch-modal-elapsed[data-level="danger"] {
+    color: var(--neg);
+    border-color: var(--neg);
+}
+

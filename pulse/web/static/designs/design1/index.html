@@ -1,0 +1,1153 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+        content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="FIOS Bot">
+    <meta name="theme-color" content="#070a0e">
+    <title>FIOS - Personal Trading Assistant</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+        rel="stylesheet">
+    <!-- TradingView Lightweight Charts CDN -->
+    <script src="https://unpkg.com/lightweight-charts@4.0.1/dist/lightweight-charts.standalone.production.js"></script>
+    <!-- Pulse Multi-Theme Engine & Modular Stylesheet -->
+    <link rel="stylesheet" href="/css/themes.css?v=20260918_v1">
+    <link rel="stylesheet" href="/css/styles.css?v=20261118_header_v2">
+</head>
+
+<body>
+
+    <!-- 1. M3 Navigation Rail Sidebar -->
+    <aside class="fios-sidebar">
+        <div class="fios-sidebar-logo">
+            <div class="brand">FIOS</div>
+            <div class="sub">FINANCIAL INTELLIGENCE</div>
+        </div>
+        <nav class="fios-sidebar-nav">
+            <a class="fios-nav-item active" id="nav-overview" onclick="switchNav('overview')" title="Overview Dashboard">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                    <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                </svg>
+                <span>Overview</span>
+            </a>
+            <a class="fios-nav-item" id="nav-bandarmology" onclick="switchNav('bandarmology')" title="Bandarmology & Flow Dynamics">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="20" x2="18" y2="10"></line>
+                    <line x1="12" y1="20" x2="12" y2="4"></line>
+                    <line x1="6" y1="20" x2="6" y2="14"></line>
+                </svg>
+                <span>Bandarmology</span>
+            </a>
+            <a class="fios-nav-item" id="nav-screener" onclick="switchNav('screener')" title="Batch Screener Engine">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+                </svg>
+                <span>Screener</span>
+            </a>
+            <a class="fios-nav-item" id="nav-assistant" onclick="switchNav('assistant')" title="FIOS Assistant AI">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                    <path d="M8 10h.01"></path>
+                    <path d="M12 10h.01"></path>
+                    <path d="M16 10h.01"></path>
+                </svg>
+                <span>AI Assistant</span>
+            </a>
+        </nav>
+        <div class="fios-sidebar-footer">
+            <button class="theme-toggle-btn" id="sidebar-theme-toggle" onclick="toggleTheme()" title="Klik untuk rotasi tema: Neon Lime ➔ Dark Yellow ➔ Earthy Soft UI">
+                <span id="sidebar-theme-label">⚡ Neon Lime</span>
+            </button>
+        </div>
+    </aside>
+
+    <!-- Main Workspace Area -->
+    <div class="fios-main-wrapper">
+
+    <!-- 1. M3 Omnibar & Top Integrated Navigation (Mockup 1 & Neon) -->
+    <div class="m3-omnibar" id="m3-omnibar">
+        <div class="omnibar-brand">
+            <span class="omnibar-badge">FIOS</span>
+            <span style="font-weight: 700; font-size: 1.05rem; letter-spacing: -0.5px; color: var(--text-main);">Interactive Terminal</span>
+        </div>
+
+        <div class="omnibar-search-wrapper floating-stock-picker" id="stock-picker-container">
+            <div class="stock-picker-inner">
+                <svg class="stock-picker-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="text" class="stock-picker-input" id="ticker-input" placeholder="TICKER..." value="BBCA" autocomplete="off" spellcheck="false">
+                <button class="stock-picker-btn" id="load-btn" title="Muat Saham (Enter)">
+                    <span>Load</span>
+                    <kbd class="stock-picker-kbd">↵</kbd>
+                </button>
+            </div>
+            <!-- Floating Quick Suggestions Dropdown -->
+            <div class="stock-picker-dropdown" id="stock-picker-dropdown">
+                <div class="stock-dropdown-header">Pilihan Cepat Saham:</div>
+                <div class="stock-dropdown-grid">
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('BBCA')"><b>BBCA</b> <span>Bank Central Asia</span></div>
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('BMRI')"><b>BMRI</b> <span>Bank Mandiri</span></div>
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('BBRI')"><b>BBRI</b> <span>Bank Rakyat Indonesia</span></div>
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('TLKM')"><b>TLKM</b> <span>Telkom Indonesia</span></div>
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('ADMR')"><b>ADMR</b> <span>Adaro Minerals</span></div>
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('ASII')"><b>ASII</b> <span>Astra International</span></div>
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('BBNI')"><b>BBNI</b> <span>Bank Negara Indonesia</span></div>
+                    <div class="stock-dropdown-item" onclick="selectQuickStock('UNTR')"><b>UNTR</b> <span>United Tractors</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="omnibar-timeframes">
+            <button class="omnibar-tf-btn tf-btn" data-period="4h">4H</button>
+            <button class="omnibar-tf-btn tf-btn" data-period="1mo">1M</button>
+            <button class="omnibar-tf-btn tf-btn active" data-period="3mo">3M</button>
+            <button class="omnibar-tf-btn tf-btn" data-period="6mo">6M</button>
+            <button class="omnibar-tf-btn tf-btn" data-period="1y">1Y</button>
+        </div>
+
+        <div class="omnibar-actions">
+            <button class="btn btn-secondary" id="vision-btn" style="padding: 7px 12px; font-size: 0.82rem;" title="Upload screenshot to batch screen stocks via AI Vision">📷 Vision</button>
+            <input type="file" id="vision-file-input" accept="image/*" style="display: none;">
+            <button class="btn btn-secondary" id="backup-github-btn" onclick="backupToGitHub()" style="padding: 7px 12px; font-size: 0.82rem;" title="Backup code to GitHub">💾 Backup</button>
+            <button class="btn btn-secondary" id="settings-toggle-btn" style="padding: 7px 12px; font-size: 0.82rem;" title="Settings">⚙️</button>
+        </div>
+    </div>
+
+    <!-- Drag & Drop Vision Upload Overlay -->
+    <div id="drag-drop-overlay"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(15, 23, 42, 0.88); backdrop-filter: blur(10px); z-index: 99999; flex-direction: column; align-items: center; justify-content: center; border: 4px dashed var(--accent); pointer-events: none;">
+        <span style="font-size: 4rem; margin-bottom: 16px;">📷</span>
+        <h2 style="color: var(--accent); font-weight: 700; font-size: 1.6rem; margin-bottom: 8px;">Lepaskan Screenshot di Sini
+        </h2>
+        <p style="color: var(--text-muted); font-size: 1rem;">AI Vision Multimodal akan otomatis mengekstrak ticker &
+            melakukan Batch Screening</p>
+    </div>
+
+    <main>
+        <div class="dashboard-grid" style="display: flex; flex-direction: column; gap: 20px;">
+            <!-- Market Tags Quick Navigation (Mockup 1) -->
+            <div class="market-tags-row">
+                <span class="market-tags-label">Market Tags:</span>
+                <button class="market-tag-chip active" id="tag-bbca" onclick="loadStockData('BBCA', currentPeriod)">Banking (BBCA)</button>
+                <button class="market-tag-chip" id="tag-bmri" onclick="loadStockData('BMRI', currentPeriod)">Big Cap (BMRI)</button>
+                <button class="market-tag-chip" id="tag-tlkm" onclick="loadStockData('TLKM', currentPeriod)">Bluechip (TLKM)</button>
+                <button class="market-tag-chip" id="tag-bbri" onclick="loadStockData('BBRI', currentPeriod)">High Flow (BBRI)</button>
+                <button class="market-tag-chip" id="tag-admr" onclick="loadStockData('ADMR', currentPeriod)">Mining (ADMR)</button>
+                <button class="market-tag-chip" id="tag-asii" onclick="loadStockData('ASII', currentPeriod)">Automotive (ASII)</button>
+            </div>
+
+            <!-- 2. Main Chart Card (Front & Center) -->
+            <div class="chart-card">
+                <div class="overlay" id="loading-overlay">
+                    <div class="spinner"></div>
+                    <div style="font-weight: 500;">Loading stock data...</div>
+                </div>
+
+                <div class="overlay" id="error-overlay">
+                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="12" y1="8" x2="12"></line>
+                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                    </svg>
+                    <div class="error-message" id="error-text">Failed to fetch data</div>
+                    <button class="btn btn-secondary" onclick="retryLoad()">Retry</button>
+                </div>
+
+                <div class="chart-header">
+                    <div class="chart-identity">
+                        <span class="chart-title-symbol" id="symbol-display">BBCA</span>
+                        <span class="chart-title-meta">
+                            <span class="chart-title-fullname" id="name-display">Memuat profil…</span>
+                            <span class="chart-title-sector" id="sector-display" hidden></span>
+                        </span>
+                    </div>
+                    <div class="price-metrics">
+                        <span class="current-price" id="price-display">Rp 0</span>
+                        <span class="price-change" id="change-display">0.00%</span>
+                    </div>
+                </div>
+
+                <!-- Technical Indicator Toggles (baris terpisah, tidak menekan header) -->
+                <div class="legend-indicator chart-controls" id="chart-controls">
+                    <span class="legend-caption chart-controls-label">Tampilan</span>
+                    <div class="chart-controls-row">
+                    <span class="legend-candle" id="legend-candle-swatch" title="Warna candle &amp; volume mengikuti tema aktif">
+                        <span class="legend-candle-up" id="legend-candle-up"></span>
+                        <span class="legend-candle-down" id="legend-candle-down"></span>
+                        <span class="legend-candle-lbl">Candle / Volume</span>
+                    </span>
+                    <!-- Tipe Candle: Standar vs Heikin Ashi (OHLC sintetis) -->
+                    <div class="chart-mode-switch" id="chart-mode-switch" role="group" aria-label="Tipe Candle">
+                        <span class="chart-switch-label">Tipe</span>
+                        <button type="button" class="chart-mode-btn active" id="chart-mode-candle" data-chart-mode="candlestick" aria-pressed="true" onclick="setChartMode('candlestick')" title="Candle standar (OHLC aktual)">Candle</button>
+                        <button type="button" class="chart-mode-btn" id="chart-mode-ha" data-chart-mode="heikin_ashi" aria-pressed="false" onclick="setChartMode('heikin_ashi')" title="Heikin Ashi: OHLC sintetis (rata-rata), bukan harga transaksi. Level Entry/SL/TP tetap harga aktual.">Heikin Ashi</button>
+                    </div>
+                    <!-- Sumber Indikator: Harga Aktual vs HA (aktif hanya saat candle HA) -->
+                    <div class="chart-mode-switch is-disabled" id="indicator-source-switch" role="group" aria-label="Sumber Indikator" aria-disabled="true">
+                        <span class="chart-switch-label">Sumber</span>
+                        <button type="button" class="chart-mode-btn active" id="indicator-source-actual" data-indicator-source="actual" aria-pressed="true" onclick="setIndicatorSource('actual')" title="Indikator dihitung dari harga aktual — konsisten dengan kartu analisis FIOS">Harga Aktual</button>
+                        <button type="button" class="chart-mode-btn" id="indicator-source-ha" data-indicator-source="heikin_ashi" aria-pressed="false" aria-disabled="true" onclick="setIndicatorSource('heikin_ashi')" title="Aktifkan Heikin Ashi dulu untuk memilih sumber indikator HA">HA</button>
+                    </div>
+                    </div>
+
+                    <span class="legend-caption chart-controls-label">Indikator</span>
+                    <div class="chart-controls-row chart-controls-row--indicators">
+                    <div class="legend-item" id="ind-ema" onclick="toggleIndicator('ema')" title="EMA 21 &amp; EMA 50">
+                        <span class="color-dot" style="background-color: #f0883e"></span>
+                        <span>EMA 21/50</span>
+                    </div>
+                    <div class="legend-item" id="ind-bb1" onclick="toggleIndicator('bb1')" title="Bollinger Bands (20, 0.7)">
+                        <span class="color-dot" style="background-color: rgba(255, 255, 255, 0.55)"></span>
+                        <span>BB (20,0.7)</span>
+                    </div>
+                    <div class="legend-item" id="ind-bb2" onclick="toggleIndicator('bb2')" title="Bollinger Bands (20, 2.0)">
+                        <span class="color-dot" style="background-color: #fbbf24"></span>
+                        <span>BB (20,2.0)</span>
+                    </div>
+                    <div class="legend-item" id="ind-rsi" onclick="toggleIndicator('rsi')" title="RSI (14) Sub-chart (20-50-80)">
+                        <span class="color-dot" style="background-color: #f97316"></span>
+                        <span>RSI (14)</span>
+                    </div>
+                    <div class="legend-item" id="ind-obv" onclick="toggleIndicator('obv')" title="On-Balance Volume (Tier-A): proxy alur dana saat data broker EOD absen">
+                        <span class="color-dot" style="background-color: #38bdf8"></span>
+                        <span>OBV</span>
+                    </div>
+                    <div class="legend-item" id="ind-flow" onclick="toggleIndicator('flow')" title="Alur Dana (SAPTA/Dow): status broker/asing, OBV divergence, &amp; provenance data">
+                        <span class="color-dot" style="background-color: #a855f7"></span>
+                        <span>Flow</span>
+                    </div>
+                    <div class="legend-item" id="ind-vpd" onclick="toggleIndicator('vpd')" title="Volume-Price Divergence (VPD): konflik tren harga vs volume (pivot-based)">
+                        <span class="color-dot" style="background-color: #22d3ee"></span>
+                        <span>VPD</span>
+                    </div>
+                    </div>
+                </div>
+
+                <!-- Panel Flow: status alur dana & provenance data (SAPTA/Dow) -->
+                <div id="flow-panel" style="display:none; margin:6px 0 0; padding:8px 12px; border:1px solid rgba(168,85,247,0.35); border-radius:8px; background:rgba(168,85,247,0.08); font-size:0.78rem; color:var(--text-muted);">
+                    <span id="flow-panel-content">Memuat alur dana…</span>
+                </div>
+
+                <div class="chart-container-wrapper">
+                    <div id="chart-container"></div>
+                </div>
+            </div>
+
+            <!-- 3. M3 3-Column Bento Grid (Mockup 1 & Mockup Neon) -->
+            <div class="m3-bento-grid" id="fios-hero-card">
+                <!-- Bento 1: Status & Radial SVG Confidence Arc -->
+                <div class="bento-card">
+                    <div class="bento-card-header">
+                        <span class="bento-card-title">FIOS VIEW & STATUS</span>
+                        <span id="hero-buy-area-badge" style="font-size: 0.72rem; font-weight: 700; color: var(--accent, #e3b341); padding: 2px 8px; border-radius: 4px; background: rgba(227, 179, 65, 0.1); border: 1px solid rgba(227, 179, 65, 0.25);">AREA: --</span>
+                        <span id="hero-confidence-ring" style="display: none;">--</span>
+                    </div>
+                    <div class="bento-radial-body">
+                        <div style="flex: 1; min-width: 0;">
+                            <div class="bento-status-badge" id="hero-thesis-title">ANALYZING...</div>
+                            <div class="bento-phase-desc" id="hero-thesis-sub">Memuat Data Pasar...</div>
+                        </div>
+                        <div class="radial-gauge-container">
+                            <svg class="radial-gauge-svg" viewBox="0 0 100 100">
+                                <circle class="radial-gauge-bg" cx="50" cy="50" r="42"></circle>
+                                <circle class="radial-gauge-fill" id="radial-confidence-arc" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="264"></circle>
+                            </svg>
+                            <div class="radial-gauge-center">
+                                <div class="radial-gauge-val" id="radial-confidence-val">--</div>
+                                <div class="radial-gauge-lbl">Confidence</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="cio-thesis-box" id="hero-facts-prose">Mengambil data multi-layer Dow Phase, Bandarmology, & Kalman Equilibrium...</div>
+                </div>
+
+                <!-- Bento 2: Phase Metrics & Dynamic Progress Bars -->
+                <div class="bento-card">
+                    <div class="bento-card-header">
+                        <span class="bento-card-title">PHASE METRICS & FLOW</span>
+                        <span style="font-size: 0.75rem; color: var(--accent); font-weight: 700;" id="bento-flow-grade">--</span>
+                    </div>
+                    <div class="m3-metric-list">
+                        <div class="m3-metric-item">
+                            <div class="m3-metric-labels">
+                                <span class="m3-metric-name">Dow Momentum</span>
+                                <span class="m3-metric-val" id="bar-dow-val">--</span>
+                            </div>
+                            <div class="m3-progress-track">
+                                <div class="m3-progress-fill" id="bar-dow-fill" style="width: 0%;"></div>
+                            </div>
+                        </div>
+
+                        <div class="m3-metric-item">
+                            <div class="m3-metric-labels">
+                                <span class="m3-metric-name">Smart Money Inflow</span>
+                                <span class="m3-metric-val" id="bar-flow-val">--</span>
+                            </div>
+                            <div class="m3-progress-track">
+                                <div class="m3-progress-fill" id="bar-flow-fill" style="width: 0%;"></div>
+                            </div>
+                        </div>
+
+                        <div class="m3-metric-item">
+                            <div class="m3-metric-labels">
+                                <span class="m3-metric-name">Kalman Stretch</span>
+                                <span class="m3-metric-val" id="bar-kalman-val">--</span>
+                            </div>
+                            <div class="m3-progress-track">
+                                <div class="m3-progress-fill" id="bar-kalman-fill" style="width: 0%;"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--border-color);">
+                        <span>Trend: <b id="hero-sig-trend" style="color: var(--text-muted);">--</b></span>
+                        <span>Momentum: <b id="hero-sig-momentum" style="color: var(--text-muted);">--</b></span>
+                        <span>Volume: <b id="hero-sig-volume" style="color: var(--text-muted);">--</b></span>
+                        <span style="display: none;" id="hero-sig-volatility">--</span>
+                    </div>
+                </div>
+
+                <!-- Bento 3: Key Levels & Tactical Plan -->
+                <div class="bento-card">
+                    <div class="bento-card-header">
+                        <span class="bento-card-title">SMART KEY LEVELS</span>
+                        <span style="font-size: 0.72rem; color: var(--text-muted); font-family: 'JetBrains Mono', monospace;" id="bento-rr-ratio">R:R --</span>
+                    </div>
+                    <div class="key-levels-grid">
+                        <div class="level-chip">
+                            <span class="label">Support</span>
+                            <span class="value" id="hero-lvl-support">Rp --</span>
+                        </div>
+                        <div class="level-chip">
+                            <span class="label">Pivot</span>
+                            <span class="value" id="hero-lvl-pivot">Rp --</span>
+                        </div>
+                        <div class="level-chip">
+                            <span class="label">Resistance</span>
+                            <span class="value" id="hero-lvl-resistance">Rp --</span>
+                        </div>
+                        <div class="level-chip" style="border-color: rgba(248, 81, 73, 0.3);">
+                            <span class="label" style="color: var(--loss);">Invalidation</span>
+                            <span class="value" id="hero-lvl-invalidation" style="color: var(--loss);">&lt; --</span>
+                        </div>
+                    </div>
+
+                    <div class="action-recommendation-pill">
+                        <span style="color: var(--text-muted);">Trade Recommendation</span>
+                        <span class="screener-action-pill watch" id="bento-action-pill">ANALYZING...</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Vision Multimodal Batch Screening Result Card -->
+            <div id="vision-result-card" class="vision-result-card" style="display: none;">
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <span style="font-size: 1.3rem;">📷</span>
+                        <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--accent); margin: 0;">AI Vision Batch Screening Dashboard</h3>
+                    </div>
+                    <button onclick="document.getElementById('vision-result-card').style.display='none'"
+                        style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 1.2rem;">✕</button>
+                </div>
+                <div id="vision-summary-text" style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 16px; font-style: italic;"></div>
+                <div class="vision-table-wrapper">
+                    <table style="width: 100%; border-collapse: collapse; font-size: 0.88rem; text-align: left; min-width: 900px;">
+                        <thead>
+                            <tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.12); color: var(--text-muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.5px;">
+                                <th style="padding: 14px 10px;">Ticker</th>
+                                <th style="padding: 14px 8px; text-align: right;">Last</th>
+                                <th style="padding: 14px 8px; text-align: center;">Trend</th>
+                                <th style="padding: 14px 8px; text-align: center;">Loc</th>
+                                <th style="padding: 14px 8px; text-align: center;">Vol</th>
+                                <th style="padding: 14px 8px; text-align: center;">Total</th>
+                                <th style="padding: 14px 10px;">Dow phase & CR3</th>
+                                <th style="padding: 14px 10px;">Avg Bandar</th>
+                                <th style="padding: 14px 10px;">Valuation</th>
+                                <th style="padding: 14px 10px;">Entry & SL</th>
+                                <th style="padding: 14px 8px; text-align: center;">Keputusan</th>
+                            </tr>
+                        </thead>
+                        <tbody id="vision-table-body"></tbody>
+                    </table>
+                </div>
+                <div id="vision-cards-mobile" class="vision-cards-mobile"></div>
+            </div>
+
+            <!-- 4. Bandarmologi Visual Smart Money Bento (Mockup 2) -->
+            <div id="bandarmology-section">
+                <!-- Section Header -->
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <div style="width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent);"></div>
+                        <h3 style="font-size: 1.15rem; font-weight: 700; color: var(--text-main); margin: 0;">
+                            Bandarmology & Flow Dynamics (<span id="broker-symbol-display">BBCA</span>)
+                        </h3>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <span class="smart-pill" id="broker-phase-badge">🔥 BIG ACCUMULATION</span>
+                        <span class="smart-pill" id="broker-score-badge">Flow Score: <b>82.5/100</b></span>
+                    </div>
+                </div>
+
+                <!-- Top Row: 3 Distinct Bento Cards (Mockup 2) -->
+                <div class="bandar-top-cards">
+                    <!-- Card 1: Foreign vs Domestic Participation -->
+                    <div class="bandar-subcard" style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
+                        <div style="font-size: 0.82rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-bottom: 12px; letter-spacing: 0.5px; width: 100%;">
+                            Foreign vs Domestic Participation
+                        </div>
+                        <div style="position: relative; width: 130px; height: 130px;">
+                            <canvas id="broker-pie-chart" width="130" height="130"></canvas>
+                            <div style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; line-height: 1.2;">
+                                <span style="font-size: 0.6rem; color: var(--text-muted); letter-spacing: 0.5px; font-weight: 600;">TOTAL FLOW</span>
+                                <span style="font-size: 0.95rem; font-weight: 800; color: var(--text-main); font-family: 'JetBrains Mono', monospace;" id="broker-donut-total-vol">--</span>
+                                <span style="font-size: 0.58rem; color: var(--text-muted);">Shares</span>
+                            </div>
+                        </div>
+                        <div style="display: flex; justify-content: space-around; width: 100%; margin-top: 14px; font-size: 0.78rem; flex-wrap: wrap; gap: 6px;">
+                            <span style="color: #38bdf8; font-weight: 600;">● Asing: <span id="pct-foreign">--</span></span>
+                            <span style="color: #eab308; font-weight: 600;">● Domestik: <span id="pct-domestic">--</span></span>
+                            <span style="color: #f97316; font-weight: 600;">● Retail: <span id="pct-retail">--</span></span>
+                        </div>
+                    </div>
+
+                    <!-- Card 2: Top 5 Net Buyers -->
+                    <div class="bandar-subcard">
+                        <div class="broker-side-title buy">
+                            <span>Top 5 Net Buyers (Daily)</span>
+                            <span id="total-buy-val" style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;">--</span>
+                        </div>
+                        <div id="top-buyers-list" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+                            <!-- Injected with proportional bars -->
+                        </div>
+                    </div>
+
+                    <!-- Card 3: Top 5 Net Sellers -->
+                    <div class="bandar-subcard">
+                        <div class="broker-side-title sell">
+                            <span>Top 5 Net Sellers (Daily)</span>
+                            <span id="total-sell-val" style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem;">--</span>
+                        </div>
+                        <div id="top-sellers-list" style="display: flex; flex-direction: column; gap: 8px; margin-top: 10px;">
+                            <!-- Injected with proportional bars -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Full Card: 10-Day Smart Money Flow Dynamics & Accumulation Trajectory -->
+                <div class="bento-card" style="margin-bottom: 20px;" id="flow-dynamics-card">
+                    <div class="bento-card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div>
+                            <span class="bento-card-title">10-DAY SMART MONEY FLOW DYNAMICS & ACCUMULATION TRAJECTORY</span>
+                            <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
+                                Analisis persistensi aliran dana & zona penyerapan bandar 10 hari bursa
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <span class="smart-pill" id="flow-10d-streak-badge" style="font-size: 0.72rem;">Streak: --</span>
+                            <span class="smart-pill" id="flow-10d-total-badge" style="font-size: 0.72rem;">10D Net: --</span>
+                        </div>
+                    </div>
+
+                    <div class="flow-dynamics-grid" style="display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 18px; margin-top: 12px;">
+                        <!-- Left: 10-Day Daily Net Inflow / Outflow Histogram -->
+                        <div class="flow-chart-panel" style="background: rgba(0,0,0,0.18); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 6px;">
+                                <div>
+                                    <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-main); text-transform: uppercase; letter-spacing: 0.5px;">
+                                        Tren Inflow / Outflow Harian (10 Hari)
+                                    </div>
+                                    <div style="font-size: 0.68rem; color: var(--text-muted);">
+                                        Sumbu Nol di Tengah | Hijau = Net Inflow, Merah = Net Outflow
+                                    </div>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 10px; font-size: 0.7rem;">
+                                    <span style="display: flex; align-items: center; gap: 4px; color: var(--profit);">
+                                        <span style="width: 8px; height: 8px; border-radius: 2px; background: var(--profit);"></span> Inflow
+                                    </span>
+                                    <span style="display: flex; align-items: center; gap: 4px; color: var(--loss);">
+                                        <span style="width: 8px; height: 8px; border-radius: 2px; background: var(--loss);"></span> Outflow
+                                    </span>
+                                </div>
+                            </div>
+
+                            <!-- Interactive 10-Bar Chart Container -->
+                            <div id="flow-bars-container" class="flow-bars-container">
+                                <!-- Populated dynamically by broker.js -->
+                            </div>
+                            
+                            <div id="flow-bar-tooltip" class="flow-bar-tooltip">
+                                <span id="flow-tooltip-date">Arahkan kursor pada bar untuk detail tape harian</span>
+                                <span id="flow-tooltip-val" style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: var(--accent);"></span>
+                            </div>
+                        </div>
+
+                        <!-- Right: 10-Day Diagnostics & Bandar Absorption Zone -->
+                        <div class="flow-diagnostics-panel" style="background: rgba(0,0,0,0.18); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px;">
+                            <div>
+                                <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-main); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;">
+                                    Diagnostik Akumulasi & Partisipasi (10D)
+                                </div>
+                                
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px;">
+                                    <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); border-radius: 8px; padding: 8px 10px;">
+                                        <div style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase;">Total Net Flow 10D</div>
+                                        <div id="diag-10d-net" style="font-size: 0.95rem; font-weight: 800; font-family: 'JetBrains Mono', monospace; color: var(--text-main); margin-top: 2px;">--</div>
+                                    </div>
+                                    <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); border-radius: 8px; padding: 8px 10px;">
+                                        <div style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase;">Akumulasi Streak</div>
+                                        <div id="diag-10d-streak" style="font-size: 0.95rem; font-weight: 800; font-family: 'JetBrains Mono', monospace; color: var(--accent); margin-top: 2px;">--</div>
+                                    </div>
+                                </div>
+
+                                <div style="display: flex; flex-direction: column; gap: 6px; font-size: 0.76rem;">
+                                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.04);">
+                                        <span style="color: var(--text-muted);">Asing (Foreign Flow 10D):</span>
+                                        <span id="diag-foreign-net" style="font-family: 'JetBrains Mono', monospace; font-weight: 700;">--</span>
+                                    </div>
+                                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.04);">
+                                        <span style="color: var(--text-muted);">Ritel (Domestic Retail 10D):</span>
+                                        <span id="diag-retail-net" style="font-family: 'JetBrains Mono', monospace; font-weight: 700;">--</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Bandar Absorption Zone (POC) -->
+                            <div style="background: rgba(255, 255, 255, 0.02); border: 1px dashed rgba(255,255,255,0.15); border-radius: 8px; padding: 10px 12px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span style="font-size: 0.72rem; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.5px;">
+                                        🎯 Zona Serap Bandar (Absorption Band)
+                                    </span>
+                                </div>
+                                <div style="margin-top: 6px;">
+                                    <span style="font-size: 1.05rem; font-weight: 800; font-family: 'JetBrains Mono', monospace; color: var(--text-main);" id="diag-abs-range">Rp -- s/d Rp --</span>
+                                </div>
+                                <div style="font-size: 0.68rem; color: var(--text-muted); margin-top: 4px;" id="diag-abs-note">
+                                    Rentang harga konsentrasi akumulasi bandar selama 10 hari terakhir
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Smart Money Chips Footer -->
+                    <div class="smart-money-chips-row" style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap;">
+                        <span class="smart-pill">Avg Modal Bandar: <b id="broker-avg-badge">Rp 6.322</b></span>
+                        <span class="smart-pill">CR3 Concentration: <b id="broker-cr3-badge">58.3%</b></span>
+                        <span class="smart-pill">Safety Margin: <b id="broker-safety-badge" style="color: var(--profit);">+0.1% Di Atas Bandar</b></span>
+                        <span class="smart-pill">Status: <b id="broker-smart-status" style="color: var(--accent);">Smart Money Inflow</b></span>
+                    </div>
+                </div>
+
+                <!-- Card 5: Whale Detector & Short-Trading Trap Radar -->
+                <div class="bento-card" style="margin-bottom: 20px;" id="whale-detector-card">
+                    <div class="bento-card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="font-size: 1.15rem;">🐋</span>
+                            <div>
+                                <span class="bento-card-title">WHALE DETECTOR & SHORT-TRADING TRAP RADAR</span>
+                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
+                                    Deteksi Institusi Raksasa, Tukar Lot Simetris (Crossing), dan Risiko Jebakan Short Trading (XC/MG)
+                                </div>
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <span class="smart-pill" id="whale-session-badge" style="font-size: 0.72rem; border-color: rgba(46, 160, 67, 0.4); color: var(--profit);">🟢 Sesi Bursa</span>
+                            <span class="smart-pill" id="whale-score-badge" style="font-size: 0.72rem; font-weight: 700; color: var(--accent);">Score: --/100</span>
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 14px;">
+                        <!-- Whale Cell 1: Status & Persona -->
+                        <div style="background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between;">
+                            <div>
+                                <div style="font-size: 0.68rem; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px; font-weight: 700;">Status & Persona Whale</div>
+                                <div id="whale-status-title" style="font-size: 0.95rem; font-weight: 800; color: var(--text-main); margin-top: 4px;">--</div>
+                                <div id="whale-persona-desc" style="font-size: 0.74rem; color: var(--accent); margin-top: 2px;">--</div>
+                            </div>
+                            <div style="margin-top: 10px; font-size: 0.72rem; color: var(--text-muted); border-top: 1px solid rgba(255,255,255,0.05); padding-top: 6px;">
+                                Rasio Penyerapan: <b id="whale-absorption-label" style="color: var(--text-main);">--</b>
+                            </div>
+                        </div>
+
+                        <!-- Whale Cell 2: Key Whales & Flow Concentration -->
+                        <div style="background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between;">
+                            <div>
+                                <div style="font-size: 0.68rem; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px; font-weight: 700;">Key Whales & Net Inflow</div>
+                                <div id="whale-brokers-list" style="font-size: 0.88rem; font-weight: 800; font-family: 'JetBrains Mono', monospace; color: var(--profit); margin-top: 4px;">--</div>
+                                <div id="whale-inflow-val" style="font-size: 0.76rem; font-weight: 700; color: var(--text-main); margin-top: 2px;">--</div>
+                            </div>
+                            <div style="margin-top: 10px; font-size: 0.72rem; color: var(--text-muted); border-top: 1px solid rgba(255,255,255,0.05); padding-top: 6px;">
+                                Dominasi Inflow: <b id="whale-share-pct" style="color: var(--profit);">--% Top 5</b>
+                            </div>
+                        </div>
+
+                        <!-- Whale Cell 3: Short-Trading Trap Guard (XC & MG) -->
+                        <div style="background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between;">
+                            <div>
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span style="font-size: 0.68rem; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px; font-weight: 700;">Short-Trading Trap (XC/MG)</span>
+                                    <span id="whale-short-trap-badge" class="smart-pill" style="font-size: 0.62rem; padding: 1px 6px;">AMAN</span>
+                                </div>
+                                <div id="whale-short-trap-status" style="font-size: 0.88rem; font-weight: 800; margin-top: 4px; color: var(--profit);">AMAN (Low Risk)</div>
+                                <div id="whale-short-share" style="font-size: 0.73rem; color: var(--text-muted); margin-top: 2px;">Partisipasi XC/MG: 0.0%</div>
+                            </div>
+                            <div id="whale-short-warning" style="margin-top: 8px; font-size: 0.70rem; color: var(--text-muted); line-height: 1.35; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 6px;">
+                                Tidak ada dominasi serapan oleh broker short trading.
+                            </div>
+                        </div>
+
+                        <!-- Whale Cell 4: Inter-Whale Symmetric Crossing -->
+                        <div style="background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between;">
+                            <div>
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span style="font-size: 0.68rem; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px; font-weight: 700;">Symmetric Crossing Radar</span>
+                                    <span id="whale-crossing-badge" class="smart-pill" style="font-size: 0.62rem; padding: 1px 6px;">CLEAN</span>
+                                </div>
+                                <div id="whale-crossing-status" style="font-size: 0.88rem; font-weight: 800; margin-top: 4px; color: var(--profit);">CLEAN (Volume Wajar)</div>
+                                <div id="whale-crossing-details" style="font-size: 0.73rem; color: var(--text-muted); margin-top: 2px;">Tidak ada indikasi tukar lot simetris.</div>
+                            </div>
+                            <div style="margin-top: 8px; font-size: 0.70rem; color: var(--text-muted); line-height: 1.35; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 6px;">
+                                Indikasi: <span id="whale-crossing-subnote" style="color: var(--text-main);">Transaksi riil bukan pindah kantong.</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Whale Price Anchor & Behavior Footer -->
+                    <div style="margin-top: 12px; padding: 10px 14px; background: rgba(255,255,255,0.02); border: 1px dashed rgba(255,255,255,0.12); border-radius: 8px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div style="display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap;">
+                            <span style="font-size: 0.75rem; color: var(--text-muted);">Modal Whale: <b id="whale-cost-badge" style="color: var(--text-main); font-family: 'JetBrains Mono', monospace;">Rp --</b></span>
+                            <span style="font-size: 0.75rem; color: var(--text-muted);">Safety Anchor Base: <b id="whale-anchor-badge" style="color: var(--accent); font-family: 'JetBrains Mono', monospace;">Rp --</b></span>
+                        </div>
+                        <div style="font-size: 0.74rem; font-weight: 600; color: var(--text-main);">
+                            Perilaku Taktis: <span id="whale-behavior-badge" style="color: var(--accent); font-weight: 700;">NORMAL FLOW</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 5. FIOS Analysis Narrative Cards -->
+            <div class="bento-card" id="fios-analysis-card">
+                <div class="bento-card-header">
+                    <span class="bento-card-title">FIOS MARKET INTELLIGENCE & THESIS</span>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px;">
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 700; color: var(--accent); margin-bottom: 8px;">Key Takeaway</div>
+                        <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.5;" id="narrative-takeaway">Pola akumulasi terkonfirmasi oleh broker utama dengan net foreign flow positif.</p>
+                    </div>
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 700; color: var(--profit); margin-bottom: 8px;">Bull Case</div>
+                        <ul style="font-size: 0.82rem; color: var(--text-muted); padding-left: 16px; line-height: 1.6;" id="narrative-bullcase">
+                            <li>Foreign flow net buy dominan</li>
+                            <li>Akumulasi broker institusi meningkat</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <div style="font-size: 0.85rem; font-weight: 700; color: var(--loss); margin-bottom: 8px;">Risk / Invalidation</div>
+                        <ul style="font-size: 0.82rem; color: var(--text-muted); padding-left: 16px; line-height: 1.6;" id="narrative-risk">
+                            <li>Breakdown di bawah support kunci</li>
+                            <li>Reversal distribusi flow asing</li>
+                        </ul>
+                    </div>
+                    <div style="display: flex; flex-direction: column; gap: 8px; font-family: 'JetBrains Mono', monospace;">
+                        <div style="font-size: 0.85rem; font-weight: 700; color: var(--text-main); margin-bottom: 4px; font-family: sans-serif;">Potential Scenario</div>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.8rem;"><span style="color: var(--profit); font-weight: 600;">Bullish Scenario</span><span id="scen-bull">6.705 – 7.274</span></div>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.8rem;"><span style="color: var(--accent); font-weight: 600;">Neutral Scenario</span><span id="scen-neut">5.946 – 6.705</span></div>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.8rem;"><span style="color: var(--loss); font-weight: 600;">Bearish Scenario</span><span id="scen-bear">5.376 – 5.946</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 6. Screener & AI Assistant Split Layout (Mockup 3) -->
+            <div class="split-screener-layout" id="screener-assistant-split">
+                <!-- Left: Stock Screener Matrix Table -->
+                <div class="bento-card" id="screener-matrix-card" style="margin-bottom: 0;">
+                    <div class="bento-card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span style="font-size: 1rem;">📊</span>
+                            <h3 style="font-size: 0.95rem; font-weight: 700; color: var(--text-main); margin: 0;">Screener Matrix</h3>
+                            <span id="screener-live-badge" style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.65rem; color: var(--profit); background: rgba(63, 185, 80, 0.1); border: 1px solid rgba(63, 185, 80, 0.25); border-radius: 20px; padding: 2px 7px; font-weight: 600; margin-left: 4px;" title="Auto-refresh realtime aktif">
+                                <span class="pulse-indicator" style="background-color: var(--profit); box-shadow: 0 0 6px var(--profit); width: 6px; height: 6px;"></span>
+                                <span id="screener-live-text">LIVE</span>
+                            </span>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <select id="screener-universe-select" class="screener-universe-dropdown" onchange="changeScreenerUniverse(this.value)" title="Pilih Universe Screener">
+                                <option value="confluence">👑 Triple Confluence (Whale + Scalper + Trend)</option>
+                                <option value="watchlist">⭐ Watchlist Utama</option>
+                                <option value="whale">🐋 Whale Detector (Institusi Global)</option>
+                                <option value="pullback">🎯 Pullback Sehat (Priority Notch)</option>
+                                <option value="open_low">🚀 Open = Low (Scalper 2-4%)</option>
+                                <option value="sleeper">💎 Akumulasi Senyap</option>
+                                <option value="scalper">⚡ Scalper Momentum (Spike)</option>
+                                <option value="banking">🏦 Sektor Perbankan</option>
+                                <option value="miners">⛏️ Komoditas & Energi</option>
+                            </select>
+                            <button id="funnel-intraday-btn" class="btn btn-sm" onclick="openFunnelModal('intraday')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(63, 185, 80, 0.15); color: #3fb950; border: 1px solid rgba(63, 185, 80, 0.35); border-radius: 6px; cursor: pointer;" title="Screener Funnel: vote seluruh preset + verifikasi engine, gaya intraday">🎯 Funnel Intraday</button>
+                            <button id="funnel-btst-btn" class="btn btn-sm" onclick="openFunnelModal('btst')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(88, 166, 255, 0.15); color: #58a6ff; border: 1px solid rgba(88, 166, 255, 0.35); border-radius: 6px; cursor: pointer;" title="Screener Funnel gaya BTST: beli sore, jual pagi">🌙 Funnel BTST</button>
+                            <button id="funnel-swing-btn" class="btn btn-sm" onclick="openFunnelModal('swing')" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(163, 113, 247, 0.15); color: #a371f7; border: 1px solid rgba(163, 113, 247, 0.35); border-radius: 6px; cursor: pointer;" title="Screener Funnel gaya Swing: satu-satunya profil net-positif (TP 8%/SL 4%, tahan 5-10 hari)">📈 Funnel Swing</button>
+                            <button id="scalper-radar-btn" class="btn btn-sm" onclick="openScalperRadarModal()" style="padding: 4px 10px; font-size: 0.74rem; font-weight: 700; background: rgba(227, 179, 65, 0.15); color: #e3b341; border: 1px solid rgba(227, 179, 65, 0.35); border-radius: 6px; cursor: pointer;" title="Buka Two-Stage Scalper Radar">⚡ Radar Scalper</button>
+                            <button id="screener-refresh-btn" class="btn btn-sm btn-secondary" onclick="loadScreenerMatrix(true)" style="padding: 4px 8px; font-size: 0.75rem;" title="Refresh Data Realtime">🔄</button>
+                        </div>
+                    </div>
+                    <div class="screener-matrix-wrapper">
+                        <table class="screener-matrix-table">
+                            <colgroup>
+                                <col style="width: 14%;">
+                                <col style="width: 13%;">
+                                <col style="width: 12%;">
+                                <col style="width: 23%;">
+                                <col style="width: 10%;">
+                                <col style="width: 28%;">
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th>Ticker</th>
+                                    <th style="text-align: right;">Price</th>
+                                    <th style="text-align: right;">Chg %</th>
+                                    <th>Phase</th>
+                                    <th style="text-align: right;">CR3</th>
+                                    <th style="text-align: center;">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="screener-matrix-tbody">
+                                <!-- Populated dynamically from /api/screener/matrix -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Right: Intelligent AI Command Center -->
+                <div class="bot-card" id="ai-assistant-card" style="margin-top: 0;">
+                    <div class="bot-header">
+                        <div class="bot-title">
+                            <span class="pulse-indicator"></span>
+                            <span>Intelligent AI Command Center</span>
+                        </div>
+                        <button class="btn btn-sm" onclick="clearBotChat()"
+                            style="background-color: transparent; border: 1px solid var(--border-color); padding: 4px 8px; font-size: 0.8rem; cursor: pointer; color: var(--text-muted);">Clear</button>
+                    </div>
+                    <div class="bot-messages" id="bot-messages">
+                        <div class="message welcome" id="ai-welcome-box">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; gap: 6px;">
+                                <b style="font-size: 0.88rem; color: var(--text-main);">Trading Thesis & Skenario Taktis</b>
+                                <span class="broker-badge buy" id="ai-scenario-ticker-badge" style="font-size: 0.75rem; font-weight: 800; padding: 2px 8px; font-family: 'JetBrains Mono', monospace;">BBCA</span>
+                            </div>
+                            <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px;" id="ai-scenario-subtitle">
+                                Status pasar & kalkulasi target/risiko tervalidasi secara sistematis.
+                            </div>
+
+                            <!-- Expandable Scenarios (Mockup 3) -->
+                            <div class="ai-scenario-accordion" style="margin-top: 10px;">
+                                <div class="ai-scenario-header" onclick="toggleAccordion('bull-scenario')">
+                                    <span id="ai-bull-title">📈 Skenario Bullish Target (BBCA)</span>
+                                    <span id="bull-arrow">▼</span>
+                                </div>
+                                <div class="ai-scenario-body open" id="bull-scenario">
+                                    <p style="margin: 0 0 6px 0; font-size: 0.84rem; color: var(--profit); font-weight: 700; font-family: 'JetBrains Mono', monospace;" id="ai-bull-target">Target BBCA: Rp 6.575 – Rp 6.850 (+4.0%)</p>
+                                    <p style="margin: 0; font-size: 0.77rem; color: var(--text-muted); line-height: 1.45;" id="ai-bull-desc">Di Area Demand Zone (Modal Bandar Avg) — Akumulasi Bertahap</p>
+                                </div>
+                            </div>
+                            <div class="ai-scenario-accordion" style="margin-top: 8px;">
+                                <div class="ai-scenario-header" onclick="toggleAccordion('bear-scenario')">
+                                    <span id="ai-bear-title">📉 Skenario Risiko Bearish (BBCA)</span>
+                                    <span id="bear-arrow">▼</span>
+                                </div>
+                                <div class="ai-scenario-body" id="bear-scenario">
+                                    <p style="margin: 0 0 6px 0; font-size: 0.84rem; color: var(--loss); font-weight: 700; font-family: 'JetBrains Mono', monospace;" id="ai-bear-target">Stop Loss / Invalidation BBCA: &lt; Rp 6.225 (-1.6%)</p>
+                                    <p style="margin: 0; font-size: 0.77rem; color: var(--text-muted); line-height: 1.45;" id="ai-bear-desc">Anti-Sweep SL (Support Kunci - 2 Tick BEI)</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="quick-commands">
+                        <button class="quick-cmd-btn" onclick="toggleCommandPalette(true)"
+                            style="background: rgba(46, 160, 67, 0.18); border: 1px solid var(--primary); color: #3fb950; font-weight: 600;"
+                            title="Buka daftar perintah lengkap (⌘K / Ctrl+K)">⚡ Perintah (⌘K)</button>
+                        <button class="quick-cmd-btn" onclick="runQuickCommand('overview')"
+                            style="background: linear-gradient(135deg, rgba(88, 166, 255, 0.15), rgba(163, 113, 247, 0.15)); border: 1px solid #58a6ff; color: #58a6ff; font-weight: 600;"
+                            title="Langkah 1: Konteks Makro, Sovereign Risk & Sentimen IHSG">🌅 1. Makro</button>
+                        <button class="quick-cmd-btn" onclick="runQuickCommand('fast')"
+                            style="background: rgba(234, 179, 8, 0.15); border: 1px solid #eab308; color: #eab308; font-weight: 600;"
+                            title="Langkah 2: Radar Peluang Cepat Scalp & 1-Day Swing (< 2.5s)">⚡ 2. Fast Radar</button>
+                        <button class="quick-cmd-btn" onclick="runQuickCommand('dow')"
+                            style="border-color: rgba(234, 179, 8, 0.4); color: #eab308;"
+                            title="Langkah 3: Verifikasi 4 Fase Siklus Akumulasi/Markup">🟡 3. Dow Phase</button>
+                        <button class="quick-cmd-btn" onclick="runQuickCommand('bandar')"
+                            style="border-color: rgba(210, 153, 34, 0.4); color: #d29922;"
+                            title="Langkah 4: Lacak Aliran Dana Bandar & Big Fund Asing">💼 4. Bandar</button>
+                        <button class="quick-cmd-btn" onclick="runQuickCommand('analyze')"
+                            style="background: rgba(46, 160, 67, 0.15); border: 1px solid #3fb950; color: #3fb950; font-weight: 600;"
+                            title="Langkah 5: Vonis Taktis & Keputusan Manajer Investasi">🧠 5. AI Verdict</button>
+                    </div>
+                    <div class="agent-selector-wrapper">
+                        <div class="agent-trigger-bar" onclick="toggleAgentDropdown(event)"
+                            title="Klik untuk ganti mode AI Agent">
+                            <span
+                                style="font-size: 0.78rem; font-weight: 600; color: var(--text-muted); display: flex; align-items: center; gap: 4px;">⚡
+                                Agent:</span>
+                            <div class="agent-active-badge">
+                                <span class="agent-dot"></span>
+                                <span id="active-agent-label">Performance</span>
+                                <span style="font-size: 0.65rem; margin-left: 2px; opacity: 0.8;">▼</span>
+                            </div>
+                        </div>
+                        <div class="agent-dropdown-menu" id="agent-dropdown-menu" style="display: none;">
+                            <button class="agent-dropdown-item active" id="agent-opt-perf"
+                                onclick="selectAgentModel('perf', 'deepseek-v4-flash')">
+                                <span class="agent-dot"></span> ⚡ Performance (DeepSeek-V4)
+                            </button>
+                            <button class="agent-dropdown-item" id="agent-opt-qwen"
+                                onclick="selectAgentModel('qwen', 'qwen3.7-flash-2026-07-15')">
+                                <span class="agent-dot"></span> 🚀 Flash (Qwen-3.7)
+                            </button>
+                            <button class="agent-dropdown-item" id="agent-opt-xmi"
+                                onclick="selectAgentModel('xmi', 'mimo-v2.5')">
+                                <span class="agent-dot"></span> 🌱 XMI (mimo-v2.5)
+                            </button>
+                            <button class="agent-dropdown-item" id="agent-opt-mm27"
+                                onclick="selectAgentModel('mm27', 'MiniMax-M2.7-highspeed')">
+                                <span class="agent-dot"></span> 🤑 MM2.7 (MiniMax-M2.7)
+                            </button>
+                        </div>
+                    </div>
+                    <div class="bot-input-container">
+                        <input type="text" id="bot-input" placeholder="Tulis pesan atau /perintah..."
+                            onkeypress="handleBotInputKeypress(event)">
+                        <button class="btn" id="bot-send-btn" onclick="sendBotMessage()">Kirim</button>
+                        <button class="cancel-btn" id="bot-cancel-btn" style="display: none;" onclick="cancelBotMessage()">⏹ Batal</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        FIOS - Financial Intelligence
+
+        <i style="color: var(--text-muted);">See clearly. Decide intelligently. Compound quietly.</i>
+    </footer>
+
+    <!-- Settings Drawer Backdrop -->
+    <div class="drawer-backdrop" id="settings-backdrop"></div>
+
+    <!-- Settings Drawer -->
+    <div class="settings-drawer" id="settings-drawer">
+        <div class="drawer-header">
+            <div class="drawer-title">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path
+                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z">
+                    </path>
+                </svg>
+                <span>Configuration Settings</span>
+            </div>
+            <button class="close-btn" id="settings-close-btn">&times;</button>
+        </div>
+
+        <div class="settings-section">
+            <div class="settings-section-title">Antarmuka & Tema Visual</div>
+            <div class="form-group">
+                <label for="drawer-theme-select">Pilih Tema Antarmuka</label>
+                <select class="form-select" id="drawer-theme-select" onchange="PulseTheme.apply(this.value)" style="background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px; width: 100%; font-weight: 600;">
+                    <option value="neon">⚡ Neon Lime Dark (High Contrast)</option>
+                    <option value="yellow">🟡 Dark Yellow Gold (Wealth Terminal)</option>
+                    <option value="earthy">🌿 Earthy Minimalism (Soft UI Light)</option>
+                </select>
+                <small style="color: var(--text-muted); font-size: 0.76rem; margin-top: 6px; display: block;">Perubahan tema aktif secara instan tanpa perlu memuat ulang halaman.</small>
+            </div>
+        </div>
+
+        <div class="settings-section">
+            <div class="settings-section-title">Stockbit Integration</div>
+            <div class="form-group">
+                <label for="sb-token-input">Daily Access Token (JWT)</label>
+                <div class="input-with-icon">
+                    <input type="password" id="sb-token-input" placeholder="Enter eyJ... token">
+                    <button class="input-icon-btn" type="button" onclick="togglePasswordVisibility('sb-token-input')">
+                        <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                            viewBox="0 0 24 24">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </button>
+                </div>
+                <div class="status-badge" id="sb-status-container">
+                    <span class="status-dot" id="sb-status-dot"></span>
+                    <span id="sb-status-text">Status: Loading...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="settings-section">
+            <div class="settings-section-title">LLM AI Configuration</div>
+
+            <div class="form-group">
+                <label>Select AI Provider</label>
+                <div class="provider-selector">
+                    <div class="provider-option" id="prov-google" onclick="setAIProvider('google')">Google AI</div>
+                    <div class="provider-option" id="prov-deepseek" onclick="setAIProvider('deepseek')">DeepSeek</div>
+                    <div class="provider-option" id="prov-sumopod" onclick="setAIProvider('sumopod')">Sumopod</div>
+                </div>
+            </div>
+
+            <div class="form-group" id="gemini-key-group">
+                <label for="gemini-key-input">Gemini API Key</label>
+                <div class="input-with-icon">
+                    <input type="password" id="gemini-key-input" placeholder="Enter Gemini API Key">
+                    <button class="input-icon-btn" type="button" onclick="togglePasswordVisibility('gemini-key-input')">
+                        <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                            viewBox="0 0 24 24">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </button>
+                </div>
+                <div class="status-badge" id="gemini-status-container" style="margin-top: 4px;">
+                    <span class="status-dot" id="gemini-status-dot"></span>
+                    <span id="gemini-status-text">Status: Key Missing</span>
+                </div>
+            </div>
+
+            <div class="form-group" id="deepseek-key-group" style="display: none;">
+                <label for="deepseek-key-input">DeepSeek API Key</label>
+                <div class="input-with-icon">
+                    <input type="password" id="deepseek-key-input" placeholder="Enter DeepSeek API Key">
+                    <button class="input-icon-btn" type="button"
+                        onclick="togglePasswordVisibility('deepseek-key-input')">
+                        <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                            viewBox="0 0 24 24">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </button>
+                </div>
+                <div class="status-badge" id="deepseek-status-container" style="margin-top: 4px;">
+                    <span class="status-dot" id="deepseek-status-dot"></span>
+                    <span id="deepseek-status-text">Status: Key Missing</span>
+                </div>
+            </div>
+
+            <div class="form-group" id="sumopod-key-group" style="display: none;">
+                <label for="sumopod-key-input">Sumopod API Key</label>
+                <div style="display: flex; gap: 8px;">
+                    <div class="input-with-icon" style="flex: 1;">
+                        <input type="password" id="sumopod-key-input" placeholder="Enter Sumopod API Key (sk-...)">
+                        <button class="input-icon-btn" type="button"
+                            onclick="togglePasswordVisibility('sumopod-key-input')">
+                            <svg class="eye-icon" width="16" height="16" fill="none" stroke="currentColor"
+                                stroke-width="2" viewBox="0 0 24 24">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                        </button>
+                    </div>
+                    <button class="btn" type="button" id="detect-sumopod-btn" onclick="fetchSumopodModels()"
+                        style="padding: 8px 12px; font-size: 0.8rem; white-space: nowrap; background: #38bdf8; color: #000; font-weight: 600; border: none; border-radius: 6px; cursor: pointer;">
+                        ⚡ Detect Agents
+                    </button>
+                </div>
+                <div class="status-badge" id="sumopod-status-container" style="margin-top: 4px;">
+                    <span class="status-dot" id="sumopod-status-dot"></span>
+                    <span id="sumopod-status-text">Status: Key Missing</span>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="model-select">Active Model / Agent</label>
+                <select class="form-select" id="model-select"
+                    onchange="currentModel = this.value; updateActiveAgentStatus();"></select>
+                <div id="model-warning"
+                    style="font-size: 0.8rem; color: var(--danger); margin-top: 4px; display: none;">
+                    * Please enter the API key above to enable models.
+                </div>
+                <div class="status-badge" id="active-agent-status-container"
+                    style="margin-top: 6px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); padding: 6px 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px;">
+                    <span class="status-dot active" id="active-agent-dot"></span>
+                    <span id="active-agent-text" style="color: #38bdf8; font-weight: 600; font-size: 0.85rem;">Active
+                        Agent: Loading...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="settings-section">
+            <div class="settings-section-title">Bollinger Bands Custom Settings</div>
+
+            <div style="font-size: 0.85rem; font-weight: 600; color: #38bdf8; margin-bottom: 4px;">BB 1 (Primary Band)
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Length</label>
+                    <input type="number" id="bb1-len" value="20" min="1" max="200"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Mult</label>
+                    <input type="number" id="bb1-mult" value="0.7" step="0.1" min="0.1" max="10"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Offset</label>
+                    <input type="number" id="bb1-offset" value="0" step="1"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+            </div>
+
+            <div style="font-size: 0.85rem; font-weight: 600; color: #fbbf24; margin-top: 10px; margin-bottom: 4px;">BB
+                2 (Secondary Band)</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Length</label>
+                    <input type="number" id="bb2-len" value="20" min="1" max="200"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Mult</label>
+                    <input type="number" id="bb2-mult" value="2.0" step="0.1" min="0.1" max="10"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+                <div class="form-group">
+                    <label style="font-size: 0.75rem;">Offset</label>
+                    <input type="number" id="bb2-offset" value="0" step="1"
+                        style="background-color: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-main); padding: 6px 10px; font-size: 0.85rem; outline: none;"
+                        onchange="if(lastFetchedCandles) renderIndicators(lastFetchedCandles)">
+                </div>
+            </div>
+        </div>
+
+        <button class="btn" id="save-settings-btn" style="width: 100%; margin-top: 16px; padding: 12px;">Save
+            Configurations</button>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast" id="toast">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"
+            id="toast-icon">
+            <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+        <span id="toast-message">Settings saved successfully!</span>
+    </div>
+
+    <!-- Floating Scroll Navigation Buttons (Top & Bottom) -->
+    <div class="floating-scroll-nav" id="floating-scroll-nav">
+        <button class="scroll-btn" onclick="scrollToTop()" title="Kembali ke atas layar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="18 15 12 9 6 15"></polyline>
+            </svg>
+        </button>
+        <button class="scroll-btn" onclick="scrollToBottom()" title="Ke bawah layar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+        </button>
+    </div>
+
+    <!-- Command Shortcuts Palette Modal & Backdrop -->
+    <div class="cmd-backdrop" id="cmd-backdrop" onclick="toggleCommandPalette(false)"></div>
+
+    <div class="cmd-palette-modal" id="cmd-palette-modal">
+        <div class="cmd-header">
+            <div class="cmd-search-row">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.5"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="text" class="cmd-search-input" id="cmd-search-input"
+                    placeholder="Ketik untuk mencari perintah... (misal: dow, bandar, gems, plan)"
+                    oninput="filterCommands(this.value)">
+                <button class="cmd-close-btn" onclick="toggleCommandPalette(false)" title="Tutup (Esc)">&times;</button>
+            </div>
+            <div class="cmd-categories">
+                <button class="cmd-cat-btn active" onclick="filterCommandCategory('all', this)">✨ Semua</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('dow', this)">🟡 Dow Theory</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('bandar', this)">💼 Bandar & Flow</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('screener', this)">📈 Screener</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('technical', this)">📊 Teknikal</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('market', this)">🌅 Market</button>
+                <button class="cmd-cat-btn" onclick="filterCommandCategory('util', this)">⚙️ Utility</button>
+            </div>
+        </div>
+
+        <div class="cmd-list" id="cmd-list">
+            <!-- Dynamically rendered by /js/commands.js without HTML bloat -->
+        </div>
+
+        <div class="cmd-footer">
+            <span>💡 <b>Tip:</b> Tekan <code>Esc</code> untuk menutup · Tekan <code>⌘K</code> atau <code>Ctrl+K</code> kapan saja untuk membuka</span>
+            <span style="color: var(--accent); font-weight: 600;">FIOS Pulse-CLI</span>
+        </div>
+    </div> <!-- End cmd-palette-modal -->
+
+    </div> <!-- End fios-main-wrapper -->
+
+    <!-- Two-Stage Scalper Radar Modal & Backdrop -->
+    <div class="scalper-radar-backdrop" id="scalper-radar-backdrop" style="display: none;" onclick="closeScalperRadarModal()"></div>
+    <div class="scalper-radar-backdrop" id="funnel-backdrop" style="display: none;" onclick="closeFunnelModal()"></div>
+    <div class="scalper-radar-modal" id="funnel-modal" style="display: none;">
+        <div class="scalper-radar-header">
+            <h3 id="funnel-modal-title" style="margin: 0; font-size: 1rem; font-weight: 800; color: var(--text-main);">🎯 Screener Funnel</h3>
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <button class="btn btn-sm" onclick="showFunnelJournal()" style="padding: 4px 10px; font-size: 0.74rem; background: rgba(88, 166, 255, 0.15); color: #58a6ff; border: 1px solid rgba(88, 166, 255, 0.35); border-radius: 6px; cursor: pointer;" title="Statistik hit-rate jurnal sinyal">📊 Statistik Jurnal</button>
+                <button class="btn btn-sm btn-secondary" onclick="closeFunnelModal()" style="padding: 4px 10px; font-size: 0.8rem;">✕</button>
+            </div>
+        </div>
+        <div class="scalper-radar-body" id="funnel-content"></div>
+    </div>
+
+    <div class="scalper-radar-modal" id="scalper-radar-modal" style="display: none;">
+        <div class="scalper-radar-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <span style="font-size: 1.2rem;">⚡</span>
+                <div>
+                    <h3 style="font-size: 1rem; font-weight: 800; color: var(--accent, #e3b341); margin: 0;">Two-Stage Scalper Radar</h3>
+                    <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
+                        Stage 1: Filter Presisi Matematika (Surge, CR3, Asimetri) &rarr; Stage 2: Taktik Eksekusi AI
+                    </div>
+                </div>
+            </div>
+            <button onclick="closeScalperRadarModal()" style="background: transparent; border: none; color: var(--text-muted); font-size: 1.4rem; cursor: pointer; padding: 0 4px;" title="Tutup">&times;</button>
+        </div>
+        <div class="scalper-radar-body" id="scalper-radar-content">
+            <div style="padding: 24px; text-align: center; color: var(--text-muted); font-size: 0.82rem;">
+                <span class="spinner" style="display:inline-block; width:16px; height:16px; border:2px solid var(--primary); border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite; vertical-align:middle; margin-right:8px;"></span>
+                Memindai universe emiten & menyusun skenario scalper...
+            </div>
+        </div>
+    </div>
+
+    <!-- Pulse Modular Frontend & Global Orchestrator -->
+    <script src="/js/theme.js?v=20261116_funnel_v2"></script>
+    <script src="/js/commands.js?v=20261116_funnel_v2"></script>
+    <script src="/js/chart.js?v=20261118_header_v2"></script>
+    <script src="/js/broker.js?v=20261116_funnel_v2"></script>
+    <script src="/js/screener.js?v=20261116_funnel_v2"></script>
+    <script src="/js/settings.js?v=20261116_fios_jwt_v1"></script>
+    <script src="/js/terminal.js?v=20261116_funnel_v2"></script>
+    <script src="/js/orchestrator.js?v=20261116_funnel_v2"></script>
+    <script src="/js/plan-overlay.js?v=20261116_duozone_v4"></script>
+    <script src="/js/chart-markers.js?v=20261118_ha_dual_v1"></script>
+    <script src="/js/chart-mode.js?v=20261118_ha_dual_v1"></script>
+</body>
+</html>

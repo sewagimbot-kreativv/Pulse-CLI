@@ -1,0 +1,179 @@
+/* ==========================================================================
+   FIOS Arch Layout — AI COMMAND CENTER RESPONSIVE
+   Khusus viewport sempit: label command lengkap, kontrol tidak bertabrakan,
+   dan teks scenario lebih mudah dipindai. Tidak mengubah logika aplikasi.
+   ========================================================================== */
+
+/* ----------------------------------------------------------- COMMAND BAR ---
+   Label tombol tidak boleh menciut. Jika tidak muat, bar boleh membungkus. */
+html[data-layout="arch"] .arch-bar {
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 6px 10px;
+    row-gap: 6px;
+}
+
+html[data-layout="arch"] .arch-bar-left,
+html[data-layout="arch"] .arch-bar-right {
+    flex-wrap: wrap;
+}
+
+html[data-layout="arch"] .arch-btn,
+html[data-layout="arch"] .arch-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+/* ------------------------------------------------------- FAST COMMANDS ----
+   TIDAK bergantung pada lebar viewport: dock Arch bisa tetap sempit meski
+   jendela browser lebar. Grid mengikuti lebar kontainer kartu AI itu sendiri. */
+.quick-commands {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    overflow: visible;
+    white-space: normal;
+    padding-bottom: 0;
+}
+
+.quick-cmd-btn {
+    width: 100%;
+    min-height: 40px;
+    padding: 9px 10px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+}
+
+/* Tombol panah apung selalu mengganggu dock kanan pada layout Arch. */
+html[data-layout="arch"] .floating-scroll-nav {
+    display: none !important;
+}
+
+/* ============================================================== TABLET ==== */
+/* Aturan kartu AI berlaku di SEMUA layout. Ini penting karena pengguna dapat
+   berpindah Arch <-> Classic dan kartu yang sama dipakai di kedua mode. */
+@media (max-width: 900px) {
+    /* Navigasi apung mengganggu baris quick command pada layar sempit. */
+    .floating-scroll-nav {
+        display: none !important;
+    }
+
+    .bot-card {
+        height: auto;
+        min-height: 520px;
+        padding: 12px;
+        gap: 10px;
+    }
+
+    .bot-header {
+        align-items: flex-start;
+    }
+
+    .bot-title {
+        min-width: 0;
+        font-size: 0.98rem;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+    }
+
+    .bot-messages {
+        min-height: 180px;
+        padding-right: 2px;
+    }
+
+    /* Fast access: tampilkan semua label tanpa scroll tersembunyi. */
+    .quick-commands {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        overflow: visible;
+        white-space: normal;
+        padding-bottom: 0;
+    }
+
+    .quick-cmd-btn {
+        width: 100%;
+        min-height: 40px;
+        padding: 9px 10px;
+        text-align: left;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 1.25;
+    }
+
+    .agent-selector-wrapper {
+        display: block;
+        width: 100%;
+        margin-top: 2px;
+    }
+
+    .agent-trigger-bar {
+        min-height: 34px;
+        flex-wrap: wrap;
+        row-gap: 6px;
+    }
+
+    .bot-input-container {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+    }
+
+    .bot-input-container input {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .bot-input-container .btn {
+        min-height: 42px;
+    }
+
+    html[data-layout="arch"] .arch-dock {
+        min-width: 0;
+        overflow: visible;
+    }
+
+    html[data-layout="arch"] .arch-foot {
+        padding-bottom: max(4px, env(safe-area-inset-bottom));
+    }
+}
+
+/* ============================================================== MOBILE ==== */
+@media (max-width: 640px) {
+    html[data-layout="arch"] .arch-bar {
+        padding: 8px 10px;
+    }
+
+    .bot-card {
+        padding: 12px 10px;
+    }
+
+    .quick-commands {
+        gap: 7px;
+    }
+
+    .quick-cmd-btn {
+        font-size: 0.78rem;
+        padding: 9px;
+    }
+
+    html[data-layout="arch"] .arch-foot-feed > span:last-child {
+        display: none;
+    }
+}
+
+@media (max-width: 420px) {
+    .quick-commands {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .bot-input-container {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .bot-input-container .btn {
+        width: 100%;
+    }
+}

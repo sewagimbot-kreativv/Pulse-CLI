@@ -1,0 +1,57 @@
+/* ==========================================================================
+   FIOS Arch Layout — TOKEN LAYER
+   --------------------------------------------------------------------------
+   Memetakan token tema aktif (themes.css / themes-slate.css) ke nama token
+   arsitektural FIOS 2.0. Tidak ada warna baru di sini — hanya alias, supaya
+   toggle tema existing (neon / yellow / earthy / slate) tetap berlaku penuh
+   di layout arch.
+
+   Aktif hanya ketika <html data-layout="arch">.
+   ========================================================================== */
+
+[data-layout="arch"] {
+    /* ---- Permukaan & garis (alias tema) ---- */
+    --canvas: var(--bg-outer);
+    --panel: var(--bg-card);
+    --panel-2: var(--surface-container-low);
+    --elevated: var(--bg-card-hover);
+    --grid-line: var(--border-color);
+    --grid-focus: var(--outline-variant);
+    --hairline: var(--border-subtle);
+
+    /* ---- Teks (alias tema) ---- */
+    --tx-primary: var(--text-main);
+    --tx-body: var(--text-muted);
+    --tx-muted: var(--text-dim);
+
+    /* ---- Semantik (alias tema) ---- */
+    --chartreuse: var(--accent);
+    --chartreuse-fg: var(--on-primary);
+    --pos: var(--profit);
+    --neg: var(--loss);
+    --warn: var(--warning);
+    --info: var(--accent-mint);
+
+    /* ---- Metrik arsitektural ---- */
+    --radius-arch: 2px;
+    --bar-h: 38px;
+    --foot-h: 24px;
+    --rail-w: 205px;
+    --dock-w: 315px;
+    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: 'Outfit', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --t-fast: 120ms ease;
+
+    /* ---- Swatch indikator ----
+       Warna ini MENIRU legenda produksi (chart.js) agar chip tidak berbohong
+       terhadap garis yang benar-benar digambar di chart.
+       Pengecualian: Flow = teal (bukan ungu neon) sesuai AGENTS.md §6. */
+    --ind-ema: #f0883e;
+    --ind-bb1: rgba(255, 255, 255, 0.55);
+    --ind-bb2: #fbbf24;
+    --ind-rsi: #f97316;
+    --ind-obv: #38bdf8;
+    --ind-flow: #2dd4bf;
+    --ind-vpd: #22d3ee;
+    --ind-levels: var(--profit);
+}
