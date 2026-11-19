@@ -11,9 +11,30 @@
                 const ms = Date.parse(t.length <= 10 ? t + 'T00:00:00Z' : t);
                 return isFinite(ms) ? Math.floor(ms / 1000) : NaN;
             }
+            // LightweightCharts v4 mengganti string tanggal dengan objek
+            // BusinessDay {year, month, day} setelah setData().
+            if (t && typeof t === 'object' && typeof t.year === 'number') {
+                return Math.floor(Date.UTC(t.year, t.month - 1, t.day) / 1000);
+            }
             return NaN;
         }
         window.timeToCell = timeToCell;
+
+        // Kunci tanggal WIB (UTC+7). Jurnal menyimpan tanggal harian, sedangkan
+        // candle intraday memakai epoch detik pada jam 09:00 WIB. Membandingkan
+        // epoch langsung dengan midnight UTC membuat marker hilang di TF 1m–4H.
+        function dateKeyOf(t) {
+            if (typeof t === 'string') return t.slice(0, 10);
+            if (t && typeof t === 'object' && typeof t.year === 'number') {
+                return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+            }
+            if (typeof t === 'number' && isFinite(t)) {
+                return new Date((t + 7 * 3600) * 1000).toISOString().slice(0, 10);
+            }
+            return '';
+        }
+        window.dateKeyOf = dateKeyOf;
+
         function detectEmaCrosses(candles, fast = 21, slow = 50) {
             const crosses = [];
             if (!candles || candles.length < slow + 2) return crosses;
@@ -64,9 +85,14 @@
             const markers = [];
             // Peta: waktu(yang bisa dibandingkan) -> time ASLI candle (bisa string/epoch)
             const cellToRawTime = new Map();
+            // Peta tanggal WIB -> candle PERTAMA hari itu (untuk jurnal harian
+            // yang dipetakan ke chart intraday).
+            const dateToRawTime = new Map();
             for (const c of candles) {
                 const cell = timeToCell(c.time);
                 if (isFinite(cell)) cellToRawTime.set(cell, c.time);
+                const key = dateKeyOf(c.time);
+                if (key && !dateToRawTime.has(key)) dateToRawTime.set(key, c.time);
             }
 
             // --- Cross EMA (golden / death) ---
@@ -91,32 +117,50 @@
 
             // --- Hasil sinyal jurnal (kalibrasi visual: sinyal yang sudah terbukti) ---
             if (markersEnabled.journal && journalData && Array.isArray(journalData.signals)) {
+                // Funnel bisa mencatat beberapa sinyal identik pada tanggal sama.
+                // Gabungkan jadi SATU marker + jumlah, bukan tumpukan label.
+                const groupedJournal = new Map();
                 for (const s of journalData.signals) {
                     if (!s.date) continue;
-                    // Tanggal jurnal -> cell -> time ASLI candle (anti mismatch format)
-                    const raw = cellToRawTime.get(timeToCell(s.date));
+                    const key = dateKeyOf(s.date);
+                    // Utamakan petakan tanggal WIB ke candle pertama hari itu
+                    // (bekerja di 1m/5m/15m/1H/4H); fallback ke cell eksak untuk
+                    // candle harian bertanggal string.
+                    let raw = key ? dateToRawTime.get(key) : undefined;
+                    if (raw === undefined) raw = cellToRawTime.get(timeToCell(s.date));
                     if (raw === undefined) continue;
 
+                    let marker = null;
                     if (s.result === 'win') {
-                        markers.push({
+                        marker = {
                             time: raw, position: 'belowBar', color: '#3fb950',
                             shape: 'circle',
                             text: `✔ ${s.R !== null && s.R !== undefined ? '+' + Number(s.R).toFixed(1) + 'R' : 'WIN'}`,
                             size: 1
-                        });
+                        };
                     } else if (s.result === 'loss') {
-                        markers.push({
+                        marker = {
                             time: raw, position: 'aboveBar', color: '#f85149',
                             shape: 'circle',
                             text: `✖ ${s.R !== null && s.R !== undefined ? Number(s.R).toFixed(1) + 'R' : 'LOSS'}`,
                             size: 1
-                        });
+                        };
                     } else if (s.status === 'open') {
-                        markers.push({
+                        marker = {
                             time: raw, position: 'aboveBar', color: '#e3b341',
                             shape: 'square', text: '⏳ OPEN', size: 1
-                        });
+                        };
                     }
+                    if (!marker) continue;
+
+                    const groupKey = `${marker.time}|${marker.text}`;
+                    const existing = groupedJournal.get(groupKey);
+                    if (existing) existing.count += 1;
+                    else groupedJournal.set(groupKey, { marker: marker, count: 1 });
+                }
+                for (const entry of groupedJournal.values()) {
+                    if (entry.count > 1) entry.marker.text = `${entry.marker.text} ×${entry.count}`;
+                    markers.push(entry.marker);
                 }
             }
 

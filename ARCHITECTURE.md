@@ -86,7 +86,7 @@ pulse/web/static/
 │   │   ├── position-size.js   # SATU tempat matematika sizing
 │   │   ├── decision.js        # decision dock (konsumsi plan/verdict)
 │   │   ├── watchlist.js       # rail dari dropdown cepat + tabel screener
-│   │   ├── multitf.js         # konteks harga per horizon (/api/history)
+│   │   ├── multitf.js         # konteks 5m/15m/4h/1W (/api/history; 1W = mingguan)
 │   │   ├── palette.js         # peta semantik (bukan palet kedua)
 │   │   └── hotkeys.js         # pintasan → aksi produksi
 │   └── … (12 modul produksi, tidak diubah)
@@ -122,4 +122,29 @@ graph TD
 * **`pulse/ai/response_guard.py`**: kontrak murni untuk membedakan analisis sah dari disclaimer token, konten CJK, dan respons kosong. Dipakai `AIClient.chat()`, `server.py` (SSE/JSON), dan unit test.
 * **`pulse/core/decision_gate.py`**: turunan ringan dari state orchestrator (struktur, flow, provenance) yang menghasilkan `decision_gate`. Tidak menghitung ulang level TP/SL.
 * **`pulse/web/static/css/arch/decision-gate.css`**: gaya untuk *Decision Gate Strip* di AI Command Center; menggantikan selector `.ai-scenario-*` yang sudah dihapus.
+
+
+### D.3 Resolver MTF & Zona Entry (FIOS 2.2)
+```
+fetcher.get_history_df (1x, daily) ─┐
+fetcher.get_intraday_df (1x, 15m) ─┼─> analysis/mtf.py
+                                    │     resample_4h(15m) -> 4H
+                                    │     resolve_trend_state(tf) -> Kalman + BOS
+                                    │     build_mtf_context(style) -> decision
+                                    └─> orchestrator (result["mtf"])
+                                          ├─> TradingPlanGenerator.generate(mtf_context)
+                                          │     └─> analysis/structure_levels.py
+                                          │           collect_levels() -> cluster -> entry/SL
+                                          ├─> decision_gate.build_decision_gate()
+                                          ├─> ScreenerFunnel (veto TF operasional)
+                                          └─> UI: plan-overlay.js + decision gate strip
+```
+Modul `mtf.py` dan `structure_levels.py` murni: tidak fetch, tidak menghitung ulang
+indikator yang sudah ada. Satu kontrak `mtf` dikonsumsi semua lapisan, sesuai
+doktrin *Calculate Once, Consume Everywhere* (`AGENTS.md`).
+
+`resample_ohlcv()` di `mtf.py` kini juga dipakai `/api/history` (chart), sehingga
+agregasi 4H di UI dan di engine berasal dari resolver yang sama. Chart menambah
+TF `1m/5m/15m/1H/4H`; resolver server memiliki rantai fallback + cache + label
+`degraded`/`stale` (lihat `DECISIONS.md §0c`).
 

@@ -2,6 +2,8 @@
 // P1/P3: Screener Funnel & Signal Journal
 // ============================================================================
 function openFunnelModal(gaya) {
+    // Gaya funnel juga menjadi konteks TF operasional orchestrator (MTF).
+    window.activeTradingStyle = gaya;
     const modal = document.getElementById('funnel-modal');
     const backdrop = document.getElementById('funnel-backdrop');
     const content = document.getElementById('funnel-content');
@@ -617,7 +619,13 @@ async function showFunnelJournal() {
         }
 
         function retryLoad() {
-            triggerLoad();
+            // Retry wajib memakai emiten & TF yang sedang tampil, bukan isi input
+            // (baris screener memanggil loadStockData() tanpa mengubah input).
+            const t = (typeof activeSingleTicker !== 'undefined' && activeSingleTicker)
+                ? activeSingleTicker
+                : (tickerInput ? tickerInput.value.trim() : 'IHSG');
+            if (tickerInput) tickerInput.value = t;
+            loadStockData(t, currentPeriod);
         }
 
         // Settings State and Configuration

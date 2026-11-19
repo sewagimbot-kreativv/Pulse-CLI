@@ -21,6 +21,7 @@ const bundle = new Function(
   [
     extract(chartSrc, 'calculateEMA'),
     extract(markersSrc, 'timeToCell'),
+    extract(markersSrc, 'dateKeyOf'),
     extract(markersSrc, 'detectEmaCrosses'),
     extract(markersSrc, 'buildMarkers'),
     extract(markersSrc, 'aggregateWeekly'),
@@ -28,7 +29,7 @@ const bundle = new Function(
   ].join('\n') +
   '\nvar journalOverlayState={ticker:null,summary:null,raw:null};' +
   'var markersEnabled={cross:true,journal:true};' +
-  '\nreturn {detectEmaCrosses, buildMarkers, aggregateWeekly, mtfBias, timeToCell};'
+  '\nreturn {detectEmaCrosses, buildMarkers, aggregateWeekly, mtfBias, timeToCell, dateKeyOf};'
 )();
 const { detectEmaCrosses, buildMarkers, aggregateWeekly, mtfBias } = bundle;
 
@@ -104,6 +105,34 @@ const dn = mk(Array.from({ length: 60 }, (_, i) => 1300 - i * 5));
 chk('mtfBias uptrend => bull', mtfBias(up, 21, 50).bias === 'bull', JSON.stringify(mtfBias(up, 21, 50)));
 chk('mtfBias downtrend => bear', mtfBias(dn, 21, 50).bias === 'bear', JSON.stringify(mtfBias(dn, 21, 50)));
 chk('mtfBias data pendek => null', mtfBias(mk([1, 2, 3]), 21, 50) === null);
+
+// 8) Jurnal harian -> candle intraday WIB + dedupe marker OPEN
+const { dateKeyOf, timeToCell } = bundle;
+chk('dateKeyOf candle 09:00 WIB = tanggal lokal',
+  dateKeyOf(Math.floor(Date.parse('2026-11-19T09:00:00+07:00') / 1000)) === '2026-11-19');
+const intraBase = Math.floor(Date.parse('2026-11-19T09:00:00+07:00') / 1000);
+const intraCandles = [0, 1, 2].map(i => ({
+  time: intraBase + i * 3600, open: 100 + i, high: 101 + i,
+  low: 99 + i, close: 100 + i, volume: 1000
+}));
+const dupJournal = { signals: [
+  { date: '2026-11-19', status: 'open', result: null },
+  { date: '2026-11-19', status: 'open', result: null },
+  { date: '2026-11-19', status: 'open', result: null },
+]};
+const openMarkers = buildMarkers(intraCandles, dupJournal).filter(m => m.text && m.text.includes('⏳'));
+chk('marker jurnal muncul di TF intraday', openMarkers.length === 1, JSON.stringify(openMarkers));
+chk('duplikat digabung jadi satu marker ×3',
+  openMarkers.length === 1 && openMarkers[0].text.includes('×3'), openMarkers[0]?.text);
+chk('marker intraday memakai time candle pertama', openMarkers[0]?.time === intraCandles[0].time);
+
+// 9) LightweightCharts v4 mengubah time harian jadi objek BusinessDay
+const bdTime = { year: 2026, month: 11, day: 18 };
+chk('timeToCell terima BusinessDay', timeToCell(bdTime) === Math.floor(Date.UTC(2026, 10, 18) / 1000));
+chk('dateKeyOf terima BusinessDay', dateKeyOf(bdTime) === '2026-11-18');
+const bdCandles = [{ time: bdTime, open: 100, high: 101, low: 99, close: 100, volume: 1 }];
+const bdMarkers = buildMarkers(bdCandles, { signals: [{ date: '2026-11-18', status: 'open' }] });
+chk('marker jurnal muncul pada candle BusinessDay', bdMarkers.some(m => m.text && m.text.includes('⏳')), JSON.stringify(bdMarkers));
 
 console.log('\n=== RESULT: ' + pass + ' passed, ' + fail + ' failed ===');
 process.exit(fail ? 1 : 0);

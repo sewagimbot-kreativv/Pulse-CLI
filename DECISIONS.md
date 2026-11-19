@@ -4,6 +4,31 @@ Dokumen ini mencatat keputusan desain teknis penting yang diambil selama pengemb
 
 ---
 
+## 0c. Ketahanan Data Chart Intraday (Fallback, Cache, Stale)
+* **Keputusan**:
+  * `/api/history` tidak lagi memakai satu interval `1h` untuk `4H`. Sumber
+    dicoba berurutan: `15m(16 bar) → 30m(8) → 1h(4) → 1d(degraded)`. TF lain
+    punya rantai sendiri (`1m/5m/15m/1H`) mengikuti batas retensi Yahoo.
+  * Data disimpan di `DataCache` (diskcache yang sudah dipakai Stockbit) dengan
+    TTL segar 90 detik (intraday) / 1800 detik (harian), plus TTL stale 7 hari.
+    Saat semua sumber gagal, cache lama dikirim dengan `stale: true`,
+    `degraded: true`, dan alasan — bukan 404 "No historical data found".
+  * Satu lock per `(ticker, TF)` mencegah request ganda membanjiri Yahoo;
+    retry dengan backoff + jitter hanya pada sumber pertama.
+  * Frontend mempertahankan candle terakhir dan menampilkan banner
+    non-blocking; error overlay penuh hanya dipakai bila belum ada candle.
+* **Rasionalisasi**:
+  * Terbukti `ESIP.JK` memiliki 404 bar `1h` dan 1319 bar `15m`; kegagalan
+    sebelumnya bersifat intermiten (Yahoo `Edge: Too Many Requests`), bukan
+    karena emiten tidak punya data. Pesan lama menyesatkan pengguna.
+  * Agregasi 4H dari `1h` menghasilkan bucket 2 jam di sesi sore dan bar yang
+    melintasi jeda siang. Memakai `15m` menyelaraskan chart dengan doktrin MTF
+    (`BARS_PER_4H = 16`) yang sudah dipakai engine keputusan.
+  * 'Kejujuran data' dijaga: fallback dengan interval lebih kasar diberi label,
+    data stale diberi label; tidak ada harga karangan.
+
+---
+
 ## 0. Kejujuran Data & Screener Funnel (P0/P1)
 * **Keputusan**:
   * Seluruh estimasi CR3 berbasis formula `rel_vol` di screener matrix dihapus. CR3 hanya bersumber dari data broker terverifikasi (orchestrator), atau `null`.
@@ -238,4 +263,22 @@ Dokumen ini mencatat keputusan desain teknis penting yang diambil selama pengemb
 * **Konteks**: Kartu *Trading Thesis & Skenario Taktis* mengulang TP/SL/confidence yang sudah ada di chart HUD, decision dock, dan telemetri.
 * **Keputusan**: Kartu 2-accordion dihapus. `decision_gate` dihitung sekali di orchestrator lalu dirender sebagai strip 2 baris: status gate, yang kurang, pemicu, veto, provenance, dan alasan opsional.
 * **Rasionalisasi**: Chart tetap satu-satunya sumber level harga; UI chat hanya menambahkan dasar keputusan yang belum tersedia secara visual, tanpa token LLM, fetch, atau kalkulasi ulang.
+
+
+---
+
+## 9. Guardrail Kalman Multi-Timeframe & Entry Konfluensi (P1)
+* **Keputusan**:
+  * Guardrail struktur `MA21 <= MA50` (commit `3bc00cb`) dipertahankan digantikan posisi harga terhadap garis Kalman, lalu **diperluas ke multi-timeframe**.
+  * Keputusan diambil pada **TF operasional** sesuai gaya: `intraday`/`btst`/`scalp` → 15m, `swing` → 4H, `position` → 1D. Fase harian yang bearish **bukan veto** untuk plan 15m/4H; ia hanya penalti konteks, batas TP, dan pengurang sizing.
+  * Veto keras hanya bila tren **TF operasional** `BEAR` (Kalman velocity ternormalisasi + posisi terhadap fair value + BOS). Reclaim Kalman di TF harian tidak boleh mencabut veto TF operasional.
+  * 4H dibentuk dari 16 bar 15m yang sudah di-fetch (nol I/O tambahan). Tombol `4H` di chart juga diubah dari data `1h` menjadi agregasi 4 bar `1h` yang sesungguhnya.
+  * Panel MULTI-TF memakai 4 timeframe tetap: `5m`, `15m`, `4h`, `1wk`. `1wk` adalah **candle mingguan (W1)** dari interval `1wk`/agregasi kalender harian, bukan lookback 7 hari — dipilih sebagai konteks tertinggi karena sekarang TF kecil tersedia. Ini hanya konteks UI: `TF_ORDER` dan keputusan operasional (**15m/4H/1D**) tidak diubah.
+  * Entry tidak lagi jatuh ke `last price` saat dekat support. Dipilih **cluster konfluensi** minimal 2 keluarga (swing low / Kalman / OB+FVG / Fibonacci / level dinamis), minimal 3 untuk swing. Batas atas 4% stretch atau churning memaksa order `limit` + status `MENUNGGU RETEST`.
+* **Rasionalisasi**:
+  * Kasus nyata: emiten di bawah MA21 harian tetapi 15m/4H sudah HH–HL + BOS naik. Itu bukan "counter-trend" — tren pada horizon eksekusi memang bullish. Menghukumannya dengan veto harian = salah timeframe, bukan manajemen risiko.
+  * Kalman zero-lag lebih awal membaca ekuilibrium baru dan tidak punya lag crossover MA, selaras dengan guardrail yang sudah dipakai `dow/rules.py`.
+  * Preseden poin 6 tetap berlaku: veto keras yang terlalu sering mengosongkan funnel. Struktur dipakai untuk **memilih level dan kualitas**, bukan memblokir seluruh output.
+  * Riset `docs/edge_calibration.md` tetap dihormati: label `net_edge` negatif untuk intraday dipertahankan; fitur ini memperbaiki geometri entry, bukan mengklaim edge baru.
+* **Menunggu kalibrasi**: ambang `TF_EPS_PCT` (0,02%/0,06%/0,12% per bar) dan minimum keluarga konfluensi perlu diukur ulang dari `data/signals/journal.jsonl` per gaya & regime sebelum dijadikan default final.
 

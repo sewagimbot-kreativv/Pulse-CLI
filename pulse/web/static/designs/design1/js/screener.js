@@ -617,7 +617,11 @@ async function showFunnelJournal() {
         }
 
         function retryLoad() {
-            triggerLoad();
+            const t = (typeof activeSingleTicker !== 'undefined' && activeSingleTicker)
+                ? activeSingleTicker
+                : (tickerInput ? tickerInput.value.trim() : 'IHSG');
+            if (tickerInput) tickerInput.value = t;
+            loadStockData(t, currentPeriod);
         }
 
         // Settings State and Configuration

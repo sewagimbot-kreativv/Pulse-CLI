@@ -22,6 +22,9 @@ var activeIndicators = { ema: false, bb1: true, bb2: true, rsi: true, obv: false
 var activeSingleTicker = "IHSG";
 var lastFetchedCandles = [];
 var identityToken = 0;
+var chartRequestToken = 0;
+var chartAbortController = null;
+var activeChartPeriod = "3mo";
 
 // Initialize UI Elements
 var tickerInput = document.getElementById("ticker-input");
@@ -861,6 +864,11 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 if (activeIndicators.flow && lastFetchedCandles) {
                     updateFlowPanel(lastFetchedCandles);
                 }
+                // Layout Arch: panel klasik sengaja disembunyikan; chip Flow
+                // mengontrol telemetri 6-kolom sebagai penggantinya.
+                if (window.PulseArchTelemetry && typeof window.PulseArchTelemetry.setFlowEnabled === 'function') {
+                    window.PulseArchTelemetry.setFlowEnabled(activeIndicators.flow);
+                }
             }
             if (lastFetchedCandles) {
                 renderIndicators(lastFetchedCandles);
@@ -948,18 +956,58 @@ var tfButtons = document.querySelectorAll(".tf-btn");
         window.renderChartIdentity = renderChartIdentity;
         window.bindChartIdentity = bindChartIdentity;
 
+        function isIntradayPeriod(p) {
+            return ['1m', '5m', '15m', '1h', '4h'].indexOf(String(p || '').toLowerCase()) !== -1;
+        }
+
+        // Banner non-blocking: data fallback/stale tetap ditampilkan, chart tidak hilang.
+        function showChartNotice(text) {
+            let el = document.getElementById('chart-notice');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'chart-notice';
+                (document.querySelector('.chart-card') || document.body).appendChild(el);
+            }
+            el.textContent = text;
+            el.style.display = 'block';
+        }
+
+        function hideChartNotice() {
+            const el = document.getElementById('chart-notice');
+            if (el) el.style.display = 'none';
+        }
+        window.showChartNotice = showChartNotice;
+
         // Fetch data and update chart
         async function loadStockData(ticker, period) {
+            const requestedTicker = (ticker || 'IHSG').toUpperCase();
+            const token = ++chartRequestToken;
+
+            // Tulis state SEBELUM fetch: TF/Retry berikutnya tidak memakai ticker
+            // lama saat request sedang gagal (bug lama: overlay 4H → TF = emiten sebelumnya).
+            activeSingleTicker = requestedTicker;
+            activeChartPeriod = period;
+
+            if (chartAbortController) chartAbortController.abort();
+            chartAbortController = new AbortController();
+            const signal = chartAbortController.signal;
+
             loadingOverlay.style.display = "flex";
             errorOverlay.style.display = "none";
+            hideChartNotice();
 
             try {
                 if (!chart) {
                     createChart();
                 }
 
-                const response = await fetch(`/api/history?ticker=${encodeURIComponent(ticker)}&period=${period}`);
-                const result = await response.json();
+                const response = await fetch(
+                    `/api/history?ticker=${encodeURIComponent(requestedTicker)}&period=${encodeURIComponent(period)}`,
+                    { signal: signal }
+                );
+                const result = await response.json().catch(() => ({}));
+
+                if (token !== chartRequestToken) return; // respons lama dibuang
 
                 if (!response.ok || result.error) {
                     throw new Error(result.error || "Failed to load data");
@@ -968,6 +1016,16 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 const data = result.data;
                 if (!data || data.length === 0) {
                     throw new Error("No data returned from server");
+                }
+
+                // Label jujur bila server memakai sumber fallback / cache stale.
+                if (result.stale || result.degraded) {
+                    const src = result.source_interval
+                        ? String(result.source_interval).toUpperCase()
+                        : 'alternatif';
+                    showChartNotice(result.stale
+                        ? `⚠ Data terakhir (sumber ${src}) — request Yahoo sedang dibatasi. Klik Retry untuk membarui.`
+                        : `⚠ TF direduksi ke sumber ${src} — interval diminta belum tersedia.`);
                 }
 
                 // Update info headers: ticker + nama emiten + sektor (orchestrator).
@@ -1073,10 +1131,21 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 if (typeof initPlanOverlay === 'function') {
                     initPlanOverlay(ticker);
                 }
+                // Sinkronkan state chip LEVELS setelah ticker berganti.
+                if (window.PulseArchIndicator && typeof window.PulseArchIndicator.refresh === 'function') {
+                    window.PulseArchIndicator.refresh();
+                }
 
                 // P2: Event markers (GC/DC), journal overlay & MTF strip
                 if (typeof initChartMarkers === 'function') {
                     initChartMarkers(ticker);
+                }
+
+                if (chart && chart.timeScale && typeof chart.timeScale().applyOptions === 'function') {
+                    chart.timeScale().applyOptions({
+                        timeVisible: isIntradayPeriod(period),
+                        secondsVisible: false,
+                    });
                 }
 
                 loadingOverlay.style.display = "none";
@@ -1089,10 +1158,18 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                     loadUnifiedOrchestrator(ticker, lastRow.close);
                 }
             } catch (err) {
+                if (err && err.name === "AbortError") return;
+                if (token !== chartRequestToken) return;
                 console.error("Error loading data:", err);
                 loadingOverlay.style.display = "none";
-                errorText.innerText = err.message;
-                errorOverlay.style.display = "flex";
+                if (lastFetchedCandles.length > 0 && activeSingleTicker === requestedTicker) {
+                    // Candle terakhir tetap berguna; error tidak boleh menghilangkan chart.
+                    showChartNotice(`⚠ Gagal membarui data: ${err.message}. Menampilkan candle terakhir.`);
+                    errorOverlay.style.display = "none";
+                } else {
+                    errorText.innerText = err.message;
+                    errorOverlay.style.display = "flex";
+                }
             }
         }
 

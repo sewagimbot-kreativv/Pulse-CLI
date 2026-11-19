@@ -1,6 +1,8 @@
 """yfinance data fetcher for Indonesian stocks."""
 
 
+import time
+
 import pandas as pd
 import yfinance as yf
 
@@ -52,6 +54,45 @@ class YFinanceFetcher:
         if ticker.endswith(self.suffix):
             return ticker[:-len(self.suffix)]
         return ticker
+
+    def get_ohlcv_with_retry(
+        self,
+        ticker: str,
+        period: str = "60d",
+        interval: str = "15m",
+        retries: int = 2,
+        backoff: float = 0.35,
+    ) -> pd.DataFrame | None:
+        """Satu jalur fetch OHLCV untuk chart, dengan retry ringan.
+
+        Memakai ``_format_ticker`` yang sama dengan seluruh modul dan
+        menurunkan kolom ke lowercase seperti ``get_history_df``. Yahoo sering
+        membalas DataFrame kosong saat kena throttle (bukan exception), jadi
+        kegagalan dikembalikan sebagai ``None`` agar caller bisa mencoba
+        interval fallback tanpa duplikasi penanganan error.
+        """
+        formatted = self._format_ticker(ticker)
+        attempts = max(1, int(retries))
+        last_reason = "empty"
+        for attempt in range(attempts):
+            try:
+                hist = yf.Ticker(formatted).history(period=period, interval=interval)
+                if hist is None or getattr(hist, "empty", True):
+                    last_reason = "empty"
+                else:
+                    frame = hist.copy()
+                    frame.columns = [str(c).lower() for c in frame.columns]
+                    return frame
+            except Exception as exc:  # pragma: no cover - jaringan/throttle
+                last_reason = str(exc)
+            if attempt + 1 < attempts:
+                time.sleep(backoff * (2 ** attempt))
+
+        log.debug(
+            "Chart OHLCV tidak tersedia untuk %s (%s/%s): %s",
+            formatted, period, interval, last_reason,
+        )
+        return None
 
     async def fetch_stock(
         self,

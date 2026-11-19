@@ -110,6 +110,34 @@
 
 .arch-mtf-meta b { color: var(--tx-primary); font-family: var(--mono); font-weight: 600; }
 
+.arch-mtf-range {
+    margin-top: 4px;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--tx-muted);
+    opacity: 0.8;
+}
+
+.arch-mtf-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+}
+
+.arch-mtf-badge {
+    padding: 1px 5px;
+    border: 1px solid var(--grid-line);
+    border-radius: 2px;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.03em;
+    color: var(--tx-muted);
+}
+
+.arch-mtf-badge.is-degraded { color: var(--warn); border-color: var(--warn); }
+.arch-mtf-badge.is-stale { color: var(--neg); border-color: var(--neg); }
+
 .arch-mtf-canvas { display: block; width: 100%; height: 132px; margin-top: 6px; background: var(--canvas); border: 1px solid var(--grid-line); }
 
 .arch-mtf-note {

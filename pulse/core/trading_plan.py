@@ -13,6 +13,7 @@ Provides complete trading plans with:
 from datetime import datetime
 from typing import Any
 
+from pulse.core.analysis.structure_levels import select_entry_zone
 from pulse.core.analysis.technical import TechnicalAnalyzer
 from pulse.core.data.yfinance import YFinanceFetcher
 from pulse.core.models import (
@@ -58,6 +59,7 @@ class TradingPlanGenerator:
         bandar_avg_cost: float | None = None,
         kalman_atr: dict | None = None,
         smc_context: dict | None = None,
+        mtf_context: dict | None = None,
     ) -> TradingPlan | None:
         """
         Generate complete trading plan for a ticker.
@@ -73,6 +75,7 @@ class TradingPlanGenerator:
             bandar_avg_cost: Pre-calculated modal bandar
             kalman_atr: Pre-calculated Kalman-ATR stretch & churning context
             smc_context: Pre-calculated SMC/price-action execution context (single source)
+            mtf_context: Pre-calculated multi-timeframe Kalman structure + entry zone
             
         Returns:
             TradingPlan object or None if data unavailable
@@ -116,6 +119,11 @@ class TradingPlanGenerator:
             # Penentuan Entry Price & Entry Type (Optimal Pullback / Retest / Custom)
             entry_type = "market"
             entry_note = "Harga Pasar (Immediate Execution)"
+            # Default eksplisit: jangan biarkan status MTF/SMC menempel saat
+            # jalur entry_price (custom limit/breakout) dipakai.
+            plan_basis = "technical"
+            pb_status = "NORMAL"
+            pb_condition = None
 
             if entry_price is not None and entry_price > 0:
                 entry = self._round_to_idx_tick(entry_price)
@@ -189,6 +197,36 @@ class TradingPlanGenerator:
                     pb_status = pb_tier if pb_tier and "TIER" in pb_tier else "PULLBACK SEHAT (TERKONFIRMASI NEW HIGH)"
                     entry_note = pb_condition or f"🎯 Pullback Sehat Terkonfirmasi: Rebound valid dengan konfirmasi candle New High di area demand Rp {entry:,.0f}."
 
+            # === ZONA ENTRY KONFLUENSI MTF ===
+            # Menggantikan perilaku lama: level terdekat, lalu jika jarak < 1,2%
+            # entry kembali ke last price (persis masalah "entry di pucuk").
+            mtf_zone = None
+            zone_sl = None
+            zone_low = None
+            zone_high = None
+            if mtf_context and mtf_context.get("available") and entry_price is None:
+                try:
+                    mtf_zone = select_entry_zone(
+                        mtf_context, technical, current_market_price,
+                        style=mtf_context.get("style", "swing"),
+                        kalman_atr=kalman_atr,
+                    )
+                except Exception as e:
+                    log.debug(f"MTF entry zone skipped: {e}")
+                if mtf_zone and mtf_zone.get("valid"):
+                    entry = int(mtf_zone["entry"])
+                    zone_sl = float(mtf_zone["sl"])
+                    zone_low = float(mtf_zone["low"])
+                    zone_high = float(mtf_zone["high"])
+                    # peak_guard = stretch/churning → WAJIB limit, bukan marketable pullback.
+                    entry_type = (
+                        "limit" if mtf_zone.get("peak_guard")
+                        else ("pullback" if mtf_zone.get("retest") else "limit")
+                    )
+                    entry_note = mtf_zone["note"]
+                    pb_status = ("MENUNGGU RETEST" if mtf_zone.get("peak_guard")
+                                 else "KONFLUENSI MTF")
+
             # Deteksi Double Statistical Extremity (Kalman-ATR Stretch + Bollinger Bands Breach)
             reversal_alert = None
             if kalman_atr and kalman_atr.get("double_extreme_oversold"):
@@ -222,16 +260,21 @@ class TradingPlanGenerator:
                 k_est = kalman_atr["kalman_fair_value"]
                 kalman_sl_val = k_est - (0.5 * atr)
 
-            # Calculate Stop Loss dengan konfluensi Higher Low dan Kalman
-            stop_loss, sl_method_used = self._calculate_stop_loss(
-                entry=entry,
-                support_1=support_1,
-                support_2=support_2,
-                atr=atr,
-                method=sl_method,
-                kalman_sl=kalman_sl_val,
-                prev_higher_low=prev_hl_val,
-            )
+            # Calculate Stop Loss: zona konfluensi MTF > kalkulasi generik.
+            if zone_sl and zone_sl < entry:
+                stop_loss = zone_sl
+                sl_method_used = mtf_zone.get("sl_method", "mtf_confluence")
+                plan_basis = mtf_zone.get("plan_basis", "mtf_confluence")
+            else:
+                stop_loss, sl_method_used = self._calculate_stop_loss(
+                    entry=entry,
+                    support_1=support_1,
+                    support_2=support_2,
+                    atr=atr,
+                    method=sl_method,
+                    kalman_sl=kalman_sl_val,
+                    prev_higher_low=prev_hl_val,
+                )
 
             # Hitung Trailing Stop Dinamis (LV Trailing Stop untuk Scalping & Swing)
             k_lower_band = getattr(technical, "kalman_lower_band", None) or (kalman_atr.get("lower_stretch_band") if kalman_atr else None)
@@ -258,10 +301,19 @@ class TradingPlanGenerator:
             # level eksekusinya sebagai sumber kebenaran. Data dihitung sekali
             # di orchestrator dari DataFrame yang sama — tidak ada fetch baru.
             # ---------------------------------------------------------------
-            plan_basis = "technical"
+            if not zone_sl:
+                plan_basis = "technical"
             net_rr_value = None
             smc_payload = None
             if smc_context and smc_context.get("valid"):
+                # SMC pada TF operasional mengambil alih level; jangan tampilkan
+                # zona MTF lama yang sudah tidak relevan dengan entry ini.
+                zone_sl = None
+                zone_low = None
+                zone_high = None
+                # Status MTF sudah tidak relevan setelah level SMC mengambil alih.
+                pb_status = "KONFLUENSI SMC"
+                pb_condition = None
                 zone_label = smc_context.get("zone") or "zona OB+FVG"
                 is_retest = bool(smc_context.get("retesting"))
                 bos_lvl = smc_context.get("bos_level")
@@ -386,6 +438,8 @@ class TradingPlanGenerator:
                 current_market_price=round(current_market_price, 0),
                 entry_type=entry_type,
                 entry_note=entry_note,
+                entry_zone_low=round(zone_low, 2) if zone_low else None,
+                entry_zone_high=round(zone_high, 2) if zone_high else None,
                 tp1=round(tp1, 0),
                 tp1_percent=round(tp1_percent, 2),
                 tp2=round(tp2, 0) if tp2 else None,

@@ -5,7 +5,8 @@
             const params = new URLSearchParams(window.location.search);
             return {
                 ticker: params.get("ticker") || "IHSG",
-                period: params.get("period") || "3mo"
+                period: params.get("period") || "3mo",
+                style: params.get("style") || (window.activeTradingStyle || "swing")
             };
         }
 
@@ -152,10 +153,14 @@
         if (tfButtons && tfButtons.length) {
             tfButtons.forEach(btn => {
                 btn.addEventListener("click", (e) => {
+                    const target = e.currentTarget || e.target;
                     tfButtons.forEach(b => b.classList.remove("active"));
-                    e.target.classList.add("active");
-                    currentPeriod = e.target.getAttribute("data-period");
+                    target.classList.add("active");
+                    currentPeriod = target.getAttribute("data-period");
                     const activeTicker = (typeof activeSingleTicker !== 'undefined' && activeSingleTicker) ? activeSingleTicker : (tickerInput ? tickerInput.value.trim() : "IHSG");
+                    const newurl = window.location.protocol + "//" + window.location.host + window.location.pathname
+                        + `?ticker=${encodeURIComponent(activeTicker)}&period=${encodeURIComponent(currentPeriod)}`;
+                    window.history.pushState({ path: newurl }, '', newurl);
                     loadStockData(activeTicker, currentPeriod);
                 });
             });
@@ -168,30 +173,36 @@
         // --- Bus SSoT: satu fetch orchestrate dibagikan ke semua konsumen ---
         // chart.js (plan overlay) tidak perlu memanggil API baru; ia menunggu
         // promise ini. Mencegah duplikasi network sesuai doktrin AGENTS.md.
-        var orchestratorCache = {
-            ticker: null,
-            promise: null,
-            data: null
-        };
+        // Key cache: ticker + period + style. Tanpa style, payload intraday bisa
+        // dipakai ulang untuk swing (TF operasional berbeda).
+        var orchestratorCache = Object.create(null);
 
-        function getOrchestratorData(ticker) {
+        function getOrchestratorData(ticker, options) {
+            const opts = options || {};
             const t = (ticker || 'IHSG').toUpperCase();
-            if (orchestratorCache.ticker === t && orchestratorCache.promise) {
-                return orchestratorCache.promise;
+            const period = (opts.period || getQueryParams().period || '3mo').toLowerCase();
+            const style = (opts.style || window.activeTradingStyle || getQueryParams().style || 'swing').toLowerCase();
+            const key = `${t}|${period}|${style}`;
+
+            if (orchestratorCache[key] && orchestratorCache[key].promise) {
+                return orchestratorCache[key].promise;
             }
-            orchestratorCache.ticker = t;
-            orchestratorCache.data = null;
-            orchestratorCache.promise = fetch(`/api/v2/ticker-orchestrate?ticker=${encodeURIComponent(t)}`)
+
+            var entry = orchestratorCache[key] = { data: null, promise: null };
+            entry.promise = fetch(
+                `/api/v2/ticker-orchestrate?ticker=${encodeURIComponent(t)}` +
+                `&period=${encodeURIComponent(period)}&style=${encodeURIComponent(style)}`
+            )
                 .then(res => res.json())
                 .then(data => {
-                    orchestratorCache.data = data;
+                    entry.data = data;
                     return data;
                 })
                 .catch(err => {
                     console.error('orchestrator fetch failed:', err);
                     return { success: false };
                 });
-            return orchestratorCache.promise;
+            return entry.promise;
         }
         window.getOrchestratorData = getOrchestratorData;
 
@@ -216,9 +227,11 @@
             const trigger = g.trigger || '';
             setGateText('dg-body', trigger ? `${missing} · Pemicu: ${trigger}` : missing);
             setGateText('dg-veto', `Veto ${g.veto ? 'AKTIF' : 'OFF'}`);
+            const mtfTrend = g.mtf_trend && g.mtf_trend !== 'UNKNOWN' ? ` · ${g.mtf_trend}` : '';
+            setGateText('dg-mtf', g.tf_operational ? `TF ${g.tf_operational}${mtfTrend}` : 'TF —');
 
             const age = (g.cache_age_s === null || g.cache_age_s === undefined)
-                ? '' : ` · ${Math.round(g.cache_age_s)}d`;
+                ? '' : ` · ${Math.round(g.cache_age_s)} dtk`;
             setGateText('dg-prov', `Data ${g.provenance || 'UNKNOWN'}${age}`);
 
             const list = document.getElementById('dg-reasons');

@@ -229,9 +229,55 @@ def test_arch(page, s):
 
 def test_arch_interaction(page):
     print("\n  -- interaksi --")
+    # JWT gate bisa membuka drawer Settings otomatis saat token kosong.
+    # Tutup dulu agar klik chip tidak diblokir backdrop.
+    page.evaluate("""() => {
+        ['settings-backdrop', 'settings-drawer'].forEach(id => {
+            var el = document.getElementById(id);
+            if (el) el.classList.remove('active');
+        });
+    }""")
+
+    levels_before = page.evaluate(
+        "() => window.isPlanOverlayEnabled ? window.isPlanOverlayEnabled() : null"
+    )
     page.click("#arch-chip-levels")
-    check("is-on" in (page.get_attribute("#arch-chip-levels", "class") or ""),
-          "chip LEVELS dapat di-toggle", "chip LEVELS tidak merespons")
+    levels_after = page.evaluate(
+        "() => window.isPlanOverlayEnabled ? window.isPlanOverlayEnabled() : null"
+    )
+    check(levels_before is not None and levels_before != levels_after,
+          f"chip LEVELS mengubah state overlay ({levels_before} → {levels_after})",
+          "chip LEVELS tidak mengubah state overlay")
+    check(("is-on" in (page.get_attribute("#arch-chip-levels", "class") or "")) == levels_after,
+          "kelas is-on sinkron dengan state overlay", "kelas is-on tidak sinkron dengan state")
+    page.click("#arch-chip-levels")  # kembalikan ke state awal
+
+    flow_before = page.evaluate(
+        "() => !!window.activeIndicators && window.activeIndicators.flow !== false"
+    )
+    levels_before_flow = page.evaluate(
+        "() => window.isPlanOverlayEnabled ? window.isPlanOverlayEnabled() : null"
+    )
+    page.click("#ind-flow")
+    flow_after = page.evaluate(
+        "() => !!window.activeIndicators && window.activeIndicators.flow !== false"
+    )
+    levels_after_flow = page.evaluate(
+        "() => window.isPlanOverlayEnabled ? window.isPlanOverlayEnabled() : null"
+    )
+    check(flow_before != flow_after,
+          f"chip Flow mengubah state independen ({flow_before} → {flow_after})",
+          "chip Flow tidak merespons")
+    check(levels_after_flow == levels_before_flow,
+          "toggle Flow tidak mengubah state LEVELS (independen)",
+          "toggle Flow ikut mengubah state LEVELS")
+    prov_desc = page.evaluate(
+        "() => (document.getElementById('arch-tel-prov-d') || {}).textContent || ''"
+    )
+    check(("Flow dinonaktifkan" in prov_desc) == (not flow_after),
+          f"telemetri mengikuti chip Flow: {prov_desc[:60]}",
+          f"telemetri tidak mengikuti chip Flow: {prov_desc[:60]}")
+    page.click("#ind-flow")  # kembalikan Flow ke state awal
 
     before = page.evaluate("() => window.getChartMode()")
     page.keyboard.press("h")

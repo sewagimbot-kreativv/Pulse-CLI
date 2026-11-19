@@ -1,0 +1,276 @@
+/* ==========================================================================
+   FIOS — GB2 COMMAND DOCK
+   Override visual KHUSUS #ai-assistant-card. Tidak mengubah ID, handler,
+   atau logika trading. Tanpa Tailwind CDN. Berlaku di layout classic & arch.
+   ========================================================================== */
+
+#ai-assistant-card.gb2-dock {
+    --dock-canvas: #090a0c;
+    --dock-surface: #0b0c0f;
+    --dock-card: #121419;
+    --dock-elevated: #181b20;
+    --dock-line: #232730;
+    --dock-line-soft: #1c2028;
+    --dock-accent: #c8f526;
+    --dock-fg: #f1f3f5;
+    --dock-body: #c5cbd6;
+    --dock-muted: #8b92a0;
+    --dock-dim: #565d6b;
+    --dock-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    background: var(--dock-surface) !important;
+    border: 1px solid var(--dock-line) !important;
+    border-radius: 5px !important;
+    box-shadow: none !important;
+    gap: 8px !important;
+    padding: 10px !important;
+    font-family: var(--dock-mono) !important;
+    container-type: inline-size;
+    container-name: fiosdock;
+}
+
+/* ------------------------------------------------------------ HEADER ----- */
+#ai-assistant-card.gb2-dock .bot-header {
+    align-items: center !important;
+    border-bottom: 1px solid var(--dock-line-soft) !important;
+    padding: 0 0 7px !important;
+}
+
+#ai-assistant-card.gb2-dock .bot-title {
+    min-width: 0;
+    gap: 6px;
+    font-family: var(--dock-mono) !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.09em !important;
+    text-transform: uppercase !important;
+    color: var(--dock-fg) !important;
+}
+
+#ai-assistant-card.gb2-dock .pulse-indicator {
+    width: 6px !important;
+    height: 6px !important;
+    background: var(--dock-accent) !important;
+    box-shadow: none !important;
+    animation: none !important;
+}
+
+#ai-assistant-card.gb2-dock .dock-session {
+    margin-left: auto;
+    color: var(--dock-dim);
+    font-size: 9px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+}
+
+#ai-assistant-card.gb2-dock .dock-clear {
+    min-height: 0 !important;
+    padding: 2px 6px !important;
+    border: 1px solid #2a2f3a !important;
+    border-radius: 3px !important;
+    background: transparent !important;
+    color: var(--dock-muted) !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 9px !important;
+    letter-spacing: 0.05em !important;
+    box-shadow: none !important;
+}
+
+#ai-assistant-card.gb2-dock .dock-clear:hover {
+    border-color: rgba(200, 245, 38, 0.4) !important;
+    color: var(--dock-accent) !important;
+}
+
+/* -------------------------------------------------------- CHAT STREAM ---- */
+#ai-assistant-card.gb2-dock .bot-messages {
+    gap: 6px !important;
+    padding-right: 2px !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+    letter-spacing: 0 !important;
+}
+
+#ai-assistant-card.gb2-dock .message {
+    padding: 7px 9px !important;
+    border-radius: 4px !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+    letter-spacing: 0 !important;
+    overflow-wrap: anywhere;
+}
+
+#ai-assistant-card.gb2-dock .message.bot {
+    background: #121419 !important;
+    border: 1px solid #1f232c !important;
+    color: var(--dock-body) !important;
+    padding-right: 30px !important;
+    white-space: normal !important;
+}
+
+#ai-assistant-card.gb2-dock .message.user {
+    align-self: stretch !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #171b22 !important;
+    border: 1px solid #2a303d !important;
+    color: var(--dock-fg) !important;
+}
+
+#ai-assistant-card.gb2-dock .message.welcome {
+    background: rgba(200, 245, 38, 0.06) !important;
+    border: 1px solid rgba(200, 245, 38, 0.2) !important;
+    color: var(--dock-body) !important;
+}
+
+#ai-assistant-card.gb2-dock .message.thinking {
+    background: var(--dock-card) !important;
+    border: 1px solid var(--dock-line) !important;
+    color: var(--dock-muted) !important;
+    font-size: 10px !important;
+}
+/* Markdown renderer memakai inline style → perlu !important */
+#ai-assistant-card.gb2-dock .msg-content-text {
+    font-family: var(--dock-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+    color: var(--dock-body) !important;
+    overflow-wrap: anywhere;
+}
+
+#ai-assistant-card.gb2-dock .msg-content-text div[style],
+#ai-assistant-card.gb2-dock .msg-content-text blockquote[style],
+#ai-assistant-card.gb2-dock .msg-content-text pre[style] {
+    margin: 4px 0 !important;
+    padding: 6px 9px !important;
+    border-radius: 4px !important;
+    border-left-color: rgba(200, 245, 38, 0.45) !important;
+    background: rgba(255, 255, 255, 0.03) !important;
+    color: var(--dock-body) !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+}
+
+#ai-assistant-card.gb2-dock .msg-content-text code[style] {
+    font-size: 10px !important;
+    border-radius: 3px !important;
+    color: var(--dock-accent) !important;
+}
+
+#ai-assistant-card.gb2-dock .msg-content-text strong {
+    color: var(--dock-fg) !important;
+}
+
+#ai-assistant-card.gb2-dock .msg-content-text em {
+    color: var(--dock-muted) !important;
+}
+
+#ai-assistant-card.gb2-dock .copy-msg-btn {
+    position: absolute !important;
+    top: 5px !important;
+    right: 5px !important;
+    padding: 2px 4px !important;
+    border: 1px solid var(--dock-line) !important;
+    border-radius: 3px !important;
+    background: transparent !important;
+    color: var(--dock-dim) !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 9px !important;
+}
+
+/* ------------------------------------------------------ DECISION GATE ---- */
+#ai-assistant-card.gb2-dock .decision-gate {
+    margin-bottom: 0 !important;
+    padding: 8px 10px !important;
+    border: 1px solid var(--dock-line) !important;
+    border-radius: 4px !important;
+    background: #111317 !important;
+    color: var(--dock-body) !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+    overflow-wrap: anywhere;
+}
+
+#ai-assistant-card.gb2-dock .dg-head {
+    gap: 6px !important;
+    margin-bottom: 4px !important;
+}
+
+#ai-assistant-card.gb2-dock .dg-ticker {
+    font-size: 10px !important;
+    color: var(--dock-accent) !important;
+}
+
+#ai-assistant-card.gb2-dock .dg-status {
+    padding: 1px 5px !important;
+    border-radius: 3px !important;
+    font-size: 9px !important;
+    letter-spacing: 0.06em !important;
+}
+
+#ai-assistant-card.gb2-dock .dg-count {
+    margin-left: auto !important;
+    font-size: 10px !important;
+    color: var(--dock-dim) !important;
+}
+
+#ai-assistant-card.gb2-dock .dg-body {
+    font-family: var(--dock-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+    color: var(--dock-body) !important;
+    -webkit-line-clamp: 4;
+}
+
+#ai-assistant-card.gb2-dock .dg-meta {
+    gap: 6px !important;
+    margin-top: 6px !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 9px !important;
+    letter-spacing: 0.03em !important;
+    text-transform: uppercase !important;
+    color: var(--dock-muted) !important;
+}
+
+#ai-assistant-card.gb2-dock .dg-btn {
+    min-width: 0 !important;
+    min-height: 22px !important;
+    margin-left: auto !important;
+    padding: 2px 6px !important;
+    border: 1px solid var(--dock-line) !important;
+    border-radius: 3px !important;
+    background: transparent !important;
+    color: var(--dock-muted) !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 9px !important;
+    font-weight: 700 !important;
+    text-transform: uppercase !important;
+}
+
+#ai-assistant-card.gb2-dock .dg-reasons {
+    margin-top: 6px !important;
+    padding-left: 0 !important;
+    list-style: none !important;
+    font-family: var(--dock-mono) !important;
+    font-size: 10px !important;
+    line-height: 1.45 !important;
+    color: var(--dock-muted) !important;
+}
+
+#ai-assistant-card.gb2-dock .dg-reasons li {
+    position: relative;
+    padding-left: 14px;
+    overflow-wrap: anywhere;
+}
+
+#ai-assistant-card.gb2-dock .dg-reasons li::before {
+    content: '└─';
+    position: absolute;
+    left: 0;
+    color: var(--dock-dim);
+}
+/* Bagian kontrol (strip modul + input) ada di command-dock-controls.css */

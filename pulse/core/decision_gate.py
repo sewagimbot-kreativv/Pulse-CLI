@@ -73,16 +73,21 @@ def build_decision_gate(state: dict) -> dict:
     kalman = state.get("kalman_atr") or {}
     whale = state.get("whale") or {}
     bandarmology = state.get("bandarmology") or {}
+    mtf_dec = (state.get("mtf") or {}).get("decision") or {}
+    mtf_hard_veto = bool(mtf_dec.get("hard_veto"))
 
-    veto = _has_veto(verdict, plan)
+    veto = _has_veto(verdict, plan) or mtf_hard_veto
     kalman_release = bool(
         verdict.get("kalman_release") or plan.get("kalman_release") or pullback.get("kalman_release")
+        or mtf_dec.get("kalman_release")
     )
-    if kalman_release:
+    # Reclaim Kalman di TF harian tidak boleh mencabut veto TF operasional.
+    if kalman_release and not mtf_hard_veto:
         veto = False
 
     structure_ok = bool(
-        pullback.get("is_healthy_pullback") or pullback.get("confirmed_new_high")
+        pullback.get("is_healthy_pullback") or pullback.get("is_healthy")
+        or pullback.get("confirmed_new_high")
     ) and (_veto_level(plan.get("confluence_veto")) == "NONE" or kalman_release)
 
     smart_net = _num(dow.get("smart_money_net"))
@@ -103,7 +108,10 @@ def build_decision_gate(state: dict) -> dict:
 
     missing: list[str] = []
     if veto:
-        missing.append("Veto distribusi/struktural aktif")
+        missing.append(
+            f"Tren {mtf_dec.get('tf_operational')} bearish (Kalman)"
+            if mtf_hard_veto else "Veto distribusi/struktural aktif"
+        )
     if not structure_ok:
         missing.append(_compact(pullback.get("condition")) or "Pullback belum terkonfirmasi")
     if not flow_ok:
@@ -143,6 +151,9 @@ def build_decision_gate(state: dict) -> dict:
         "trigger": trigger,
         "veto": bool(veto),
         "kalman_release": kalman_release,
+        "tf_operational": mtf_dec.get("tf_operational"),
+        "mtf_trend": mtf_dec.get("trend"),
+        "mtf_reason": mtf_dec.get("reason"),
         "provenance": provenance,
         "cache_age_s": None,
         "reasons": reasons,

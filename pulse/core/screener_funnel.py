@@ -159,7 +159,8 @@ class ScreenerFunnel:
 
     # ------------------------------------------------------------------ TAHAP 2 & 3
     async def _verify_and_enrich(
-        self, candidate: Dict[str, Any], df_cache: Dict[str, Any], sem: asyncio.Semaphore
+        self, candidate: Dict[str, Any], df_cache: Dict[str, Any],
+        sem: asyncio.Semaphore, gaya: str = "intraday",
     ) -> Optional[Dict[str, Any]]:
         """Orkestrasi terpadu + SAPTA untuk satu kandidat, dengan veto keras."""
         ticker = candidate["ticker"]
@@ -172,7 +173,17 @@ class ScreenerFunnel:
                 if df is None or len(df) < 30:
                     return None
 
-                summary = await self.orchestrator.get_orchestrated_summary(ticker, df=df)
+                # SATU fetch 15m per ticker: dipakai MTF orchestrator + gate SMC.
+                df_i = df_cache.get(f"{ticker}__15m")
+                if df_i is None:
+                    df_i = await asyncio.to_thread(
+                        self.fetcher.get_intraday_df, ticker, "60d", "15m"
+                    )
+                    df_cache[f"{ticker}__15m"] = df_i
+
+                summary = await self.orchestrator.get_orchestrated_summary(
+                    ticker, df=df, df_15m=df_i, style=gaya
+                )
                 if not summary.get("success") or summary.get("veto"):
                     log.debug(f"[Funnel] Veto {ticker}: {summary.get('veto_reason') or summary.get('error')}")
                     return None
@@ -184,9 +195,6 @@ class ScreenerFunnel:
                 # Ini yang menyingkirkan saham "sudah di pucuk / kena profit taking".
                 if SMC_GATE_ENABLED:
                     try:
-                        df_i = await asyncio.to_thread(
-                            self.fetcher.get_intraday_df, ticker, "60d", "15m"
-                        )
                         g_price = float(summary.get("price") or candidate.get("price") or 0.0)
                         gate = evaluate_smc_gate(
                             df_i, g_price, resistance=summary.get("swing_high")
@@ -481,7 +489,9 @@ class ScreenerFunnel:
                 break
             wave = pool[i:i + 4]
             verified_attempted += len(wave)
-            wave_results = await asyncio.gather(*[self._verify_and_enrich(c, df_cache, sem) for c in wave])
+            wave_results = await asyncio.gather(*[
+                self._verify_and_enrich(c, df_cache, sem, gaya=gaya) for c in wave
+            ])
             results.extend([r for r in wave_results if r is not None])
 
         if not results:

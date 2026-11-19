@@ -42,20 +42,41 @@ class SignalJournal:
         self.path = path
 
     # ------------------------------------------------------------------ RECORD
+    @staticmethod
+    def _signal_key(row: Dict[str, Any]) -> tuple:
+        """Identitas sinyal untuk dedupe (tanpa id/ts yang selalu unik)."""
+        return (
+            str(row.get("ticker") or "").upper(),
+            str(row.get("date") or ""),
+            str(row.get("gaya") or ""),
+            row.get("entry"), row.get("target"), row.get("cut_loss"),
+        )
+
     def record(self, candidates: List[Dict[str, Any]], gaya: str, summary: str = "") -> int:
-        """Simpan kandidat funnel sebagai sinyal berstatus open."""
+        """Simpan kandidat funnel sebagai sinyal open (duplikat dilewati).
+
+        Funnel sering dijalankan ulang untuk ticker yang sama pada hari yang
+        sama. Tanpa dedupe, jurnal membengkak dan overlay chart menumpuk marker
+        ⏳ OPEN identik. Hanya entri yang MASIH open yang diceduplikasi; sinyal
+        yang sudah ter-settle tidak menghalangi entri baru.
+        """
         if not candidates:
             return 0
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         now = datetime.now(WIB)
+        date_str = now.strftime("%Y-%m-%d")
+        existing = {
+            self._signal_key(r) for r in self._load() if r.get("status") == "open"
+        }
         n = 0
+        skipped = 0
         with open(self.path, "a", encoding="utf-8") as f:
             for c in candidates:
                 plan = c.get("plan") or {}
                 rec = {
                     "id": uuid.uuid4().hex[:10],
                     "ts": now.isoformat(),
-                    "date": now.strftime("%Y-%m-%d"),
+                    "date": date_str,
                     "hour": now.hour,
                     "gaya": gaya,
                     "ticker": c.get("ticker"),
@@ -74,8 +95,15 @@ class SignalJournal:
                     "R": None,
                     "settled_at": None,
                 }
+                key = self._signal_key(rec)
+                if key in existing:
+                    skipped += 1
+                    continue
+                existing.add(key)
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 n += 1
+        if skipped:
+            log.info(f"[Journal] {skipped} sinyal duplikat dilewati")
         log.info(f"[Journal] {n} sinyal {gaya} dicatat")
         return n
 

@@ -116,6 +116,7 @@ Satu-satunya penyimpangan: **Flow = `#2dd4bf`** (teal) menggantikan `#a855f7`
 | Sumber Indikator Aktual ↔ HA | `chart-mode.js` → `setIndicatorSource()` |
 | 8 chip indikator | `chart.js` → `toggleIndicator()`; LEVELS → `plan-overlay.js` → `applyPlanOverlay()` |
 | Timeframe 4H/1M/3M/6M/1Y | `chart.js` → `.tf-btn[data-period]`, `loadStockData()` |
+| MULTI-TF 5m/15m/4H/1W | `js/arch/multitf.js` → `/api/history`; 1W = candle mingguan (W1), bukan lookback 7 hari |
 | Chart | `chart.js` → LightweightCharts di `#chart-container` |
 | Telemetri 6 kolom | `getOrchestratorData()` (`.dow`, `.verdict`) + `detectOBVDivergence()` / `detectVPDivergence()` |
 | Decision 5-detik | `plan-overlay.js` (`.plan`, `.verdict`, `.kalman_atr`) |

@@ -7,7 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Marker `⏳ OPEN` tidak lagi bertumpuk.** `buildMarkers()` menggabungkan
+  sinyal jurnal identik pada tanggal yang sama menjadi satu marker dengan
+  label `⏳ OPEN ×N`, dan `SignalJournal.record()` menolak duplikat entri open
+  `(ticker, tanggal, gaya, entry, target, cut_loss)` saat Funnel dijalankan ulang.
+- Marker jurnal kini ikut tampil di TF intraday (`1m`–`4H`): tanggal jurnal
+  dipetakan ke candle pertama hari itu dalam timezone WIB, bukan ke midnight UTC.
+- **Chart 4H tidak lagi gagal dengan "No historical data found" saat Yahoo
+  membatasi request.** `/api/history` kini mencoba sumber berurutan
+  (`15m → 30m → 1h → 1d` untuk 4H), retry ringan, cache TTL, single-flight per
+  `(ticker, TF)`, serta **stale-if-error** dengan label jujur. Status 503
+  dipakai hanya bila semua sumber gagal dan cache kosong.
+- Race condition & stale ticker di UI chart: `loadStockData` memakai request
+  token + `AbortController`, menulis `activeSingleTicker` sebelum fetch, dan
+  `retryLoad()` memakai emiten/TF aktif (bukan isi input). Error tidak lagi
+  menghilangkan candle terakhir — banner non-blocking menggantikan overlay.
+
 ### Added
+- **Timeframe scalping di chart**: `1m`, `5m`, `15m`, `1H` ditambahkan di samping
+  `4H/1MO/3M/6M/1Y`. `4H` kini diagregasi dari **16 bar 15m** (sama dengan
+  engine MTF, `BARS_PER_4H`), bukan 4 bar `1h`. Hotkeys angka `1`–`9` memetakan
+  ke sembilan TF tersebut.
+- `analysis/mtf.py`: `resample_ohlcv()` generik (bucket 1/4/8/16…), toleran
+  bucket parsial, membersihkan duplikat & menjamin waktu menaik;
+  `resample_4h()` tetap dipertahankan sebagai wrapper kompatibel.
+- `YFinanceFetcher.get_ohlcv_with_retry()`: satu jalur fetch chart dengan
+  format ticker dan kolom lowercase yang sama seperti modul lain.
+- Regresi baru: 9 test untuk fallback/cache/stale/mapping TF di
+  `tests/test_web/test_server_history.py` + 2 test mutu agregasi di `test_mtf.py`.
+- Dependensi data dipin ke rentang aman: `yfinance>=1.5,<2`, `pandas>=2.2,<4`.
+- **Tab MULTI-TF sekarang 4 timeframe: `5m`, `15m`, `4H`, `1W`.** `1W` adalah
+  candle mingguan (W1) dari `interval="1wk"`/`period="1y"` dengan fallback
+  agregasi kalender `1d` (libur IDX tidak menggeser pekan), **bukan** lookback
+  7 hari. Panel menampilkan badge sumber/degraded/stale, garis close yang
+  di-downsample, serta Low/High dari OHLC. Indikator tetap dihitung sekali di
+  `chart.js`. Cache sumber `(ticker, interval, period)` membuat `15m` mentah
+  dipakai ulang oleh `4H` tanpa fetch Yahoo ganda.
 - **Watchlist Arch dapat diedit** (tidak lagi terpaku pada daftar emiten di kode):
   rail punya tombol **＋** (tambah kode IDX 4 huruf, validasi + anti-duplikat,
   maks 24), tombol **×** per baris untuk hapus, dan **↺** untuk kembali ke daftar
@@ -381,4 +417,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pulse/core/decision_gate.py`: 3 gate keputusan dihitung sekali di orchestrator (struktur, flow, provenance) tanpa fetch/LLM tambahan.
 - `pulse/web/static/css/arch/decision-gate.css`: **Decision Gate Strip** menggantikan kartu *Trading Thesis & Skenario Taktis* 2-accordion. Angka Entry/SL/TP tetap hanya di chart/decision dock; strip menjawab "kenapa belum entry" dan "apa pemicunya".
 - Unit test: `tests/test_ai/test_response_guard.py`, `tests/test_core/test_decision_gate.py`.
+
+
+## [Unreleased] — MTF Kalman & Zona Entry Konfluensi
+- Tambah `pulse/core/analysis/mtf.py`: resolver tren Kalman per timeframe (15m/4H/1D), agregasi 4H dari 15m, serta kontrak `decision` berisi `tf_operational`, `trend`, `hard_veto`, `context_penalty`, `kalman_release`.
+- Orkestrator menghitung MTF **sekali** lalu membagikannya ke trading plan, decision gate, summary funnel, dan overlay chart. Data 15m di-fetch sekali per ticker.
+- `TradingPlanGenerator` kini menerima `mtf_context`, menaruh entry/SL pada zona konfluensi, mengisi `entry_zone_low/high`, dan menandai `plan_basis = mtf_confluence`. Fallback "entry di last price saat jarak < 1,2%" dihapus.
+- `decision_gate` mengikuti tren TF operasional, tidak lagi mencabut veto karena reclaim di TF lain; key `is_healthy` dari orchestrator akhirnya dibaca.
+- Screener funnel meneruskan `gaya` ke resolver MTF dan memakai ulang DataFrame 15m untuk gate SMC (menghapus fetch duplikat).
+- UI:.strip decision gate menampilkan TF operasional; overlay chart menggambar batas zona entry; tombol `4H` kini benar-benar data 4H.
+- Tes baru: `test_mtf.py` dan `test_structure_levels.py` (termasuk kasus daily bearish + 15m bullish). Total 92 tes lulus.
 

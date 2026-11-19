@@ -47,6 +47,7 @@
 .arch-tf {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     border: 1px solid var(--grid-line);
     border-radius: var(--radius-arch);
     background: var(--canvas);
@@ -173,10 +174,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    box-sizing: border-box;
+    appearance: none;
     gap: 6px;
     padding: 6px 4px;
+    min-height: 28px;
+    border: 0;
     border-right: 1px solid var(--grid-line);
     border-bottom: 1px solid var(--grid-line);
+    border-radius: 0;
     background: var(--panel);
     color: var(--tx-muted);
     font-family: var(--mono);
@@ -188,6 +194,7 @@
 
 .arch-ind .legend-item:nth-child(4n) { border-right: 0; }
 .arch-ind .legend-item:hover { background: var(--elevated); }
+.arch-ind .legend-item:focus-visible { outline: 1px solid var(--chartreuse); outline-offset: -2px; }
 
 /* Status aktif ditandai produksi lewat ABSENNYA kelas .is-off
    (syncIndicatorLegend() di chart.js) — bukan kelas .active. */
@@ -232,9 +239,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    box-sizing: border-box;
+    appearance: none;
     gap: 6px;
     padding: 6px 4px;
+    min-height: 28px;
+    border: 0;
     border-bottom: 1px solid var(--grid-line);
+    border-radius: 0;
+    outline: none;
     background: var(--panel);
     color: var(--tx-muted);
     font-family: var(--mono);
@@ -245,6 +258,7 @@
 }
 
 .arch-chip-levels:hover { background: var(--elevated); }
+.arch-chip-levels:focus-visible { outline: 1px solid var(--chartreuse); outline-offset: -2px; }
 
 .arch-chip-levels.is-on {
     background: var(--elevated);
@@ -265,6 +279,7 @@
 .arch-chip-levels .color-dot {
     width: 6px;
     height: 6px;
+    border-radius: 0;
     background: var(--ind-levels);
 }
 

@@ -10,7 +10,11 @@
         var planOverlayState = {
             ticker: null,
             lines: [],
-            busy: false
+            busy: false,
+            // Toggle independen: chip LEVELS mengubah flag ini, semua pemanggil
+            // applyPlanOverlay() tetap diizinkan memasukkan data terbaru.
+            enabled: true,
+            lastData: null
         };
 
         function fmtIDR(v) {
@@ -98,6 +102,7 @@
             const plan = (data && data.plan) || {};
             const verdict = (data && data.verdict) || {};
             const kalman = (data && data.kalman_atr) || {};
+            const mtf = (data && data.mtf) || {};
             const price = (data && data.price) || (lastFetchedCandles.length ? lastFetchedCandles[lastFetchedCandles.length - 1].close : 0);
 
             // Level SMC/price-action sudah dihitung sekali di backend. Pakai bila
@@ -113,7 +118,12 @@
             const confidence = (verdict.confidence !== undefined) ? verdict.confidence : (plan.confidence !== undefined ? plan.confidence : null);
             const action = verdict.action || plan.action || plan.trade_quality || 'WATCH';
 
+            const levelsOn = planOverlayState.enabled;
+
             clearPlanOverlay();
+            if (!levelsOn && typeof clearKalmanCorridor === 'function') {
+                clearKalmanCorridor();
+            }
 
             const styleDashed = (typeof LightweightCharts !== 'undefined' && LightweightCharts.LineStyle)
                 ? LightweightCharts.LineStyle.Dashed : 2;
@@ -135,18 +145,28 @@
                 } catch (e) { console.warn('plan overlay line warning:', e); }
             }
 
-            // Garis plan — hanya digambar bila datanya valid (anti angka semu).
+            // Garis plan — hanya digambar bila datanya valid dan toggle AKTIF.
             // Declutter: hanya ENTRY & SL yang tampil label kanan; TP1/TP2 tanpa
             // label agar poros harga kanan tidak bertumpuk (info TP ada di HUD).
-            addLine(tp2, 'rgba(63, 185, 80, 0.55)', 'TP2', true, false);
-            addLine(tp1, 'rgba(63, 185, 80, 0.75)', 'TP1', true, false);
-            addLine(entry, '#e3b341', 'ENTRY', false, true);
-            addLine(sl, '#f85149', 'SL', true, true);
+            if (levelsOn) {
+                addLine(tp2, 'rgba(63, 185, 80, 0.55)', 'TP2', true, false);
+                addLine(tp1, 'rgba(63, 185, 80, 0.75)', 'TP1', true, false);
+                addLine(entry, '#e3b341', 'ENTRY', false, true);
+                addLine(sl, '#f85149', 'SL', true, true);
+                // Zona entry konfluensi MTF (bila tersedia) — dua batas tanpa label
+                // sumbu agar poros harga tidak bertumpuk.
+                if (plan.entry_zone_low && plan.entry_zone_high) {
+                    addLine(plan.entry_zone_low, 'rgba(227, 179, 65, 0.35)', 'ZONA', true, false);
+                    addLine(plan.entry_zone_high, 'rgba(227, 179, 65, 0.35)', 'ZONA', true, false);
+                }
 
-            // ============ P1: Kalman Equilibrium Corridor ============
-            // Pita koridor ekuilibrium (upper/lower stretch band) + garis fair value.
-            // Ini "smart band" khas Pulse — pembeda visual dari chart TradingView generik.
-            renderKalmanCorridor(kalman);
+                // ============ P1: Kalman Equilibrium Corridor ============
+                // Pita koridor ekuilibrium (upper/lower stretch band) + garis fair value.
+                // Ini "smart band" khas Pulse — pembeda visual dari chart TradingView generik.
+                renderKalmanCorridor(kalman);
+            } else if (typeof clearKalmanCorridor === 'function') {
+                clearKalmanCorridor();
+            }
 
             // ================= HUD (3-second trade idea) =================
             const hud = ensureHud();
@@ -191,16 +211,22 @@
                 row('TP1', tp1, pctText(tp1, base), 'tp');
                 row('TP2', tp2, pctText(tp2, base), 'tp');
 
-                rowsEl.innerHTML = rows.length
-                    ? rows.join('')
-                    : '<span class="hud-empty">Plan teknikal belum tersedia untuk emiten ini</span>';
+                rowsEl.innerHTML = !levelsOn
+                    ? '<span class="hud-empty">Level disembunyikan (toggle LEVELS)</span>'
+                    : (rows.length
+                        ? rows.join('')
+                        : '<span class="hud-empty">Plan teknikal belum tersedia untuk emiten ini</span>');
             }
 
             // --- Footer: metrik risiko ---
             if (riskEl) {
                 const parts = [];
+                if (!levelsOn) parts.push('<em>LEVELS</em> OFF');
                 if (rr) parts.push(`<em>R:R</em> 1:${Number(rr).toFixed(1)}${plan.net_rr ? ' net' : ''}`);
                 if (smc) parts.push(`<em>SMC</em> ${smc.retesting ? 'retest' : 'limit'}`);
+                if (mtf.decision && mtf.decision.tf_operational) {
+                    parts.push(`<em>MTF</em> ${mtf.decision.tf_operational} ${mtf.decision.trend || ''}`.trim());
+                }
                 if (stretch !== null) parts.push(`<em>Kal</em> ${stretch >= 0 ? '+' : ''}${stretch.toFixed(1)}%`);
                 riskEl.innerHTML = parts.join('<span class="hud-sep">·</span>');
             }
@@ -256,12 +282,27 @@
         window.clearKalmanCorridor = clearKalmanCorridor;
 
         function applyPlanOverlay(data) {
+            if (data) planOverlayState.lastData = data;
+            const payload = data || planOverlayState.lastData;
             try {
-                renderPlanOverlay(data);
+                renderPlanOverlay(payload);
             } catch (e) {
                 console.warn('applyPlanOverlay failed:', e);
             }
         }
+
+        // Satu-satunya tempat mengubah visibilitas level. Dipanggil chip LEVELS;
+        // pemanggil lain tetap boleh menyuap data terbaru lewat applyPlanOverlay().
+        function setPlanOverlayEnabled(on) {
+            planOverlayState.enabled = !!on;
+            if (!planOverlayState.enabled) {
+                clearPlanOverlay();
+                if (typeof clearKalmanCorridor === 'function') clearKalmanCorridor();
+            }
+            if (planOverlayState.lastData) applyPlanOverlay(planOverlayState.lastData);
+        }
+
+        function isPlanOverlayEnabled() { return planOverlayState.enabled; }
 
         // Ambil data orchestrate dari bus Single Source of Truth (orchestrator.js).
         // Retry singkat karena fetch chart & fetch orchestrate berjalan paralel.
@@ -282,10 +323,12 @@
             const t = (ticker || 'IHSG').toUpperCase();
             planOverlayState.ticker = t;
             clearPlanOverlay();
+            if (typeof clearKalmanCorridor === 'function') clearKalmanCorridor();
             clearHud();
             fetchPlanOverlayData(t).then(data => {
                 // Guard anti-race: hanya render bila ticker masih aktif
                 if (!data || planOverlayState.ticker !== t) return;
+                planOverlayState.lastData = data;
                 applyPlanOverlay(data);
             });
         }
@@ -293,3 +336,5 @@
         window.applyPlanOverlay = applyPlanOverlay;
         window.initPlanOverlay = initPlanOverlay;
         window.clearPlanOverlay = clearPlanOverlay;
+        window.setPlanOverlayEnabled = setPlanOverlayEnabled;
+        window.isPlanOverlayEnabled = isPlanOverlayEnabled;

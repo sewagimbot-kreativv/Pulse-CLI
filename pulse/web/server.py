@@ -4,10 +4,13 @@ import json
 import socket
 import asyncio
 import threading
+import time
+import random
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import traceback
+from typing import Any
 
 # Add project root to path so we can import pulse modules
 project_root = Path(__file__).resolve().parent.parent.parent
@@ -17,13 +20,12 @@ if str(project_root) not in sys.path:
 from dotenv import load_dotenv
 load_dotenv(project_root / ".env", override=True)
 
-import yfinance as yf
-
 # Import di module level: mencegah _ModuleLock deadlock saat request berjalan
 # (lihat DECISIONS.md — masalah yang sama pernah tercatat 7x di log).
 from pulse.ai.response_guard import guard_command_response  # noqa: E402
 from pulse.cli.commands.registry import CommandRegistry  # noqa: E402
 from pulse.core.config import settings  # noqa: E402
+from pulse.core.analysis.mtf import resample_ohlcv, resample_weekly  # noqa: E402
 
 PORT = int(os.getenv("FIOS_PORT") or os.getenv("PULSE_WEB_PORT") or "8318")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -164,6 +166,200 @@ def get_registry():
     return shared("registry", lambda: CommandRegistry(get_web_app()))
 
 
+# ---------------------------------------------------------------------------
+# FIOS Chart History — resolver intraday: fallback + cache + single-flight.
+# ---------------------------------------------------------------------------
+
+_CHART_TF_ALIASES = {
+    "hour": "4h", "h4": "4h", "4hour": "4h",
+    "m1": "1m", "min1": "1m", "m5": "5m", "min5": "5m",
+    "m15": "15m", "min15": "15m", "60m": "1h", "hourly": "1h",
+    "day": "1d", "1day": "1d", "month": "1mo", "1month": "1mo",
+    "1w": "1wk", "w1": "1wk", "1wk": "1wk", "1week": "1wk",
+    "week": "1wk", "weekly": "1wk", "mingguan": "1wk",
+}
+
+# Sumber dicoba berurutan. `bucket` = jumlah bar mentah per 1 bar TF diminta.
+# `degraded=True` hanya untuk sumber yang LEBIH KASAR dari TF diminta (dilabel UI).
+_CHART_TF_SOURCES: dict[str, tuple[dict, ...]] = {
+    "1m": (
+        {"interval": "1m", "period": "5d", "bucket": 1},
+        {"interval": "5m", "period": "60d", "bucket": 1, "degraded": True},
+    ),
+    "5m": (
+        {"interval": "5m", "period": "60d", "bucket": 1},
+        {"interval": "1m", "period": "5d", "bucket": 5},
+        {"interval": "15m", "period": "60d", "bucket": 1, "degraded": True},
+    ),
+    "15m": (
+        {"interval": "15m", "period": "60d", "bucket": 1},
+        {"interval": "5m", "period": "60d", "bucket": 3},
+        {"interval": "30m", "period": "60d", "bucket": 1, "degraded": True},
+    ),
+    "1h": (
+        {"interval": "15m", "period": "60d", "bucket": 4},
+        {"interval": "30m", "period": "60d", "bucket": 2},
+        {"interval": "1h", "period": "60d", "bucket": 1},
+        {"interval": "1d", "period": "60d", "bucket": 1, "degraded": True},
+    ),
+    "4h": (
+        {"interval": "15m", "period": "60d", "bucket": 16},
+        {"interval": "30m", "period": "60d", "bucket": 8},
+        {"interval": "1h", "period": "60d", "bucket": 4},
+        {"interval": "1d", "period": "60d", "bucket": 1, "degraded": True},
+    ),
+    "1wk": (
+        {"interval": "1wk", "period": "1y", "bucket": 1},
+        # IDX libur membuat jumlah bar per pekan < 5: agregasi kalender,
+        # bukan bucket tetap. Dipakai hanya bila interval 1wk kosong.
+        {"interval": "1d", "period": "1y", "bucket": "week", "degraded": True},
+    ),
+    "1d": ({"interval": "1d", "period": "5d", "bucket": 1},),
+    "1mo": ({"interval": "1d", "period": "1mo", "bucket": 1},),
+    "3mo": ({"interval": "1d", "period": "3mo", "bucket": 1},),
+    "6mo": ({"interval": "1d", "period": "6mo", "bucket": 1},),
+    "1y": ({"interval": "1d", "period": "1y", "bucket": 1},),
+}
+
+_CHART_INTRADAY = frozenset({"1m", "5m", "15m", "1h", "4h"})
+# Interval mentah yang masih intraday. Dipakai untuk TTL cache sumber:
+# 15m mentah dipakai ulang oleh TF 15m dan 4h tanpa fetch Yahoo ganda.
+_CHART_RAW_INTRADAY = frozenset({"1m", "5m", "15m", "30m", "1h"})
+_HISTORY_FRESH_TTL = int(os.getenv("FIOS_HISTORY_TTL", "90"))
+_HISTORY_DAILY_TTL = int(os.getenv("FIOS_HISTORY_TTL_DAILY", "1800"))
+_HISTORY_STALE_TTL = int(os.getenv("FIOS_HISTORY_STALE_TTL", str(86400 * 7)))
+_history_locks: dict[str, threading.Lock] = {}
+_history_locks_guard = threading.Lock()
+
+
+def get_history_cache():
+    """DataCache/diskcache sudah dipakai Stockbit — pakai instance bersama."""
+    from pulse.core.data.cache import DataCache
+    return shared("chart_history_cache", DataCache)
+
+
+def get_history_fetcher():
+    from pulse.core.data.yfinance import YFinanceFetcher
+    return shared("chart_history_fetcher", YFinanceFetcher)
+
+
+def normalize_chart_tf(period: str) -> str:
+    p = (period or "").strip().lower()
+    p = _CHART_TF_ALIASES.get(p, p)
+    return p if p in _CHART_TF_SOURCES else "3mo"
+
+
+def _history_lock(key: str) -> threading.Lock:
+    with _history_locks_guard:
+        return _history_locks.setdefault(key, threading.Lock())
+
+
+def _history_cache_key(ticker: str, tf: str) -> str:
+    return f"chart-history:{ticker.upper()}:{tf}"
+
+
+def _history_source_key(ticker: str, interval: str, period: str) -> str:
+    return f"chart-source:{ticker.upper()}:{interval}:{period}"
+
+
+def _fetch_source_frame(
+    fetcher: Any,
+    ticker: str,
+    interval: str,
+    period: str,
+    index: int,
+    allow_source_cache: bool,
+) -> object | None:
+    """Ambil frame mentah sekali per (ticker, interval, period).
+
+    Cache sumber dipakai hanya saat payload belum ada / masih segar. Bila
+    payload sudah stale, caller mematikan cache ini supaya stale-if-error
+    tetap menguji upstream alih-alih membaca frame lama.
+    """
+    cache = get_history_cache()
+    key = _history_source_key(ticker, interval, period)
+    ttl = _HISTORY_FRESH_TTL if interval in _CHART_RAW_INTRADAY else _HISTORY_DAILY_TTL
+
+    if allow_source_cache:
+        entry = cache.get(key)
+        if (
+            isinstance(entry, dict)
+            and entry.get("frame") is not None
+            and time.time() - float(entry.get("ts", 0)) <= ttl
+        ):
+            return entry["frame"]
+
+    raw = fetcher.get_ohlcv_with_retry(
+        ticker,
+        period=period,
+        interval=interval,
+        retries=2 if index == 0 else 1,
+        backoff=0.35 + random.uniform(0.0, 0.15) if index == 0 else 0.0,
+    )
+    if raw is None:
+        return None  # kegagalan tidak di-cache
+    if allow_source_cache:
+        cache.set(key, {"ts": time.time(), "frame": raw}, ttl=ttl)
+    return raw
+
+
+def _resolve_chart_history(
+    ticker: str, tf: str, allow_source_cache: bool = True
+) -> tuple[object | None, dict]:
+    """Coba sumber berurutan; kembalikan (DataFrame, metadata)."""
+    fetcher = get_history_fetcher()
+    reasons: list[str] = []
+    for index, source in enumerate(_CHART_TF_SOURCES[tf]):
+        interval = str(source["interval"])
+        period = str(source["period"])
+        raw = _fetch_source_frame(
+            fetcher, ticker, interval, period, index, allow_source_cache
+        )
+        if raw is None:
+            reasons.append(f"{interval}: kosong/dibatasi")
+            continue
+        bucket = source.get("bucket", 1)
+        if bucket == "week":
+            frame = resample_weekly(raw)
+        else:
+            frame = resample_ohlcv(raw, bars_per_bucket=int(bucket))
+        if frame is None or getattr(frame, "empty", True):
+            reasons.append(f"{interval}: agregasi kosong")
+            continue
+        return frame, {
+            "source_interval": interval,
+            "degraded": bool(source.get("degraded", False)),
+            "reasons": reasons,
+        }
+    return None, {"reasons": reasons}
+
+
+def _history_payload_frame(frame, ticker: str, tf: str, meta: dict) -> dict:
+    """Konversi DataFrame OHLCV -> kontrak JSON LightweightCharts."""
+    intraday = tf in _CHART_INTRADAY
+    data_list = []
+    for date, row in frame.iterrows():
+        data_list.append({
+            "time": int(date.timestamp()) if intraday else date.strftime("%Y-%m-%d"),
+            "open": float(row.get("open", row.get("Open", 0.0))),
+            "high": float(row.get("high", row.get("High", 0.0))),
+            "low": float(row.get("low", row.get("Low", 0.0))),
+            "close": float(row.get("close", row.get("Close", 0.0))),
+            "volume": int(row.get("volume", row.get("Volume", 0))),
+        })
+    return {
+        "ticker": ticker.upper(),
+        "formatted_ticker": ticker.upper(),
+        "period": tf,
+        "timeframe": tf,
+        "source_interval": meta.get("source_interval"),
+        "degraded": bool(meta.get("degraded", False)),
+        "stale": False,
+        "cached": False,
+        "data": data_list,
+    }
+
+
 class ChartServerHandler(SimpleHTTPRequestHandler):
     """HTTP request handler for the interactive charts local server."""
 
@@ -251,79 +447,105 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             self.send_error(404, "Not Found")
 
     def _handle_api_history(self, parsed_url) -> None:
-        """Fetch stock history from yfinance and return it as JSON."""
+        """Sajikan OHLCV chart dengan fallback, cache & stale-if-error.
+
+        Tidak pernah mengembalikan 404 hanya karena Yahoo mengembalikan frame
+        kosong: semua sumber intraday dicoba dulu, lalu cache lama dipakai
+        dengan label ``stale``. 503 dipakai bila memang tidak ada data sama
+        sekali, supaya frontend bisa membedakan "throttle" vs "ticker salah".
+        """
         query_params = urllib.parse.parse_qs(parsed_url.query)
         ticker = query_params.get("ticker", [""])[0].strip()
-        period = query_params.get("period", ["3mo"])[0].strip()
+        requested_period = query_params.get("period", ["3mo"])[0].strip()
+        force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
 
         if not ticker:
             self._send_json({"error": "Ticker query parameter is required"}, 400)
             return
 
-        # Format ticker with IDX suffix if it's not an index
-        ticker_formatted = ticker.upper()
-        
-        # Check indices mapping
         index_mapping = {
-            "IHSG": "^JKSE",
-            "LQ45": "^JKLQ45",
-            "IDX30": "^JKIDX30",
-            "JII": "^JKII"
+            "IHSG": "^JKSE", "LQ45": "^JKLQ45",
+            "IDX30": "^JKIDX30", "JII": "^JKII",
         }
-        
+        ticker_formatted = ticker.upper()
         if ticker_formatted in index_mapping:
             ticker_formatted = index_mapping[ticker_formatted]
         elif not ticker_formatted.endswith(".JK") and not ticker_formatted.startswith("^"):
             ticker_formatted = f"{ticker_formatted}.JK"
 
-        try:
-            interval = "1d"
-            actual_period = period
+        tf = normalize_chart_tf(requested_period)
+        key = _history_cache_key(ticker_formatted, tf)
+        cache = get_history_cache()
+        ttl = _HISTORY_DAILY_TTL if tf not in _CHART_INTRADAY else _HISTORY_FRESH_TTL
 
-            p_lower = period.lower()
-            if p_lower in ["1d", "day"]:
-                actual_period = "5d"
-                interval = "1d"
-            elif p_lower in ["4h", "hour"]:
-                actual_period = "1mo"
-                interval = "1h"
+        # Cache sumber boleh dipakai hanya saat payload belum ada / masih segar.
+        # Payload stale berarti refresh wajib menyentuh upstream; memakai frame
+        # lama akan menyembunyikan throttling Yahoo (stale-if-error jadi palsu).
+        payload_entry = cache.get(key)
+        payload_stale = isinstance(payload_entry, dict) and (
+            time.time() - float(payload_entry.get("ts", 0)) > ttl
+        )
+        allow_source_cache = (not force_refresh) and not payload_stale
 
-            print(f"[ChartServer] Fetching historical data for: {ticker_formatted} (period: {actual_period}, interval: {interval})")
-            stock = yf.Ticker(ticker_formatted)
-            hist = stock.history(period=actual_period, interval=interval)
+        def fresh_entry():
+            entry = cache.get(key)
+            if isinstance(entry, dict) and time.time() - float(entry.get("ts", 0)) <= ttl:
+                payload = dict(entry["payload"])
+                payload["cached"] = True
+                return payload
+            return None
 
-            if hist.empty:
-                self._send_json({"error": f"No historical data found for {ticker_formatted}"}, 404)
+        hit = None if force_refresh else fresh_entry()
+        if hit is not None:
+            self._send_json(hit)
+            return
+
+        # Single-flight: request sama per (ticker, tf) tidak membanjiri Yahoo.
+        with _history_lock(key):
+            hit = None if force_refresh else fresh_entry()
+            if hit is not None:
+                self._send_json(hit)
                 return
 
-            # Convert history to lightweight-charts format
-            data_list = []
-            for date, row in hist.iterrows():
-                if interval in ["1h", "60m", "15m"]:
-                    time_val = int(date.timestamp())
-                else:
-                    time_val = date.strftime("%Y-%m-%d")
+            print(f"[ChartServer] Chart history {ticker_formatted} TF={tf}")
+            meta: dict = {"reasons": []}
+            frame = None
+            try:
+                frame, meta = _resolve_chart_history(
+                    ticker_formatted, tf, allow_source_cache
+                )
+            except Exception as e:  # pragma: no cover - jaringan
+                traceback.print_exc()
+                meta = {"reasons": [f"internal: {e}"]}
 
-                data_list.append({
-                    "time": time_val,
-                    "open": float(row.get("Open", 0.0)),
-                    "high": float(row.get("High", 0.0)),
-                    "low": float(row.get("Low", 0.0)),
-                    "close": float(row.get("Close", 0.0)),
-                    "volume": int(row.get("Volume", 0)),
+            if frame is not None:
+                payload = _history_payload_frame(frame, ticker_formatted, tf, meta)
+                cache.set(key, {"ts": time.time(), "payload": payload}, ttl=_HISTORY_STALE_TTL)
+                self._send_json(payload)
+                return
+
+            # Semua sumber gagal -> sajikan cache lama dengan label jujur.
+            entry = cache.get(key)
+            if isinstance(entry, dict) and time.time() - float(entry.get("ts", 0)) <= _HISTORY_STALE_TTL:
+                payload = dict(entry["payload"])
+                payload.update({
+                    "cached": True,
+                    "stale": True,
+                    "degraded": True,
+                    "reason": "; ".join(meta.get("reasons", [])) or "upstream unavailable",
                 })
+                self._send_json(payload)
+                return
 
-            response_data = {
+            self._send_json({
+                "error": f"Data historis {ticker_formatted} tidak tersedia sementara "
+                         "(Yahoo membatasi request / tidak ada bar). Coba lagi sebentar.",
+                "reason_code": "upstream_unavailable",
                 "ticker": ticker.upper(),
                 "formatted_ticker": ticker_formatted,
-                "period": period,
-                "data": data_list
-            }
-            self._send_json(response_data)
-
-        except Exception as e:
-            traceback.print_exc()
-            self._send_json({"error": f"Internal Server Error: {str(e)}"}, 500)
+                "timeframe": tf,
+                "reason": "; ".join(meta.get("reasons", [])),
+            }, 503)
 
     def _handle_api_broker_summary(self, parsed_url) -> None:
         """Fetch or calculate broker flow and bandarmology summary for a given ticker."""
@@ -581,12 +803,16 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         query_params = urllib.parse.parse_qs(parsed_url.query)
         ticker = query_params.get("ticker", ["IHSG"])[0].upper()
         period = query_params.get("period", ["3mo"])[0].lower()
+        style = query_params.get("style", ["swing"])[0].lower()
+        if style not in {"intraday", "btst", "scalp", "swing", "position"}:
+            style = "swing"
         force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
 
         cached = ChartServerHandler._orchestrated_cache.get(ticker)
         if not force_refresh and cached and (time.time() - cached[0] < ORCH_TTL):
             payload = dict(cached[1])
-            if payload.pop("_period", period) == period:
+            if (payload.pop("_period", period) == period
+                    and payload.pop("_style", style) == style):
                 payload["cached"] = True
                 payload["cache_age_s"] = round(time.time() - cached[0], 1)
                 gate = payload.get("decision_gate")
@@ -597,13 +823,14 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
         try:
             payload = run_async(
-                get_orchestrator().get_orchestrated_ticker_state(ticker, period)
+                get_orchestrator().get_orchestrated_ticker_state(ticker, period, style=style)
             )
             
             # Store in global orchestrator cache for single source of truth consistency
             if payload.get("success"):
                 import time
                 payload["_period"] = period
+                payload["_style"] = style
                 ChartServerHandler._orchestrated_cache[ticker] = (time.time(), payload)
                 
             self._send_json(payload)

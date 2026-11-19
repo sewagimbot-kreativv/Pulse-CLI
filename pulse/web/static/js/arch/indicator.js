@@ -30,17 +30,24 @@
     function applyLevels(on) {
         levelsOn = !!on;
         var chip = byId('arch-chip-levels');
-        if (chip) chip.classList.toggle('is-on', levelsOn);
+        if (chip) {
+            chip.classList.toggle('is-on', levelsOn);
+            chip.setAttribute('aria-pressed', levelsOn ? 'true' : 'false');
+        }
+
+        // Satu kontrak state untuk semua konsumen overlay (orchestrator, chart,
+        // chart-mode). Chip ini tidak menggambar garis sendiri.
+        if (typeof window.setPlanOverlayEnabled === 'function') {
+            window.setPlanOverlayEnabled(levelsOn);
+        }
 
         if (levelsOn) {
-            var ticker = (window.activeSingleTicker || byId('arch-q-ticker') && byId('arch-q-ticker').textContent || 'IHSG');
+            var ticker = (window.activeSingleTicker || (byId('arch-q-ticker') && byId('arch-q-ticker').textContent) || 'IHSG');
             if (typeof window.getOrchestratorData === 'function' && typeof window.applyPlanOverlay === 'function') {
                 window.getOrchestratorData(ticker).then(function (d) {
                     if (d && d.success) window.applyPlanOverlay(d);
                 }).catch(function () { /* biarkan HUD produksi menampilkan status kosong */ });
             }
-        } else if (typeof window.clearPlanOverlay === 'function') {
-            window.clearPlanOverlay();
         }
     }
 
@@ -48,15 +55,24 @@
 
     // Dipanggil setelah ticker berganti supaya garis level tidak tertinggal.
     function refresh() {
-        if (!levelsOn) {
-            var chip = byId('arch-chip-levels');
-            if (chip) chip.classList.remove('is-on');
-            return;
+        if (typeof window.isPlanOverlayEnabled === 'function') {
+            levelsOn = !!window.isPlanOverlayEnabled();
         }
-        applyLevels(true);
+        var chip = byId('arch-chip-levels');
+        if (chip) {
+            chip.classList.toggle('is-on', levelsOn);
+            chip.setAttribute('aria-pressed', levelsOn ? 'true' : 'false');
+        }
+        if (levelsOn) applyLevels(true);
     }
 
-    function init() { buildLevelsChip(); }
+    function init() {
+        buildLevelsChip();
+        if (typeof window.isPlanOverlayEnabled === 'function') {
+            levelsOn = !!window.isPlanOverlayEnabled();
+            if (levelsOn) applyLevels(true);
+        }
+    }
 
     window.PulseArchIndicator = { init: init, refresh: refresh, setLevels: applyLevels, isLevelsOn: function () { return levelsOn; } };
 })();

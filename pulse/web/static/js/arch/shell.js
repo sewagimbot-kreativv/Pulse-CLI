@@ -89,8 +89,9 @@
             '</section>' +
             '<section class="arch-view" id="arch-view-multitf">' +
             '<div class="arch-sc-head">' +
-            '<div><div class="arch-sc-title">KONTEKS STRUKTUR PER HORIZON</div>' +
-            '<div class="arch-sc-sub">Harga &amp; rentang per horizon. Indikator teknikal tetap di tab Terminal agar tidak dihitung dua kali.</div></div>' +
+            '<div><div class="arch-sc-title">KONTEKS STRUKTUR PER TIMEFRAME</div>' +
+            '<div class="arch-sc-sub">5m &rarr; 15m &rarr; 4H &rarr; 1W (candle mingguan, bukan lookback 7 hari). ' +
+            'Harga &amp; rentang per TF. Indikator teknikal tetap di tab Terminal agar tidak dihitung dua kali.</div></div>' +
             '</div>' +
             '<div id="arch-mtf"></div>' +
             '</section>' +

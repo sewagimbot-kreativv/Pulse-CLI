@@ -79,3 +79,15 @@
     width: 5px;
     height: 5px;
 }
+
+/* Sel ke-8 mengikuti ukuran compact yang sama dengan 7 chip produksi. */
+.arch-ind .arch-chip-levels {
+    gap: 4px;
+    padding: 4px;
+    font-size: 9px;
+}
+
+.arch-ind .arch-chip-levels .color-dot {
+    width: 5px;
+    height: 5px;
+}

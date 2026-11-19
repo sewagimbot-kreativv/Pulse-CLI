@@ -20,6 +20,7 @@ from pulse.ai.client import AIClient
 from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
 from pulse.core.analysis.dow.screener import DowPhaseScreener
 from pulse.core.analysis.kalman import calculate_kalman_atr_corridor
+from pulse.core.analysis.mtf import build_mtf_context, resample_4h
 from pulse.core.analysis.smc import build_smc_execution_context
 from pulse.core.analysis.technical import TechnicalAnalyzer
 from pulse.core.data.yfinance import YFinanceFetcher
@@ -29,9 +30,13 @@ from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
 
-def apply_kalman_veto_release(master_phase: str, master_action: str, kalman_release: bool) -> tuple[str, str]:
+def apply_kalman_veto_release(
+    master_phase: str, master_action: str, kalman_release: bool,
+    mtf_hard_veto: bool = False,
+) -> tuple[str, str]:
     # Harga di atas Kalman (dan bukan heavy dump) mencabut veto absolut fase lama.
-    if not kalman_release:
+    # Veto pada TF operasional TIDAK boleh dicabut reclaim TF harian.
+    if not kalman_release or mtf_hard_veto:
         return master_phase, master_action
     if any(word in master_action.upper() for word in ("AVOID", "EXIT", "CASH")):
         return "ACCUMULATION (KALMAN RECLAIM)", "ACCUMULATE (KALMAN RECLAIM)"
@@ -54,7 +59,8 @@ class PulseCoreOrchestrator:
         self.ai_client = AIClient()
 
     async def get_orchestrated_ticker_state(
-        self, ticker: str, period: str = "6mo", df: Any = None
+        self, ticker: str, period: str = "6mo", df: Any = None,
+        df_15m: Any = None, style: str = "swing",
     ) -> dict[str, Any]:
         """
         Orkestrasi terpadu saham, teknikal, Kalman-ATR corridor, dow phase, bandarmology 10D,
@@ -73,6 +79,16 @@ class PulseCoreOrchestrator:
         if df is None or df.empty:
             return {"success": False, "error": f"Data historis untuk {ticker} tidak tersedia"}
 
+        # Data 15m diambil tepat 1x (bila caller tidak menyediakan) dan dipakai
+        # bersama oleh resolver MTF, gate SMC, jurnal, dan overlay plan.
+        if df_15m is None:
+            try:
+                fetch_intraday = getattr(self.fetcher, "get_intraday_df", None)
+                if fetch_intraday:
+                    df_15m = await asyncio.to_thread(fetch_intraday, ticker, "60d", "15m")
+            except Exception as e:
+                log.debug(f"Intraday 15m tidak tersedia untuk {ticker}: {e}")
+
         curr_price = float(stock.current_price or 0.0)
 
         # =========================================================================
@@ -85,10 +101,31 @@ class PulseCoreOrchestrator:
         # SMC/price-action context dihitung TEPAT 1x dari DataFrame yang sama,
         # lalu dikonsumsi TradingPlanGenerator + UI (Calculate Once).
         try:
-            smc_context = build_smc_execution_context(df, curr_price)
+            # SMC juga dinilai pada TF operasional (bukan selalu harian).
+            style_key = str(style or "swing").lower()
+            if style_key in ("intraday", "btst", "scalp") and df_15m is not None:
+                smc_df = df_15m
+            elif style_key == "swing" and df_15m is not None:
+                smc_df = resample_4h(df_15m) or df
+            else:
+                smc_df = df
+            smc_context = build_smc_execution_context(smc_df, curr_price)
         except Exception as e:
             log.warning(f"SMC execution context error in orchestrator: {e}")
             smc_context = {"available": False, "valid": False, "reason": str(e)}
+
+        # Resolver MTF dihitung TEPAT 1x dari DataFrame yang sama; konsumen
+        # (trading plan, decision gate, funnel, UI) hanya membaca kontrak ini.
+        try:
+            mtf_context = build_mtf_context(df, df_15m, style=style)
+        except Exception as e:
+            log.warning(f"MTF context error in orchestrator: {e}")
+            mtf_context = {
+                "available": False, "style": style, "states": {},
+                "decision": {"tf_operational": "4h", "trend": "UNKNOWN",
+                             "hard_veto": False, "context_penalty": 0,
+                             "available": False, "reason": str(e)},
+            }
 
         # =========================================================================
         # 3. CONSUME & EXTRACT: Bandarmology 10D & Whale Order Flow
@@ -124,6 +161,7 @@ class PulseCoreOrchestrator:
                 bandar_avg_cost=bandar_avg,
                 kalman_atr=kalman_atr,
                 smc_context=smc_context,
+                mtf_context=mtf_context,
             )
         except Exception as e:
             log.warning(f"Trading plan error in orchestrator: {e}")
@@ -196,8 +234,10 @@ class PulseCoreOrchestrator:
 
         # Kalman reclaim: harga di atas fair value mencabut veto struktural lama.
         kalman_release = bool(getattr(technical, "kalman_release", False)) if technical else False
+        mtf_decision = mtf_context.get("decision") or {}
+        mtf_hard_veto = bool(mtf_decision.get("hard_veto"))
         master_phase, master_action = apply_kalman_veto_release(
-            master_phase, master_action, kalman_release
+            master_phase, master_action, kalman_release, mtf_hard_veto
         )
 
         # Unified Confidence Calculation (0 - 100%)
@@ -315,6 +355,12 @@ class PulseCoreOrchestrator:
                 "trade_quality": plan.trade_quality.value.upper() if hasattr(plan.trade_quality, "value") else str(plan.trade_quality).upper(),
                 "confidence": unified_confidence,
                 "entry_price": plan.entry_price,
+                "entry_type": getattr(plan, "entry_type", "market"),
+                "entry_zone_low": getattr(plan, "entry_zone_low", None),
+                "entry_zone_high": getattr(plan, "entry_zone_high", None),
+                "stop_loss_method": getattr(plan, "stop_loss_method", None),
+                "pullback_status": getattr(plan, "pullback_status", None),
+                "pullback_condition": getattr(plan, "pullback_condition", None),
                 "tp1": plan.tp1,
                 "tp1_pct": plan.tp1_percent,
                 "tp2": plan.tp2,
@@ -379,6 +425,8 @@ class PulseCoreOrchestrator:
                 "risks": bm_res.risks,
             }
 
+        # Kontrak MTF dikirim apa adanya: UI/overlay tidak menghitung ulang.
+        result["mtf"] = mtf_context
         result["decision_gate"] = build_decision_gate(result)
 
         return result
@@ -447,14 +495,17 @@ class PulseCoreOrchestrator:
             return f"Akumulasi senyap terdeteksi di area dasar ekuilibrium modal bandar Rp {round(bandar_avg):,}. Downside relatif terbatas; akumulasi bertahap di rentang buy area."
 
     async def get_orchestrated_summary(
-        self, ticker: str, period: str = "6mo", df: Any = None
+        self, ticker: str, period: str = "6mo", df: Any = None,
+        df_15m: Any = None, style: str | None = None,
     ) -> dict[str, Any]:
         """
         Ringkasan analitik padat dari payload orkestrasi penuh, dipakai oleh jalur
         screening massal (Screener Funnel) agar tidak menghitung ulang indikator.
         Hanya mengonsumsi hasil orchestrate, tanpa fetch maupun hitung tambahan.
         """
-        state = await self.get_orchestrated_ticker_state(ticker, period=period, df=df)
+        state = await self.get_orchestrated_ticker_state(
+            ticker, period=period, df=df, df_15m=df_15m, style=style or "swing"
+        )
         if not state.get("success"):
             return {"ticker": ticker.upper().strip(), "success": False, "error": state.get("error")}
 
@@ -500,6 +551,13 @@ class PulseCoreOrchestrator:
         if is_extended_peak:
             veto = True
 
+        # Veto diambil pada TF operasional. Daily bearish + 15m/4H bullish
+        # TIDAK lagi menggugurkan kandidat (sesuai desain MTF Kalman).
+        mtf_dec = (state.get("mtf") or {}).get("decision") or {}
+        mtf_hard_veto = bool(mtf_dec.get("hard_veto"))
+        if mtf_hard_veto:
+            veto = True
+
         return {
             "ticker": ticker.upper().strip(),
             "success": True,
@@ -522,8 +580,13 @@ class PulseCoreOrchestrator:
             "is_extended_peak": is_extended_peak,
             "vwap": plan.get("vwap"),
             "volume_ratio": plan.get("volume_ratio"),
+            "mtf_tf_operational": mtf_dec.get("tf_operational"),
+            "mtf_trend": mtf_dec.get("trend"),
+            "mtf_context_penalty": mtf_dec.get("context_penalty", 0),
             "veto": veto,
             "veto_reason": (
+                f"Tren {mtf_dec.get('tf_operational')} bearish pada garis Kalman"
+                if mtf_hard_veto else
                 "Sudah di puncak + rejection (RSI overbought + distribusi/dump)"
                 if is_extended_peak
                 else (f"Fase {phase} / kualitas {quality}" if "MARKDOWN" in phase or "DISTRIBUTION" in phase

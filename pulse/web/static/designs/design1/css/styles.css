@@ -791,6 +791,25 @@
             display: none;
         }
 
+        /* Notifikasi non-blocking: candle terakhir tetap tampil saat data stale/fallback. */
+        .chart-notice {
+            display: none;
+            position: absolute;
+            top: 64px;
+            right: 16px;
+            z-index: 12;
+            max-width: min(460px, calc(100% - 32px));
+            padding: 8px 12px;
+            border: 1px solid rgba(227, 179, 65, 0.35);
+            border-radius: 8px;
+            background: rgba(227, 179, 65, 0.10);
+            color: #e3b341;
+            font-size: 0.82rem;
+            font-weight: 600;
+            line-height: 1.4;
+            pointer-events: none;
+        }
+
         .spinner {
             width: 48px;
             height: 48px;
