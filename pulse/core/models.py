@@ -270,6 +270,10 @@ class TechnicalIndicators(BaseModel):
     kalman_upper_band: float | None = None
     kalman_in_corridor: bool | None = None
     kalman_sl: float | None = None  # Level SL dinamis berbasis batas Kalman State
+    kalman_stretch_pct: float | None = None
+    kalman_structure_ok: bool | None = None
+    structure_guardrail: str | None = None
+    kalman_release: bool | None = None         # harga di atas Kalman -> veto dilepas
 
     # Fibonacci Retracement & Extension
     fib_382: float | None = None
@@ -302,6 +306,11 @@ class TechnicalIndicators(BaseModel):
             "Confluence Veto": self.confluence_veto,
             "Negative Factors": self.negative_factors,
             "OBV Trend": self.obv_trend,
+            "Kalman Fair Value": self.kalman_estimate,
+            "Kalman Stretch %": self.kalman_stretch_pct,
+            "Struktur Kalman OK": self.kalman_structure_ok,
+            "Guardrail Struktur": self.structure_guardrail,
+            "Veto dilepas (Kalman)": self.kalman_release,
         }
 
 
@@ -485,7 +494,10 @@ class TradingPlan(BaseModel):
     # Stop Loss & Trailing Stop Levels
     stop_loss: float
     stop_loss_percent: float            # % loss from entry (negative)
-    stop_loss_method: str = "hybrid"    # "atr" | "support" | "percentage" | "kalman" | "higher_low" | "hybrid"
+    stop_loss_method: str = "hybrid"    # "atr" | "support" | "percentage" | "kalman" | "higher_low" | "smc_ob_fvg"
+    plan_basis: str = "technical"       # "technical" | "smc_ob_fvg"
+    net_rr: float | None = None         # R:R bersih setelah fee round-trip IDX
+    smc_context: dict[str, Any] | None = None
     trailing_stop_scalp: float | None = None  # Level Trailing Stop Scalping (Previous Higher Low / Kalman Micro)
     trailing_stop_swing: float | None = None  # Level Trailing Stop Swing (Kalman Lower Band / Support 1)
     prev_higher_low: float | None = None      # Nilai Higher Low sebelumnya

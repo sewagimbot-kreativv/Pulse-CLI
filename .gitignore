@@ -185,3 +185,20 @@ playwright/.cache/
 .pytest_cache/
 test-results/
 playwright-report/
+
+# Local secrets backups / credential snapshots
+.env.bak*
+*.bak_*
+
+# Local binaries & built app bundles (dibangun ulang via scripts/)
+cliproxyapi
+FIOS.app/
+
+# Archived UI snapshots & runtime artifacts
+pulse/web/static_backup_*/
+data/signals/
+
+# Scratch visual mockups
+scratch/*.jpg
+scratch/mockup_*.html
+

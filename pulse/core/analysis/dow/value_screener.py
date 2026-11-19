@@ -25,6 +25,7 @@ import httpx
 
 from pulse.core.data.stockbit import StockbitClient
 from pulse.core.analysis.bandarmology import BandarmologyEngine
+from pulse.core.analysis.kalman import evaluate_kalman_structure
 from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -284,17 +285,44 @@ def classify_flow_status(
     Returns:
         (category_key, category_label, cmf_label, flow_insight, action_signal)
     """
-    # Unified Guardrail: Golden Cross Menengah (EMA21 > SMA50) & Bertumpu di atas Lantai SMA50
-    # Mengeliminasi deadcross & breakdown struktural tanpa membuang saham < SMA200 di market bearish
-    is_deadcross = (ema21 is not None and sma50 is not None and ema21 <= sma50)
-    is_breakdown_ma50 = (sma50 is not None and price < sma50 * 0.985)
-    if is_deadcross or is_breakdown_ma50:
-        reason = "Garis MA21 <= MA50 (Struktur Deadcross)" if is_deadcross else f"Harga breakdown di bawah lantai MA50 (Rp {int(sma50):,})"
+    # Guardrail struktur: POSISI HARGA TERHADAP GARIS KALMAN.
+    # Menggantikan deadcross EMA21 <= SMA50 yang lagging: breakout hari
+    # pertama dari downtrend tidak lagi selalu tertolak. Harga DI ATAS
+    # fair value Kalman -> reversal boleh dinilai; DI BAWAH -> ditolak.
+    # Tanpa Kalman -> fallback ke aturan MA lama (graceful degradation).
+    k_struct = evaluate_kalman_structure(price, kalman_info)
+    if k_struct["available"]:
+        structure_broken = not bool(k_struct["price_above"])
+        guardrail = "KALMAN"
+    else:
+        is_deadcross = (ema21 is not None and sma50 is not None and ema21 <= sma50)
+        is_breakdown_ma50 = (sma50 is not None and price < sma50 * 0.985)
+        structure_broken = is_deadcross or is_breakdown_ma50
+        guardrail = "MA_FALLBACK"
+
+    if structure_broken:
+        if guardrail == "KALMAN":
+            k_fv = k_struct.get("fair_value") or 0.0
+            k_st = k_struct.get("stretch_pct") or 0.0
+            reason = (
+                f"Harga (Rp {price:,.0f}) di bawah garis Kalman Fair Value "
+                f"(Rp {k_fv:,.0f}, stretch {k_st:+.1f}%)"
+            )
+            flow_label = "Downtrend (< Kalman)"
+        else:
+            is_deadcross = (ema21 is not None and sma50 is not None and ema21 <= sma50)
+            reason = (
+                "Garis MA21 <= MA50 (Deadcross) [Fallback: Kalman tidak tersedia]"
+                if is_deadcross else
+                f"Harga breakdown di bawah lantai MA50 (Rp {int(sma50):,}) "
+                "[Fallback: Kalman tidak tersedia]"
+            )
+            flow_label = "Downtrend (< MA)"
         return (
             "MARKDOWN",
             "🔴 DOWNTREND STRUKTURAL / MARKDOWN",
-            "Downtrend (< MA)",
-            f"{reason}. Struktur makro bearish.",
+            flow_label,
+            f"{reason}. Struktur ekuilibrium bearish.",
             "🛑 ZONA BAHAYA / DILARANG TANGKAP PISAU JATUH",
         )
 
@@ -1124,29 +1152,45 @@ class DowValueScreener:
             c["_flow_insight"] = flow_insight
             c["_action_signal"] = action_signal
 
-            # Unified Orchestrator Guardrail:
-            # 1. Wajib Golden Cross Menengah: EMA21 > SMA50 (struktur tren naik masih aktif, belum deadcross)
-            # 2. Harga wajib bertahan di atas lantai SMA50 (px >= sma50 * 0.985)
-            # Syarat mutlak px > sma200 dilepas agar saham rebound potensial di pasar bearish tidak terbuang.
+            # Guardrail struktur: posisi harga terhadap GARIS KALMAN
+            # (pengganti deadcross MA21 <= MA50 yang lagging).
+            # Harga di atas Kalman -> reversal boleh dinilai; di bawah ->
+            # masuk avoid list. Tanpa Kalman -> fallback aturan MA lama.
             ema21 = c.get("ema21") or c.get("ema20")
             sma50 = c.get("sma50")
             sma200 = c.get("sma200")
             prev_high = c.get("prev_high")
 
-            is_deadcross = (ema21 is not None and sma50 is not None and ema21 <= sma50)
-            is_breakdown_ma50 = (sma50 is not None and px < sma50 * 0.985)
-
-            if is_deadcross or is_breakdown_ma50:
+            k_struct = evaluate_kalman_structure(px, kalman_info)
+            if k_struct["available"]:
+                structure_broken = not bool(k_struct["price_above"])
+                k_fv = k_struct.get("fair_value") or 0.0
+                k_st = k_struct.get("stretch_pct") or 0.0
                 reject_reason = (
-                    "Struktural Deadcross (MA21 <= MA50)" if is_deadcross else
-                    f"Breakdown Lantai MA50 (Rp {int(sma50):,})"
+                    f"Harga (Rp {px:,.0f}) di bawah garis Kalman "
+                    f"(Rp {k_fv:,.0f}, stretch {k_st:+.1f}%)"
                 )
+            else:
+                is_deadcross = (ema21 is not None and sma50 is not None
+                                and ema21 <= sma50)
+                is_breakdown_ma50 = (sma50 is not None and px < sma50 * 0.985)
+                structure_broken = is_deadcross or is_breakdown_ma50
+                reject_reason = (
+                    "Struktural Deadcross (MA21 <= MA50) "
+                    "[Fallback: Kalman tidak tersedia]"
+                    if is_deadcross else
+                    f"Breakdown Lantai MA50 (Rp {int(sma50):,}) "
+                    "[Fallback: Kalman tidak tersedia]"
+                )
+
+            if structure_broken:
                 avoid_list.append({
                     "ticker": c["ticker"],
                     "price": px,
                     "change": chg,
                     "diff_vwap": diff_vwap,
-                    "reason": f"Ditolak: {reject_reason} (Bukan Pullback Sehat)",
+                    "reason": f"Ditolak: {reject_reason} "
+                                 f"(Struktur Ekuilibrium Bearish)",
                 })
                 continue
 

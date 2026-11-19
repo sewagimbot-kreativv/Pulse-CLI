@@ -2,33 +2,47 @@
 Pulse Core Global Orchestrator
 Market Intelligence Without The Noise
 
-Mengintegrasikan berbagai engine analitis (Technical, Bandarmology, Dow Phase, Trading Plan,
-serta Kalman-ATR Dynamic Corridor) ke dalam satu pipeline orkestrasi global yang cepat,
-bebas noise, hemat network I/O, dan terpadu.
+Mengintegrasikan seluruh engine analitis (Technical, Kalman-ATR, Dow Phase, Trading Plan,
+Bandarmology 10D, Whale Order Flow, dan CIO Executive Thesis) ke dalam satu pipeline
+orkestrasi global yang cepat, bebas noise, hemat network I/O, dan terpadu.
 
-DOKTRIN ARSITEKTUR: "Calculate Once, Consume Everywhere" (Single Source of Truth)
+DOKTRIN ARSITEKTUR: "Calculate Once, Consume Everywhere" (Single Source of Truth / OneData)
 - Fetch network (Stock info & Historical DataFrame) dieksekusi tepat 1x.
-- Indikator Teknikal & Kalman-ATR dihitung tepat 1x di level Orchestrator.
-- Objek hasil kalkulasi dibagikan ke seluruh modul downstream (DowPhaseScreener, TradingPlanGenerator).
+- Indikator Teknikal, Kalman-ATR, Bandarmology, dan Whale dihitung tepat 1x di level Orchestrator.
+- Hasil sintesis diekstrak menjadi Executive Verdict harmonis tanpa kontradiksi antarmuka.
 """
 
 import asyncio
+import json
 from typing import Any
 
-from pulse.core.data.yfinance import YFinanceFetcher
-from pulse.core.analysis.technical import TechnicalAnalyzer
+from pulse.ai.client import AIClient
+from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
 from pulse.core.analysis.dow.screener import DowPhaseScreener
-from pulse.core.trading_plan import TradingPlanGenerator
 from pulse.core.analysis.kalman import calculate_kalman_atr_corridor
+from pulse.core.analysis.smc import build_smc_execution_context
+from pulse.core.analysis.technical import TechnicalAnalyzer
+from pulse.core.data.yfinance import YFinanceFetcher
+from pulse.core.decision_gate import build_decision_gate
+from pulse.core.trading_plan import TradingPlanGenerator
 from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
+
+def apply_kalman_veto_release(master_phase: str, master_action: str, kalman_release: bool) -> tuple[str, str]:
+    # Harga di atas Kalman (dan bukan heavy dump) mencabut veto absolut fase lama.
+    if not kalman_release:
+        return master_phase, master_action
+    if any(word in master_action.upper() for word in ("AVOID", "EXIT", "CASH")):
+        return "ACCUMULATION (KALMAN RECLAIM)", "ACCUMULATE (KALMAN RECLAIM)"
+    return master_phase, master_action
+
 
 
 class PulseCoreOrchestrator:
     """
     Central Backend Orchestrator for unified market intelligence.
-    Menerapkan doktrin Single Source of Truth & Zero Redundant Compute.
+    Menerapkan doktrin Single Source of Truth & OneData Consume Everywhere.
     """
 
     def __init__(self):
@@ -36,13 +50,15 @@ class PulseCoreOrchestrator:
         self.tech_analyzer = TechnicalAnalyzer()
         self.dow_screener = DowPhaseScreener()
         self.plan_generator = TradingPlanGenerator()
+        self.bandar_engine = BandarmologyEngine()
+        self.ai_client = AIClient()
 
     async def get_orchestrated_ticker_state(
-        self, ticker: str, period: str = "6mo"
+        self, ticker: str, period: str = "6mo", df: Any = None
     ) -> dict[str, Any]:
         """
-        Orkestrasi terpadu saham, teknikal, Kalman-ATR corridor, dow phase, dan trading plan
-        dalam satu payload ramping tanpa noise (Calculate Once, Consume Everywhere).
+        Orkestrasi terpadu saham, teknikal, Kalman-ATR corridor, dow phase, bandarmology 10D,
+        whale order flow, dan trading plan dalam satu payload OneData Consume Everywhere.
         """
         ticker = ticker.upper().strip()
 
@@ -53,24 +69,39 @@ class PulseCoreOrchestrator:
         if not stock:
             return {"success": False, "error": f"Saham {ticker} tidak ditemukan"}
 
-        df = self.fetcher.get_history_df(ticker, period=period)
+        df = df if df is not None else self.fetcher.get_history_df(ticker, period=period)
         if df is None or df.empty:
             return {"success": False, "error": f"Data historis untuk {ticker} tidak tersedia"}
+
+        curr_price = float(stock.current_price or 0.0)
 
         # =========================================================================
         # 2. CALCULATE ONCE: Technical Indicators & Kalman-ATR Dynamic Corridor
         # =========================================================================
-        # Hitung Technical Indicators menggunakan DataFrame yang sudah diambil
         technical = await self.tech_analyzer.analyze(ticker, df=df)
-        atr_val = technical.atr_14 if technical else None
-
-        # Hitung Kalman-ATR Corridor & Early Warning Churning / Climax
+        atr_val = technical.atr_14 if technical else (curr_price * 0.02)
         kalman_atr = calculate_kalman_atr_corridor(df, atr_val=atr_val, multiplier=2.0)
 
+        # SMC/price-action context dihitung TEPAT 1x dari DataFrame yang sama,
+        # lalu dikonsumsi TradingPlanGenerator + UI (Calculate Once).
+        try:
+            smc_context = build_smc_execution_context(df, curr_price)
+        except Exception as e:
+            log.warning(f"SMC execution context error in orchestrator: {e}")
+            smc_context = {"available": False, "valid": False, "reason": str(e)}
+
         # =========================================================================
-        # 3. CONSUME EVERYWHERE: Downstream Dow Phase & Trading Plan
-        #    (Menggunakan data yang sudah di-fetch & dihitung tanpa duplikasi)
+        # 3. CONSUME & EXTRACT: Bandarmology 10D & Whale Order Flow
         # =========================================================================
+        bm_res = None
+        try:
+            bm_res = await self.bandar_engine.analyze(ticker, days=10)
+        except Exception as e:
+            log.warning(f"Bandarmology engine error for {ticker}: {e}")
+
+        # Ambil anchor modal bandar jika tersedia
+        bandar_avg = bm_res.bandar_avg if bm_res else None
+
         # Analisis Dow Phase dengan injeksi pre-calculated stock, tech, dan df
         dow_res = None
         try:
@@ -80,8 +111,8 @@ class PulseCoreOrchestrator:
         except Exception as e:
             log.warning(f"Dow phase error in orchestrator: {e}")
 
-        # Ambil anchor modal bandar jika tersedia dari dow_res
-        bandar_avg = dow_res.bandar_avg if dow_res else None
+        if not bandar_avg and dow_res:
+            bandar_avg = dow_res.bandar_avg
 
         # Analisis Trading Plan dengan injeksi pre-calculated objects & Kalman-ATR
         plan = None
@@ -92,28 +123,147 @@ class PulseCoreOrchestrator:
                 technical=technical,
                 bandar_avg_cost=bandar_avg,
                 kalman_atr=kalman_atr,
+                smc_context=smc_context,
             )
         except Exception as e:
             log.warning(f"Trading plan error in orchestrator: {e}")
 
         # =========================================================================
-        # 4. BUILD UNIFIED ZERO-NOISE PAYLOAD
+        # 4. MASTER VERDICT SYNTHESIS: Unified 5-Phase & Action Stance
+        # =========================================================================
+        whale_act = bm_res.whale if bm_res else None
+        whale_status_str = whale_act.status.value if (whale_act and hasattr(whale_act.status, "value")) else (whale_act.status if whale_act else "Netral")
+
+        dow_p = (dow_res.phase.value if hasattr(dow_res.phase, "value") else str(dow_res.phase)).upper() if dow_res else "NEUTRAL"
+        bm_phase_str = bm_res.accumulation_phase.value if bm_res else "Neutral"
+
+        # Calculate Dynamic Smart Money Flow Index (0 - 100)
+        flow_index = 50
+        if bm_res and bm_res.cumulative_flow:
+            cf_fn = bm_res.cumulative_flow.total_foreign_net
+            cf_sm = bm_res.cumulative_flow.total_smart_money_net
+            if cf_sm > 15_000_000_000:
+                flow_index += 20
+            elif cf_sm > 3_000_000_000:
+                flow_index += 10
+            elif cf_sm < -15_000_000_000:
+                flow_index -= 20
+            elif cf_sm < -3_000_000_000:
+                flow_index -= 10
+
+            if cf_fn > 15_000_000_000:
+                flow_index += 15
+            elif cf_fn < -15_000_000_000:
+                flow_index -= 15
+
+        if technical and technical.cmf_20 is not None:
+            flow_index += int(technical.cmf_20 * 25)
+
+        flow_index = max(5, min(95, flow_index))
+
+        # Master 5-Phase & Action Resolution
+        master_phase = "ACCUMULATION"
+        master_action = "ACCUMULATE"
+
+        if dow_p.startswith("MARKDOWN") or bm_phase_str == "Markdown" or whale_status_str == "Pancingan Beli":
+            master_phase = "MARKDOWN"
+            master_action = "AVOID / CASH"
+        elif dow_p.startswith("DISTRIBUTION") or bm_phase_str == "Distribution":
+            master_phase = "DISTRIBUTION"
+            master_action = "AVOID / EXIT"
+        elif dow_p.startswith("MARKUP") or bm_phase_str == "Markup":
+            # Check Climax or Sweet Spot
+            if (technical and technical.rsi_14 and technical.rsi_14 > 72) or (kalman_atr and kalman_atr.get("stretch_pct", 0) > 4.5):
+                master_phase = "DISTRIBUTION (CLIMAX RISK)"
+                master_action = "TAKE PROFIT / REDUCE"
+            elif bm_res and bm_res.retail_net_total < 0 and bm_res.smart_money_net_total > 0:
+                master_phase = "MARKUP (SWEET SPOT)"
+                master_action = "STRONG BUY / RIDE"
+            else:
+                master_phase = "MARKUP"
+                master_action = "RIDE THE TREND"
+        else:
+            # Accumulation Lifecycle
+            if whale_status_str == "Balik Arah Nyata":
+                master_phase = "ACCUMULATION (MARKUP READY)"
+                master_action = "ACCUMULATE / BUY ON WEAKNESS"
+            elif whale_status_str == "Akumulasi Senyap":
+                master_phase = "ACCUMULATION (BASE BUILDING)"
+                master_action = "ACCUMULATE"
+            else:
+                master_phase = "ACCUMULATION"
+                master_action = "ACCUMULATE"
+
+        # Kalman reclaim: harga di atas fair value mencabut veto struktural lama.
+        kalman_release = bool(getattr(technical, "kalman_release", False)) if technical else False
+        master_phase, master_action = apply_kalman_veto_release(
+            master_phase, master_action, kalman_release
+        )
+
+        # Unified Confidence Calculation (0 - 100%)
+        unified_confidence = 50
+        if "MARKDOWN" in master_phase or "DISTRIBUTION" in master_phase:
+            unified_confidence = 92 if flow_index <= 35 else 75
+        elif "MARKUP" in master_phase or "ACCUMULATION" in master_phase:
+            if flow_index >= 60 and technical and getattr(technical, "trend", None) and technical.trend.value == "Bullish":
+                unified_confidence = 88
+            elif flow_index >= 50:
+                unified_confidence = 74
+            else:
+                unified_confidence = 58
+
+        # Dynamic Buy Area Calculation
+        eff_bandar = bandar_avg if bandar_avg and bandar_avg > 0 else curr_price
+        if "ACCUMULATION" in master_phase:
+            sup_px = (plan.stop_loss if plan else (eff_bandar * 0.97)) or (eff_bandar * 0.97)
+            buy_area = f"Rp {round(sup_px):,} – Rp {round(eff_bandar):,}"
+        elif "MARKUP" in master_phase:
+            base_px = kalman_atr.get("kalman_median", curr_price) if kalman_atr else curr_price
+            buy_area = f"Rp {round(base_px):,} – Rp {round(curr_price):,}"
+        else:
+            buy_area = "NO BUY ZONE (Wait Rebound)"
+
+        # =========================================================================
+        # 5. CIO EXECUTIVE THESIS GENERATION (Token-Efficient LLM + Local Fallback)
+        # =========================================================================
+        cio_thesis = await self._generate_cio_thesis(
+            ticker=ticker,
+            master_phase=master_phase,
+            stock_price=curr_price,
+            bandar_avg=eff_bandar,
+            flow_index=flow_index,
+            whale_act=whale_act,
+            bm_res=bm_res,
+        )
+
+        # =========================================================================
+        # 6. BUILD UNIFIED ZERO-NOISE PAYLOAD (OneData Consume Everywhere)
         # =========================================================================
         result: dict[str, Any] = {
             "success": True,
             "ticker": ticker,
             "name": stock.name or ticker,
-            "price": stock.current_price,
+            "sector": stock.sector,
+            "industry": stock.industry,
+            "price": curr_price,
             "change": stock.change,
             "change_pct": stock.change_percent,
             "volume": stock.volume,
             "market_cap": stock.market_cap,
+            "verdict": {
+                "phase": master_phase,
+                "confidence": unified_confidence,
+                "action": master_action,
+                "kalman_release": kalman_release,
+                "smart_money_flow_index": flow_index,
+                "buy_area": buy_area,
+                "cio_thesis": cio_thesis,
+            },
         }
 
         # Kalman-ATR Dynamic Corridor & Intraday Warning / Double Extremity
         if kalman_atr:
             result["kalman_atr"] = kalman_atr
-            # Angkat flag double extreme / churning / climax ke root warning secara dinamis
             if kalman_atr.get("double_extreme_oversold"):
                 result["reversal_opportunity"] = kalman_atr.get("double_extreme_oversold_reason")
             if kalman_atr.get("double_extreme_overbought"):
@@ -123,21 +273,25 @@ class PulseCoreOrchestrator:
             elif kalman_atr.get("climax_oversold_warning"):
                 result["climax_note"] = kalman_atr.get("climax_reason")
 
-        # Dow Phase Summary
+        # Dow Phase Summary (Synchronized)
         if dow_res:
+            _has_broker = bool(bm_res) or bool(getattr(dow_res, "total_days", 0))
             result["dow"] = {
-                "phase": dow_res.phase.value if hasattr(dow_res.phase, "value") else str(dow_res.phase),
+                "phase": master_phase,
                 "grade": dow_res.grade.value if hasattr(dow_res.grade, "value") else str(dow_res.grade),
-                "confidence": dow_res.confidence,
+                "confidence": unified_confidence,
                 "streak": dow_res.streak,
-                "bandar_avg": dow_res.bandar_avg,
-                "cr3": dow_res.cr3,
-                "smart_money_net": dow_res.smart_money_net,
-                "retail_net": dow_res.retail_net,
-                "foreign_net": dow_res.foreign_net,
+                "bandar_avg": eff_bandar,
+                "cr3": bm_res.cr3 if bm_res else dow_res.cr3,
+                "smart_money_net": bm_res.smart_money_net_total if bm_res else dow_res.smart_money_net,
+                "retail_net": bm_res.retail_net_total if bm_res else dow_res.retail_net,
+                "foreign_net": bm_res.foreign_net_total if bm_res else dow_res.foreign_net,
+                # Provenance: apakah fase dinilai dengan data broker EOD atau price action saja.
+                # Membuat panic/markdown (Tier A) eksplisit di chart & screener.
+                "data_availability": "FULL" if _has_broker else "TECHNICAL_ONLY",
             }
 
-        # Healthy Pullback Unified Intelligence (Calculate Once, Consume Everywhere)
+        # Healthy Pullback Unified Intelligence
         if technical:
             result["pullback"] = {
                 "is_healthy": technical.is_healthy_pullback,
@@ -147,14 +301,19 @@ class PulseCoreOrchestrator:
                 "divergence": technical.pullback_divergence,
                 "pattern": technical.pullback_pattern,
                 "condition": technical.pullback_condition,
+                # Guardrail struktur (harga vs garis Kalman) — transparansi veto.
+                "kalman_estimate": getattr(technical, "kalman_estimate", None),
+                "kalman_stretch_pct": getattr(technical, "kalman_stretch_pct", None),
+                "kalman_structure_ok": getattr(technical, "kalman_structure_ok", None),
+                "structure_guardrail": getattr(technical, "structure_guardrail", None),
+                "kalman_release": getattr(technical, "kalman_release", None),
             }
 
-        # Trading Plan & Tactical Exit
+        # Trading Plan & Tactical Exit (Synchronized Action)
         if plan:
-            tq_val = plan.trade_quality.value.upper() if hasattr(plan.trade_quality, "value") else str(plan.trade_quality).upper()
             result["plan"] = {
-                "trade_quality": tq_val,
-                "confidence": plan.confidence,
+                "trade_quality": plan.trade_quality.value.upper() if hasattr(plan.trade_quality, "value") else str(plan.trade_quality).upper(),
+                "confidence": unified_confidence,
                 "entry_price": plan.entry_price,
                 "tp1": plan.tp1,
                 "tp1_pct": plan.tp1_percent,
@@ -163,9 +322,211 @@ class PulseCoreOrchestrator:
                 "stop_loss": plan.stop_loss,
                 "stop_loss_pct": plan.stop_loss_percent,
                 "rr_ratio": plan.rr_ratio_tp1,
+                "plan_basis": getattr(plan, "plan_basis", "technical"),
+                "net_rr": getattr(plan, "net_rr", None),
+                "smc_context": getattr(plan, "smc_context", None)
+                or ({k: v for k, v in smc_context.items() if k != "zone"}
+                    if smc_context and smc_context.get("valid") else None),
                 "entry_note": getattr(plan, "entry_note", None),
+                "action": master_action,
+                "buy_area": buy_area,
+                # Rejection / profit-taking signals (dipakai funnel intraday & BTST
+                # untuk menghindari beli di puncak yang sudah kena distribusi).
+                "rsi": round(plan.rsi, 1) if getattr(plan, "rsi", None) else None,
+                "atr": getattr(plan, "atr", None),
+                "is_heavy_dump": bool(getattr(technical, "is_heavy_dump", False)) if technical else False,
+                "is_healthy_pullback": bool(getattr(technical, "is_healthy_pullback", False)) if technical else False,
+                "pullback_tier": getattr(technical, "pullback_tier", None) if technical else None,
+                "pullback_pattern": getattr(technical, "pullback_pattern", None) if technical else None,
+                "confluence_veto": getattr(technical, "confluence_veto", None) if technical else None,
+                "vwap": getattr(technical, "vwap", None) if technical else None,
+                "volume_ratio": getattr(technical, "volume_ratio", None) if technical else None,
             }
             if plan.exit_tactical:
                 result["plan"]["exit_tactical"] = plan.exit_tactical
 
+        # Whale Radar Activity (Harmonized)
+        if whale_act:
+            result["whale"] = {
+                "score": whale_act.score,
+                "status": whale_status_str,
+                "persona": whale_act.persona.value if hasattr(whale_act.persona, "value") else str(whale_act.persona),
+                "whale_brokers": whale_act.whale_brokers,
+                "whale_net_value": whale_act.whale_net_value,
+                "whale_inflow_share_pct": whale_act.whale_inflow_share_pct,
+                "behavior_label": whale_act.behavior_label,
+                "absorption_ratio": whale_act.absorption_ratio,
+                "absorption_label": whale_act.absorption_label,
+                "whale_avg_cost": whale_act.whale_avg_cost,
+                "safety_anchor": whale_act.safety_anchor,
+                "short_trading_risk": whale_act.short_trading_risk,
+                "short_ab_share_pct": whale_act.short_ab_share_pct,
+                "short_trading_warning": whale_act.short_trading_warning,
+                "symmetric_crossing_detected": whale_act.symmetric_crossing_detected,
+                "symmetric_crossing_details": whale_act.symmetric_crossing_details,
+            }
+
+        # Complete Bandarmology Summary
+        if bm_res:
+            result["bandarmology"] = {
+                "bandar_avg": eff_bandar,
+                "cr3": bm_res.cr3,
+                "foreign_net_total": bm_res.foreign_net_total,
+                "smart_money_net_total": bm_res.smart_money_net_total,
+                "retail_net_total": bm_res.retail_net_total,
+                "accumulation_streak": bm_res.accumulation_streak,
+                "insights": bm_res.insights,
+                "risks": bm_res.risks,
+            }
+
+        result["decision_gate"] = build_decision_gate(result)
+
         return result
+
+    async def _generate_cio_thesis(
+        self,
+        ticker: str,
+        master_phase: str,
+        stock_price: float,
+        bandar_avg: float,
+        flow_index: int,
+        whale_act: Any,
+        bm_res: Any,
+    ) -> str:
+        """
+        Generate CIO Executive Thesis (max 35 words).
+        Uses LLM (~80 tokens) with robust local deterministic fallback.
+        """
+        whale_status = whale_act.status.value if (whale_act and hasattr(whale_act.status, "value")) else (whale_act.status if whale_act else "Netral")
+
+        # Try fast AI completion if AIClient is configured
+        try:
+            mini_info = {
+                "ticker": ticker,
+                "phase": master_phase,
+                "price": stock_price,
+                "bandar_avg": round(bandar_avg),
+                "flow_index": flow_index,
+                "whale_status": whale_status,
+                "foreign_net_10d": getattr(bm_res, "foreign_net_total", 0.0) if bm_res else 0.0,
+            }
+            sys_prompt = (
+                "Bertindaklah sebagai Chief Investment Officer pasar modal Indonesia. "
+                "Tuliskan 2 kalimat tesis eksekutif padat (maksimal 35 kata). "
+                "Syarat mutlak: Tanpa basa-basi, tanpa salam pembuka/penutup, tanpa kata dekoratif. "
+                "Jelaskan posisi smart money, validitas pantulan harga, dan arahan tindakan trader secara tegas."
+            )
+            res = await asyncio.wait_for(
+                self.ai_client.chat(
+                    message=f"Data emiten:\n{json.dumps(mini_info)}",
+                    system_prompt=sys_prompt,
+                    use_history=False,
+                    temperature=0.2,
+                    max_tokens=70,
+                ),
+                timeout=2.0,
+            )
+            clean = res.strip().replace("\n", " ")
+            if len(clean) >= 20 and not clean.startswith("{"):
+                return clean
+        except Exception as e:
+            log.debug(f"AI CIO thesis fallback used for {ticker}: {e}")
+
+        # Deterministic High-Precision Fallback (Zero Token)
+        if "MARKDOWN" in master_phase:
+            if whale_status == "Pancingan Beli":
+                return "Inflow harian teridentifikasi sebagai pancingan beli di tengah tren Markdown mayor. Risiko jebakan likuiditas tinggi; pertahankan sikap defensif (AVOID)."
+            return "Emiten berada dalam tekanan distribusi struktural fase Markdown dengan arus keluar smart money masif. Hindari spekulasi pisau jatuh hingga tercapai lantai ekuilibrium baru."
+        elif "DISTRIBUTION (CLIMAX RISK)" in master_phase:
+            return "Volatilitas ekstrem di puncak menunjukkan distribusi tersembunyi ke ritel. Amankan keuntungan (Take Profit) dan hindari entry baru di area overbought."
+        elif "MARKUP (SWEET SPOT)" in master_phase:
+            return "Smart money memimpin akumulasi agresif di tengah partisipasi ritel yang masih minim. Struktur tren sangat sehat untuk ride the markup wave hingga target resisten."
+        elif "ACCUMULATION (MARKUP READY)" in master_phase:
+            return f"Penyerapan suplai telah tuntas di sekitar modal bandar Rp {round(bandar_avg):,}. Volume kering terkonfirmasi; bersiap entry saat terjadi letupan volume breakout."
+        else:
+            return f"Akumulasi senyap terdeteksi di area dasar ekuilibrium modal bandar Rp {round(bandar_avg):,}. Downside relatif terbatas; akumulasi bertahap di rentang buy area."
+
+    async def get_orchestrated_summary(
+        self, ticker: str, period: str = "6mo", df: Any = None
+    ) -> dict[str, Any]:
+        """
+        Ringkasan analitik padat dari payload orkestrasi penuh, dipakai oleh jalur
+        screening massal (Screener Funnel) agar tidak menghitung ulang indikator.
+        Hanya mengonsumsi hasil orchestrate, tanpa fetch maupun hitung tambahan.
+        """
+        state = await self.get_orchestrated_ticker_state(ticker, period=period, df=df)
+        if not state.get("success"):
+            return {"ticker": ticker.upper().strip(), "success": False, "error": state.get("error")}
+
+        verdict = state.get("verdict") or {}
+        plan = state.get("plan") or {}
+        dow = state.get("dow") or {}
+        bm = state.get("bandarmology") or {}
+
+        phase = str(verdict.get("phase", "NEUTRAL"))
+        action = str(verdict.get("action", ""))
+        quality = str(plan.get("trade_quality", "UNKNOWN")).upper()
+        whale_status = str(((state.get("whale") or {}).get("status")) or "Belum terverifikasi")
+
+        # Veto struktural: fase markdown / distribusi tidak boleh masuk daftar scalp
+        veto = bool(
+            "MARKDOWN" in phase
+            or "DISTRIBUTION" in phase
+            or "AVOID" in action.upper()
+            or quality in ("AVOID", "HIGH_RISK")
+        )
+        # Veto broker flow: distribusi whale atau foreign/smart money keluar bersamaan
+        if whale_status == "Distribusi Whale":
+            veto = True
+        net_foreign = bm.get("foreign_net_total") or 0.0
+        net_smart = bm.get("smart_money_net_total") or 0.0
+        if net_foreign < -10_000_000_000 and net_smart < -10_000_000_000:
+            veto = True
+
+        # === Sinyal rejection / profit-taking (kritis untuk intraday & BTST) ===
+        rsi = plan.get("rsi")
+        is_heavy_dump = bool(plan.get("is_heavy_dump", False))
+        is_healthy_pullback = bool(plan.get("is_healthy_pullback", False))
+        pullback_tier = plan.get("pullback_tier")
+        pullback_pattern = plan.get("pullback_pattern")
+
+        # Peak-rejection veto: jangan rekomendasikan saham yang sudah di puncak &
+        # ditolak seller (profit taking). Overbought + (dump/climax/distribusi).
+        is_extended_peak = bool(rsi is not None and rsi >= 72) and (
+            is_heavy_dump
+            or "DISTRIBUTION" in phase.upper()
+            or "CLIMAX" in phase.upper()
+        )
+        if is_extended_peak:
+            veto = True
+
+        return {
+            "ticker": ticker.upper().strip(),
+            "success": True,
+            "verified": bool(state.get("data_verified", True)),
+            "price": state.get("price"),
+            "change_pct": (state.get("stock") or {}).get("change_pct"),
+            "dow_phase": dow.get("phase"),
+            "cr3": dow.get("cr3"),
+            "quality": quality,
+            "rr_ratio": plan.get("rr_ratio_tp1"),
+            "whale_status": whale_status,
+            "net_foreign": net_foreign,
+            "net_smart_money": net_smart,
+            "rsi": rsi,
+            "atr": plan.get("atr"),
+            "is_heavy_dump": is_heavy_dump,
+            "is_healthy_pullback": is_healthy_pullback,
+            "pullback_tier": pullback_tier,
+            "pullback_pattern": pullback_pattern,
+            "is_extended_peak": is_extended_peak,
+            "vwap": plan.get("vwap"),
+            "volume_ratio": plan.get("volume_ratio"),
+            "veto": veto,
+            "veto_reason": (
+                "Sudah di puncak + rejection (RSI overbought + distribusi/dump)"
+                if is_extended_peak
+                else (f"Fase {phase} / kualitas {quality}" if "MARKDOWN" in phase or "DISTRIBUTION" in phase
+                      else ("Distribusi whale" if whale_status == "Distribusi Whale" else ("Smart money net sell" if net_smart < -10_000_000_000 else None)))
+            ),
+        }

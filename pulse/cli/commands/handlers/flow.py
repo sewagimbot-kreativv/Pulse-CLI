@@ -94,11 +94,16 @@ Broker Profiles:
         if args_clean.startswith("scan"):
             parts = args_clean.split()
             is_whale_scan = False
+            preset = None
             universe = "lq45"
 
             if len(parts) > 1:
                 if parts[1] == "whale":
                     is_whale_scan = True
+                    universe = parts[2] if len(parts) > 2 else "lq45"
+                elif parts[1] in ("top_flow", "top_accum", "cr3_high", "foreign_shift"):
+                    # Preset khusus dari Command Palette (bukan universe).
+                    preset = parts[1]
                     universe = parts[2] if len(parts) > 2 else "lq45"
                 else:
                     universe = parts[1]
@@ -108,6 +113,19 @@ Broker Profiles:
                 "idx80": StockUniverse.IDX80,
                 "popular": StockUniverse.POPULAR,
             }
+
+            # Preset yang BELUM diimplementasikan -> beri pesan jelas
+            # (jangan diam-diam scan LQ45 markup-ready yang membingungkan + lambat).
+            unimplemented = {"top_flow", "top_accum", "cr3_high"}
+            if preset in unimplemented:
+                return (
+                    f"⚠️ Preset '{preset}' belum tersedia.\n\n"
+                    "Preset yang saat ini didukung:\n"
+                    "  /bandar scan foreign_shift   - Deteksi turnaround aliran dana asing\n"
+                    "  /bandar scan whale [universe] - Akumulasi Mega Whale\n"
+                    "  /bandar scan lq45|idx80|popular - Kandidat markup-ready\n"
+                )
+
             universe_type = universe_map.get(universe, StockUniverse.LQ45)
             screener = StockScreener(universe_type=universe_type)
             tickers = screener.universe
@@ -119,22 +137,59 @@ Broker Profiles:
             token_status = sb_client.get_token_status()
             StockbitClient._last_status_code = 200
 
-            if is_whale_scan:
-                results = await engine.scan_whale_ready(tickers, min_score=60, days=10)
-                scan_title = f"🐋 Whale Detector Scan: {universe_name} ({len(results)} found)"
-            else:
-                results = await engine.scan_markup_ready(tickers, min_score=60, days=10)
-                scan_title = f"Bandarmology Scan: {universe_name} ({len(results)} found)"
+            # Batas waktu keras: cegah loader web menggantung tanpa akhir saat
+            # Stockbit lambat / token stale ("Mengolah kalkulasi batch bursa...").
+            SCAN_TIMEOUT_S = 90
+            timed_out = False
+
+            try:
+                if preset == "foreign_shift":
+                    results = await asyncio.wait_for(
+                        engine.scan_foreign_shift(tickers, days=10),
+                        timeout=SCAN_TIMEOUT_S,
+                    )
+                    scan_title = f"🔄 Foreign Shift Scan: {universe_name} ({len(results)} found)"
+                elif is_whale_scan:
+                    results = await asyncio.wait_for(
+                        engine.scan_whale_ready(tickers, min_score=60, days=10),
+                        timeout=SCAN_TIMEOUT_S,
+                    )
+                    scan_title = f"🐋 Whale Detector Scan: {universe_name} ({len(results)} found)"
+                else:
+                    results = await asyncio.wait_for(
+                        engine.scan_markup_ready(tickers, min_score=60, days=10),
+                        timeout=SCAN_TIMEOUT_S,
+                    )
+                    scan_title = f"Bandarmology Scan: {universe_name} ({len(results)} found)"
+            except asyncio.TimeoutError:
+                timed_out = True
+                results = []
 
             token_warning = ""
-            if (not token_status.get("has_token", False) or 
-                not token_status.get("is_valid", False) or 
+            if (not token_status.get("has_token", False) or
+                not token_status.get("is_valid", False) or
                 StockbitClient._last_status_code == 401):
                 token_warning = " (Note: Stockbit API token has expired or is invalid. Please update it in Settings.)"
 
+            if timed_out:
+                return (
+                    f"⏱️ Scan {universe_name} melebihi batas waktu {SCAN_TIMEOUT_S}s — dihentikan.\n"
+                    "Penyebab umum: token Stockbit lambat/expired, atau koneksi lambat.\n"
+                    "Coba: perbarui token Stockbit di Settings, atau pindai universe lebih kecil "
+                    "(lq45)." + token_warning
+                )
+
             if not results:
-                target_desc = "whale-accumulated" if is_whale_scan else "markup-ready"
+                if preset == "foreign_shift":
+                    target_desc = "foreign-shift (net inflow asing)"
+                elif is_whale_scan:
+                    target_desc = "whale-accumulated"
+                else:
+                    target_desc = "markup-ready"
                 return f"No {target_desc} stocks found in {universe_name}.{token_warning}"
+
+            if preset == "foreign_shift":
+                return engine.format_foreign_shift_results(results, title=scan_title)
 
             return engine.format_scan_results(results, title=scan_title)
 
@@ -281,7 +336,7 @@ Examples:
                 "kalman_stretch_pct": getattr(result, "kalman_stretch_pct", 0.0),
                 "kalman_regime": getattr(result, "kalman_regime", "HEALTHY_CORRIDOR"),
                 "churning_warning": getattr(result, "churning_warning", False),
-                "is_veto": result.phase in (DowPhase.DISTRIBUTION, DowPhase.MARKDOWN),
+                "is_veto": not getattr(result, "kalman_release", False) and result.phase in (DowPhase.DISTRIBUTION, DowPhase.MARKDOWN),
             }
             result.ai_cio_summary = await generate_cio_investment_verdict(ticker, cio_ctx, getattr(self, "app", None))
         except Exception as e:

@@ -67,8 +67,9 @@ class BaseCommandHandler:
         veto = getattr(technical, "confluence_veto", "NONE")
         is_dow_dist = "Distribution" in dow_phase or "Distribusi" in dow_phase or "Markdown" in dow_phase
         cmf_val = getattr(technical, "cmf_20", None)
+        kalman_release = getattr(technical, "kalman_release", False)
 
-        if veto == "AVOID" or is_dow_dist or price < sma20 * 0.980:
+        if not kalman_release and (veto == "AVOID" or is_dow_dist or price < sma20 * 0.980):
             tag = "🚨"
             factors = getattr(technical, "negative_factors", [])
             factors_str = " · ".join(factors[:3]) if factors else "Distribusi Institusi"

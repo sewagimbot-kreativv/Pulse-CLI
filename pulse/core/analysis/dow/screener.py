@@ -297,6 +297,7 @@ class DowPhaseScreener:
                 vol_spike_ratio=vol_ratio_5d,
                 insights=insights,
                 kalman_est=k_est,
+                kalman_release=bool(getattr(tech, "kalman_release", False)) if tech else False,
                 kalman_upper=k_upper,
                 kalman_lower=k_lower,
                 kalman_stretch_pct=k_stretch,

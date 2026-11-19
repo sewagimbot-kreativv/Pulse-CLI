@@ -95,6 +95,7 @@ class DowScreenResult:
     kalman_lower: float = 0.0
     kalman_stretch_pct: float = 0.0
     kalman_regime: str = "HEALTHY_CORRIDOR"
+    kalman_release: bool = False  # harga di atas Kalman -> veto fase lama dilepas
     churning_warning: bool = False
     churning_reason: str = ""
     double_extreme_oversold: bool = False

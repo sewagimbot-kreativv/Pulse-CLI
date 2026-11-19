@@ -9,6 +9,53 @@ serta pita volatilitas adaptif (Kalman Corridor).
 from typing import Any, Sequence, Union
 import numpy as np
 
+# ============================================================================
+# GUARDRAIL STRUKTUR BERBASIS GARIS KALMAN
+# ----------------------------------------------------------------------------
+# Menggantikan syarat "Golden Cross MA21 > MA50" pada mesin pullback / veto.
+# MA bersifat LAGGING: pada breakout hari PERTAMA dari downtrend pendek, MA
+# cepat belum sempat menyalip MA lambat, sehingga setup yang justru paling
+# valid (candle hijau penuh + inflow asing) selalu ditolak. Estimasi Kalman
+# di modul ini zero-lag, jadi posisi harga terhadap `estimate` (= Fair Value /
+# ekuilibrium) adalah proxy struktur yang jauh lebih segar.
+# Aturan: harga DI ATAS garis Kalman -> struktur boleh dinilai (reversal valid);
+#         harga DI BAWAH garis Kalman -> VETO (ekuilibrium masih bearish).
+# Dipakai bersama technical.py & dow/value_screener.py agar aturan identik.
+# ============================================================================
+
+# Toleransi 0,5% di bawah fair value. Menyerap noise pembulatan 1 tick BEI
+# supaya status tidak berfluktuasi; tidak mengubah makna "harga di atas Kalman".
+KALMAN_STRUCTURE_TOL = 0.005
+
+
+def evaluate_kalman_structure(
+    price: float, kalman_info: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Evaluasi posisi harga terhadap garis Kalman (zero-lag fair value).
+
+    Returns dict: available, fair_value, stretch_pct, price_above, position.
+    `available=False` -> pemanggil WAJIB fallback ke guardrail MA lama.
+    """
+    unknown: dict[str, Any] = {
+        "available": False, "fair_value": None, "stretch_pct": None,
+        "price_above": None, "position": "UNKNOWN",
+    }
+    if not kalman_info or not price or price <= 0:
+        return unknown
+    try:
+        fair_value = float(kalman_info.get("estimate") or 0.0)
+    except (TypeError, ValueError):
+        return unknown
+    if fair_value <= 0:
+        return unknown
+    stretch_pct = (price - fair_value) / fair_value * 100.0
+    price_above = bool(price >= fair_value * (1.0 - KALMAN_STRUCTURE_TOL))
+    return {
+        "available": True, "fair_value": fair_value,
+        "stretch_pct": stretch_pct, "price_above": price_above,
+        "position": "ABOVE" if price_above else "BELOW",
+    }
+
 
 class KalmanFilter1D:
     """

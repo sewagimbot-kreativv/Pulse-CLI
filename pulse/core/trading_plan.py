@@ -57,6 +57,7 @@ class TradingPlanGenerator:
         technical: Any = None,
         bandar_avg_cost: float | None = None,
         kalman_atr: dict | None = None,
+        smc_context: dict | None = None,
     ) -> TradingPlan | None:
         """
         Generate complete trading plan for a ticker.
@@ -71,6 +72,7 @@ class TradingPlanGenerator:
             technical: Pre-calculated TechnicalIndicators object
             bandar_avg_cost: Pre-calculated modal bandar
             kalman_atr: Pre-calculated Kalman-ATR stretch & churning context
+            smc_context: Pre-calculated SMC/price-action execution context (single source)
             
         Returns:
             TradingPlan object or None if data unavailable
@@ -171,9 +173,13 @@ class TradingPlanGenerator:
                 if is_heavy_dump:
                     pb_status = "HEAVY DUMP (Dilarang Entry)"
                     entry_note = f"⛔ WASPADA HEAVY DUMP: Volume buangan tinggi ({getattr(technical, 'volume_ratio', 1.0):.1f}x) & candle tutup di dasar. Dilarang menangkap pisau jatuh!"
-                elif pb_tier == "REJECTED (SIDEWAYS/DOWNTREND)":
-                    pb_status = "DITOLAK (TREN SIDEWAYS / DOWNTREND)"
-                    entry_note = "⛔ DITOLAK: Tren Sideways / Downtrend di bawah garis SMA. Tidak ada reward yang setimpal."
+                elif pb_tier and pb_tier.startswith("REJECTED"):
+                    # Terima semua tier REJECTED (dulu hanya 1 string hardcoded,
+                    # sehingga alasan deadcross/Kalman lolos sebagai "Kondisional").
+                    # Tampilkan alasan aktual dari technical.py, jangan teks generik.
+                    detail = pb_tier.removeprefix("REJECTED ").strip("()") or "STRUKTUR"
+                    pb_status = f"DITOLAK ({detail})"
+                    entry_note = pb_condition or "⛔ DITOLAK: Struktur harga belum valid untuk entry."
                 elif entry_type == "pullback" and not is_pb_confirmed:
                     pb_status = "BELUM TERKONFIRMASI (WASPADA PISAU JATUH)"
                     entry_note = f"Kondisional (Waspada Pisau Jatuh): {pb_condition or f'Menunggu konfirmasi 1 candle New High di atas Rp {entry:,.0f}.'}"
@@ -247,6 +253,67 @@ class TradingPlanGenerator:
                 technical=technical,
             )
 
+            # ---------------------------------------------------------------
+            # Harmonisasi SMC + Price Action: bila konteks SMC valid, pakai
+            # level eksekusinya sebagai sumber kebenaran. Data dihitung sekali
+            # di orchestrator dari DataFrame yang sama — tidak ada fetch baru.
+            # ---------------------------------------------------------------
+            plan_basis = "technical"
+            net_rr_value = None
+            smc_payload = None
+            if smc_context and smc_context.get("valid"):
+                zone_label = smc_context.get("zone") or "zona OB+FVG"
+                is_retest = bool(smc_context.get("retesting"))
+                bos_lvl = smc_context.get("bos_level")
+
+                entry = self._round_to_idx_tick(smc_context["entry"])
+                stop_loss = self._round_to_idx_tick(smc_context["sl"])
+                tp1 = self._round_to_idx_tick(smc_context["tp"])
+                sl_method_used = "smc_ob_fvg"
+                entry_type = "pullback" if is_retest else "limit"
+                entry_note = (
+                    f"SMC {zone_label} — "
+                    + ("retest berlangsung, entry di zona" if is_retest
+                       else "limit order, tunggu retest zona")
+                    + "; SL 1 tick di bawah OB/FVG"
+                    + (f", TP ke likuiditas {bos_lvl:,.0f}".replace(",", ".") if bos_lvl
+                       else ", TP ke likuiditas terdekat")
+                )
+
+                # TP2: likuiditas/ekstensi berikutnya di atas TP1 (tetap realistis).
+                risk_now = max(1.0, entry - stop_loss)
+                ext_candidates = [
+                    t for t in (
+                        getattr(technical, "resistance_2", None),
+                        getattr(technical, "fib_127", None),
+                        getattr(technical, "fib_161", None),
+                    )
+                    if t and t > tp1 * 1.01
+                ]
+                raw_tp2 = min(ext_candidates) if ext_candidates else tp1 + max(risk_now, entry * 0.02)
+                tp2 = min(
+                    self._round_to_idx_tick(raw_tp2),
+                    self._round_to_idx_tick(entry * 1.12),
+                )
+                if tp2 <= tp1:
+                    tp2 = self._round_to_idx_tick(tp1 + risk_now)
+                tp3 = None  # hindari level usang dari kalkulasi teknikal sebelumnya
+
+                plan_basis = "smc_ob_fvg"
+                net_rr_value = smc_context.get("net_rr")
+                smc_payload = {
+                    "valid": True,
+                    "zone": zone_label,
+                    "retesting": is_retest,
+                    "trend": smc_context.get("trend"),
+                    "bos_level": bos_lvl,
+                    "entry": entry,
+                    "sl": stop_loss,
+                    "tp": tp1,
+                    "net_rr": net_rr_value,
+                    "reason": smc_context.get("reason") or "",
+                }
+
             # Calculate percentages
             sl_percent = ((stop_loss - entry) / entry) * 100
             tp1_percent = ((tp1 - entry) / entry) * 100
@@ -284,6 +351,11 @@ class TradingPlanGenerator:
                 entry=entry,
                 atr=atr,
             )
+            if smc_payload:
+                notes.insert(0, (
+                    f"SMC {smc_payload['zone']}: entry pada zona, SL di bawah OB/FVG, "
+                    f"TP ke likuiditas. Net R:R {net_rr_value} setelah fee IDX."
+                ))
 
             # Generate execution strategy
             execution_strategy = self._generate_execution_strategy(
@@ -323,6 +395,9 @@ class TradingPlanGenerator:
                 stop_loss=round(stop_loss, 0),
                 stop_loss_percent=round(sl_percent, 2),
                 stop_loss_method=sl_method_used,
+                plan_basis=plan_basis,
+                net_rr=round(net_rr_value, 2) if net_rr_value is not None else None,
+                smc_context=smc_payload,
                 risk_amount=round(risk_amount, 0),
                 reward_tp1=round(reward_tp1, 0),
                 reward_tp2=round(reward_tp2, 0) if reward_tp2 else None,
@@ -672,6 +747,14 @@ class TradingPlanGenerator:
             tick = 25
         return float(round(round(price / tick) * tick))
 
+    @staticmethod
+    def _effective_veto(technical: Any) -> str:
+        # Harga di atas garis Kalman mencabut VETO absolut -> turunkan ke WARNING.
+        level = getattr(technical, "confluence_veto", "NONE") or "NONE"
+        if getattr(technical, "kalman_release", False) and level == "AVOID":
+            return "WARNING"
+        return level
+
     def _assess_trade_quality(self, rr_ratio: float, technical: Any = None) -> TradeQuality:
         """
         Assess trade quality based on R:R ratio and money flow guardrails.
@@ -682,7 +765,7 @@ class TradingPlanGenerator:
         - Fair: RR >= 1.5
         - Poor: RR < 1.5 (not recommended)
         """
-        confluence_veto = getattr(technical, "confluence_veto", "NONE") if technical else "NONE"
+        confluence_veto = self._effective_veto(technical)
         if confluence_veto == "AVOID":
             return TradeQuality.AVOID
         elif confluence_veto == "WARNING":
@@ -708,7 +791,7 @@ class TradingPlanGenerator:
     ) -> int:
         """Calculate confidence score (0-100) based on multiple factors with pullback confirmation calibration."""
         # Confluence Veto: Hard cap on confidence if 3+ negative factors active
-        confluence_veto = getattr(technical, "confluence_veto", "NONE") if technical else "NONE"
+        confluence_veto = self._effective_veto(technical)
         if confluence_veto == "AVOID":
             return 20
 

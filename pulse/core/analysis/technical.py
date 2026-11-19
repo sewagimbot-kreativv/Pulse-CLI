@@ -14,6 +14,7 @@ try:
 except ImportError:
     HAS_TA = False
 
+from pulse.core.analysis.kalman import calculate_kalman_corridor, evaluate_kalman_structure
 from pulse.core.config import settings
 from pulse.core.data.yfinance import YFinanceFetcher
 from pulse.core.models import SignalType, TechnicalIndicators, TrendType
@@ -186,6 +187,18 @@ class TechnicalAnalyzer:
         latest_vol = float(volume.iloc[-1])
         volume_ratio = round(latest_vol / volume_sma, 2) if volume_sma > 0 else 1.0
 
+        # === VWAP (Rolling 20-sesi, anchored) ===
+        # Typical price × volume / total volume. Dipakai untuk SL struktural &
+        # filter intraday (sebelumnya field `vwap` kosong → bug laten).
+        try:
+            window = min(20, len(df))
+            tp_series = (high.tail(window) + low.tail(window) + close.tail(window)) / 3.0
+            vol_window = volume.tail(window).astype(float)
+            total_vol = float(vol_window.sum())
+            vwap = float((tp_series * vol_window).sum() / total_vol) if total_vol > 0 else None
+        except Exception:
+            vwap = None
+
         if volume_ratio >= 2.0:
             volume_spike = f"Spike Masif ({volume_ratio:.1f}x)"
         elif volume_ratio >= 1.3:
@@ -243,7 +256,6 @@ class TechnicalAnalyzer:
         kalman_info = None
         kalman_sl = None
         try:
-            from pulse.core.analysis.kalman import calculate_kalman_corridor
             if "close" in df.columns:
                 kalman_info = calculate_kalman_corridor(df["close"].values)
                 if kalman_info and kalman_info.get("estimate"):
@@ -253,17 +265,30 @@ class TechnicalAnalyzer:
         except Exception as e:
             log.debug(f"Kalman calculation skipped: {e}")
 
+        # === Guardrail struktur: harga vs garis Kalman
+        # (pengganti deadcross MA21<=MA50 yang lagging) ===
+        k_struct = evaluate_kalman_structure(latest_close, kalman_info)
+        kalman_fv = k_struct["fair_value"]
+        kalman_stretch_pct = k_struct["stretch_pct"]
+        kalman_structure_ok = k_struct["price_above"]
+        structure_guardrail = "KALMAN" if k_struct["available"] else "MA_FALLBACK"
+
         # === Candlestick Micro-Structure & Pullback Confirmation ===
         is_pullback_confirmed = False
         is_heavy_dump = False
         is_healthy_pullback = False
         # === Determine Trend and Signal with Confluence Veto ===
+        # Kalman reclaim: veto absolut diturunkan untuk trend/sinyal;
+        # field confluence_veto mentah tetap dipertahankan untuk audit.
+        effective_veto = (
+            "WARNING" if (confluence_veto == "AVOID" and kalman_structure_ok) else confluence_veto
+        )
         trend = self._determine_trend(
-            latest_close, sma_20, sma_50, sma_200, ema_9, ema_21, confluence_veto=confluence_veto, kalman_info=kalman_info
+            latest_close, sma_20, sma_50, sma_200, ema_9, ema_21, confluence_veto=effective_veto, kalman_info=kalman_info
         )
         signal = self._determine_signal(
             rsi_14, macd_val, macd_signal, stoch_k, stoch_d, latest_close, bb_upper, bb_lower, trend,
-            confluence_veto=confluence_veto, cmf_20=cmf_20
+            confluence_veto=effective_veto, cmf_20=cmf_20
         )
 
         # =========================================================================
@@ -392,7 +417,15 @@ class TechnicalAnalyzer:
             if divergence_types:
                 pullback_divergence = " + ".join(divergence_types)
 
-            # 7. GUARDRAIL TREN PULLBACK (Wajib Golden Cross MA21 > MA50 & Bertumpu di atas Lantai MA50)
+            # 7. GUARDRAIL STRUKTUR: POSISI HARGA TERHADAP GARIS KALMAN
+            # LAMA: wajib Golden Cross EMA21 > SMA50. MA bersifat LAGGING,
+            # sehingga breakout hari PERTAMA dari downtrend pendek (persis
+            # kasus ERAA: candle hijau penuh + asing net buy) selalu ditolak
+            # karena MA cepat belum sempat menyalip MA lambat.
+            # BARU: ekuilibrium zero-lag Kalman yang tidak punya lag tersebut.
+            #   price >= Kalman*(1-tol) -> struktur boleh dinilai (reversal valid)
+            #   price <  Kalman*(1-tol) -> VETO (ekuilibrium masih bearish)
+            # Bila Kalman gagal dihitung -> fallback ke aturan MA lama.
             ma_mid_bullish = False
             if ema_21 and sma_50 and ema_21 > sma_50:
                 ma_mid_bullish = True
@@ -400,6 +433,12 @@ class TechnicalAnalyzer:
                 ma_mid_bullish = True
 
             is_breakdown_ma50 = (sma_50 is not None and c_close < sma_50 * 0.985)
+
+            if structure_guardrail == "KALMAN":
+                structure_ok = bool(kalman_structure_ok)
+            else:
+                # Fallback: Kalman gagal -> golden cross + lantai MA50
+                structure_ok = ma_mid_bullish and not is_breakdown_ma50
 
             # Pattern Labeling
             if is_gold_gap_down_hammer:
@@ -416,17 +455,33 @@ class TechnicalAnalyzer:
             rsi_cooled_down = (rsi_14 is None) or (38.0 <= rsi_14 <= 65.0)
 
             # Evaluasi Hierarki Pullback Sehat
-            if not ma_mid_bullish or is_breakdown_ma50 or trend == TrendType.BEARISH:
+            if not structure_ok:
                 is_healthy_pullback = False
                 is_pullback_confirmed = False
-                pullback_tier = "REJECTED (DOWNTREND/BREAKDOWN)"
+                pullback_tier = (
+                    "REJECTED (BELOW KALMAN EQUILIBRIUM)"
+                    if structure_guardrail == "KALMAN"
+                    else "REJECTED (DOWNTREND/BREAKDOWN)"
+                )
                 pullback_confidence = 15 if has_new_high else 0
-                if not ma_mid_bullish:
-                    pullback_condition = "Ditolak: Garis MA21 <= MA50 (Struktur Deadcross / Downtrend). Bukan setup pullback sehat."
+                if structure_guardrail == "KALMAN":
+                    pullback_condition = (
+                        f"Ditolak: Harga (Rp {c_close:,.0f}) di bawah garis Kalman Fair Value "
+                        f"(Rp {kalman_fv:,.0f}, stretch {kalman_stretch_pct:+.1f}%). "
+                        "Ekuilibrium harga masih bearish, tunggu reclaim garis Kalman."
+                    )
+                elif not ma_mid_bullish:
+                    pullback_condition = (
+                        "Ditolak: Garis MA21 <= MA50 (Struktur Deadcross). "
+                        "[Fallback: Kalman tidak tersedia]"
+                    )
                 elif is_breakdown_ma50:
-                    pullback_condition = f"Ditolak: Harga (Rp {c_close:,.0f}) breakdown di bawah lantai MA50 (Rp {sma_50:,.0f}). Struktur rusak."
+                    pullback_condition = (
+                        f"Ditolak: Harga (Rp {c_close:,.0f}) breakdown di bawah lantai MA50 "
+                        f"(Rp {sma_50:,.0f}). [Fallback: Kalman tidak tersedia]"
+                    )
                 else:
-                    pullback_condition = "Ditolak: Saham berada dalam tren Bearish dominan. Reward tidak sepadan."
+                    pullback_condition = "Ditolak: Struktur MA belum valid. [Fallback: Kalman tidak tersedia]"
             elif is_heavy_dump:
                 is_healthy_pullback = False
                 is_pullback_confirmed = False
@@ -444,7 +499,7 @@ class TechnicalAnalyzer:
                 is_pullback_confirmed = False
                 pullback_tier = "WEAK SUPPORT"
                 pullback_confidence = 40
-                pullback_condition = f"Pullback rapuh: Harga belum bertumpu di area support dinamis MA21 / MA50."
+                pullback_condition = f"Pullback rapuh: Harga belum bertumpu di area support dinamis MA21 / MA50 / garis Kalman."
             elif had_extreme_overbought and not rsi_cooled_down:
                 is_healthy_pullback = False
                 is_pullback_confirmed = False
@@ -471,14 +526,14 @@ class TechnicalAnalyzer:
                     pullback_tier = "TIER 1 (SUPER PRIORITY)"
                     pullback_confidence = 94 if is_ma21_wick_reclaim else 90
                     patt_str = pullback_pattern or "Reclaim Rebound MA21"
-                    pullback_condition = f"{patt_str}: Buyer aktif menyerap suplai di area MA21. Rebound solid & Golden Cross MA21>MA50."
+                    pullback_condition = f"{patt_str}: Buyer aktif menyerap suplai di area MA21. Rebound solid, struktur dikonfirmasi garis Kalman."
                 elif pullback_divergence and cmf_strong:
                     # TIER 1: HIGH CONFIDENCE (Golden Pullback Setup)
                     is_healthy_pullback = True
                     is_pullback_confirmed = True
                     pullback_tier = "TIER 1 (HIGH CONFIDENCE)"
                     pullback_confidence = 88
-                    pullback_condition = f"🔥 Pullback Sehat Terkonfirmasi (Tier 1): Golden Cross MA21>MA50 + 1-Candle New High + {pullback_divergence}."
+                    pullback_condition = f"🔥 Pullback Sehat Terkonfirmasi (Tier 1): Harga di atas garis Kalman + 1-Candle New High + {pullback_divergence}."
                 elif cmf_neutral and mfi_solid:
                     # TIER 2: MEDIUM CONFIDENCE (Standard Healthy Pullback)
                     is_healthy_pullback = True
@@ -487,7 +542,7 @@ class TechnicalAnalyzer:
                     pullback_confidence = 78
                     cmf_str = f"+{cmf_20:.2f}" if (cmf_20 and cmf_20 > 0) else (f"{cmf_20:.2f}" if cmf_20 else "0.00")
                     patt_note = f" [{pullback_pattern}]" if pullback_pattern else ""
-                    pullback_condition = f"🟢 Pullback Sehat Terkonfirmasi (Tier 2): Rebound di zona MA21-MA50{patt_note} dengan CMF {cmf_str} & MFI stabil ({mfi_14:.1f})."
+                    pullback_condition = f"🟢 Pullback Sehat Terkonfirmasi (Tier 2): Rebound di zona MA21-MA50 / ekuilibrium Kalman{patt_note} dengan CMF {cmf_str} & MFI stabil ({mfi_14:.1f})."
                 else:
                     # TIER 3: SPECULATIVE
                     is_healthy_pullback = False
@@ -500,7 +555,22 @@ class TechnicalAnalyzer:
                 is_pullback_confirmed = False
                 pullback_tier = "NEUTRAL"
                 pullback_confidence = 30
-                pullback_condition = f"Ada peluang beli jika bertahan di atas MA50 & muncul candle New High / Rebound."
+                pullback_condition = "Ada peluang beli jika harga bertahan di atas garis Kalman & muncul candle New High / Rebound."
+
+            # Trend MA masih bearish BUKAN lagi veto mutlak: selama harga
+            # berada di ATAS garis Kalman, reversal awal tetap dinilai namun
+            # diturunkan ke tier konservatif agar tidak mengejar harga.
+            if (is_healthy_pullback and trend == TrendType.BEARISH
+                    and structure_guardrail == "KALMAN"):
+                pullback_tier = "TIER 3 (EARLY REVERSAL)"
+                pullback_confidence = min(pullback_confidence or 55, 60)
+                pullback_condition = (
+                    f"Early Reversal: {pullback_condition} "
+                    f"Harga di atas Kalman (Rp {kalman_fv:,.0f}, "
+                    f"{kalman_stretch_pct:+.1f}%) namun MA menengah belum "
+                    "golden cross - sizing konservatif."
+                )
+
 
         return TechnicalIndicators(
             ticker=ticker,
@@ -530,6 +600,7 @@ class TechnicalAnalyzer:
             volume_sma_20=float(volume_sma) if pd.notna(volume_sma) else None,
             volume_ratio=volume_ratio,
             volume_spike=volume_spike,
+            vwap=vwap,
             confluence_veto=confluence_veto,
             negative_factors=negative_factors,
             support_1=support_1,
@@ -546,12 +617,16 @@ class TechnicalAnalyzer:
             pullback_tier=pullback_tier,
             pullback_divergence=pullback_divergence,
             pullback_pattern=pullback_pattern,
-            kalman_estimate=kalman_info["estimate"] if kalman_info else None,
-            kalman_velocity=kalman_info["velocity"] if kalman_info else None,
-            kalman_lower_band=kalman_info["lower_band"] if kalman_info else None,
-            kalman_upper_band=kalman_info["upper_band"] if kalman_info else None,
-            kalman_in_corridor=kalman_info["in_corridor"] if kalman_info else None,
+            kalman_estimate=kalman_info.get("estimate") if kalman_info else None,
+            kalman_velocity=kalman_info.get("velocity") if kalman_info else None,
+            kalman_lower_band=kalman_info.get("lower_band") if kalman_info else None,
+            kalman_upper_band=kalman_info.get("upper_band") if kalman_info else None,
+            kalman_in_corridor=kalman_info.get("in_corridor") if kalman_info else None,
             kalman_sl=kalman_sl,
+            kalman_stretch_pct=kalman_stretch_pct,
+            kalman_structure_ok=kalman_structure_ok,
+            kalman_release=bool(kalman_structure_ok) and not bool(is_heavy_dump),
+            structure_guardrail=structure_guardrail,
             fib_382=round(fib_382, 1),
             fib_500=round(fib_500, 1),
             fib_618=round(fib_618, 1),
