@@ -5,7 +5,7 @@
             const params = new URLSearchParams(window.location.search);
             return {
                 ticker: params.get("ticker") || "IHSG",
-                period: params.get("period") || "3mo",
+                period: params.get("period") || "1day",
                 style: params.get("style") || (window.activeTradingStyle || "swing")
             };
         }
@@ -180,7 +180,7 @@
         function getOrchestratorData(ticker, options) {
             const opts = options || {};
             const t = (ticker || 'IHSG').toUpperCase();
-            const period = (opts.period || getQueryParams().period || '3mo').toLowerCase();
+            const period = (opts.period || getQueryParams().period || '1day').toLowerCase();
             const style = (opts.style || window.activeTradingStyle || getQueryParams().style || 'swing').toLowerCase();
             const key = `${t}|${period}|${style}`;
 
@@ -211,22 +211,80 @@
             if (el) el.textContent = value === null || value === undefined ? '—' : String(value);
         }
 
+        // Chip konfirmasi volume: CONFIRMED / UNCONFIRMED / NETRAL.
+        // Soft modifier — tidak pernah mengubah status gate maupun veto.
+        function renderVolumeChip(volumeConfirmation) {
+            const el = document.getElementById('dg-volconf');
+            if (!el) return;
+            el.className = 'dg-volconf';
+            const vc = (volumeConfirmation && typeof volumeConfirmation === 'object')
+                ? volumeConfirmation : null;
+            const state = vc ? String(vc.state || '').toUpperCase() : '';
+            if (!state || state === 'NETRAL') {
+                el.textContent = '';
+                el.title = '';
+                return;
+            }
+            const delta = Number(vc.confidence_delta);
+            const deltaText = isFinite(delta) && delta !== 0
+                ? (delta > 0 ? `+${delta}` : String(delta)) : '';
+            const stateLabel = state === 'CONFIRMED' ? 'VOL OK' : 'VOL BELUM';
+            el.textContent = stateLabel + (deltaText ? ` ${deltaText}` : '');
+            el.className = 'dg-volconf is-' + (state === 'CONFIRMED' ? 'ok' : 'warn');
+            const parts = [];
+            if (vc.label) parts.push(String(vc.label));
+            if (vc.note) parts.push(String(vc.note));
+            el.title = parts.join(' — ');
+        }
+
+        // Tiap kesimpulan jadi paragraf terpisah (.dg-line) supaya ada ruang
+        // antar kalimat dan tidak ada teks yang terpotong di tengah jalan.
+        function setGateLines(id, lines) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.innerHTML = '';
+            const items = (Array.isArray(lines) ? lines : [lines])
+                .map(line => String(line === null || line === undefined ? '' : line).trim())
+                .filter(Boolean);
+            if (!items.length) {
+                el.textContent = '—';
+                return;
+            }
+            items.forEach(function (line) {
+                const p = document.createElement('p');
+                p.className = 'dg-line';
+                p.textContent = /[.!?…]$/.test(line) ? line : `${line}.`;
+                el.appendChild(p);
+            });
+        }
+
         function renderDecisionGate(gate, ticker) {
             const root = document.getElementById('ai-decision-gate');
             if (!root) return;
             const g = gate || {};
             const status = String(g.status || 'WAIT').toUpperCase();
-            root.classList.remove('is-ready', 'is-wait', 'is-veto');
-            root.classList.add(status === 'READY' ? 'is-ready' : status === 'VETO' ? 'is-veto' : 'is-wait');
+            root.classList.remove('is-ready', 'is-wait', 'is-veto', 'is-warning');
+            root.classList.add(status === 'READY' ? 'is-ready'
+                : status === 'VETO' ? 'is-veto'
+                : status === 'WARNING' ? 'is-warning'
+                : 'is-wait');
 
             setGateText('dg-ticker', ticker || g.ticker || '—');
             setGateText('dg-status', status);
             setGateText('dg-count', `${g.passed === undefined ? '—' : g.passed} / ${g.total || 3}`);
 
-            const missing = g.missing || 'Gate belum tersedia';
-            const trigger = g.trigger || '';
-            setGateText('dg-body', trigger ? `${missing} · Pemicu: ${trigger}` : missing);
+            // Kesimpulan gate = daftar kalimat utuh dari backend (missing_items).
+            // Fallback tetap aman untuk payload cache lama yang hanya punya
+            // string "missing".
+            const conclusions = (Array.isArray(g.missing_items) && g.missing_items.length)
+                ? g.missing_items
+                : [g.missing || 'Gate belum tersedia'];
+            const trigger = String(g.trigger || '').trim();
+            const bodyLines = trigger ? conclusions.concat(`Pemicu: ${trigger}`) : conclusions.slice();
+            setGateLines('dg-body', bodyLines);
             setGateText('dg-veto', `Veto ${g.veto ? 'AKTIF' : 'OFF'}`);
+            setGateText('dg-regime', g.regime_warning ? 'WARNING: BEAR REGIME' : '');
+            renderVolumeChip(g.volume_confirmation);
             const mtfTrend = g.mtf_trend && g.mtf_trend !== 'UNKNOWN' ? ` · ${g.mtf_trend}` : '';
             setGateText('dg-mtf', g.tf_operational ? `TF ${g.tf_operational}${mtfTrend}` : 'TF —');
 
@@ -235,13 +293,28 @@
             setGateText('dg-prov', `Data ${g.provenance || 'UNKNOWN'}${age}`);
 
             const list = document.getElementById('dg-reasons');
+            const btn = document.getElementById('dg-reasons-btn');
             if (list) {
                 list.innerHTML = '';
+                const shown = bodyLines.map(line => String(line).toLowerCase());
                 (g.reasons || []).forEach(function (reason) {
+                    const text = String(reason || '').trim();
+                    if (!text) return;
+                    const normalized = /[.!?…]$/.test(text) ? text : `${text}.`;
+                    // Jangan mengulang apa yang sudah ada di badan gate.
+                    if (shown.indexOf(normalized.toLowerCase()) !== -1) return;
                     const li = document.createElement('li');
-                    li.textContent = reason;
+                    li.className = 'dg-reason';
+                    li.textContent = normalized;
                     list.appendChild(li);
                 });
+            }
+            if (btn) {
+                const hasReasons = !!list && list.children.length > 0;
+                btn.style.display = hasReasons ? '' : 'none';
+                if (!hasReasons && list) list.classList.add('hidden');
+                btn.setAttribute('aria-expanded',
+                    hasReasons && !list.classList.contains('hidden') ? 'true' : 'false');
             }
         }
 
@@ -262,7 +335,7 @@
             // 1. Ticker attribution & pending state untuk Decision Gate Strip
             setGateText('dg-ticker', tUpper);
             setGateText('dg-status', 'MENUNGGU');
-            setGateText('dg-body', 'Menghitung gate keputusan…');
+            setGateLines('dg-body', ['Menghitung gate keputusan…']);
 
             try {
                 const data = await getOrchestratorData(tUpper);

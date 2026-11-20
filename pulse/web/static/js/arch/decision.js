@@ -160,6 +160,13 @@
         var dow = (data && data.dow) || {};
         if (dow.phase) notes.push('Fase ' + dow.phase + (dow.grade ? ' (' + dow.grade + ')' : ''));
         if (stretch !== null && isFinite(stretch)) notes.push('Stretch ' + (stretch >= 0 ? '+' : '') + Number(stretch).toFixed(1) + '%');
+        // Konfirmasi partisipasi volume (soft modifier dari orchestrator):
+        // hanya tampil bila state-nya informatif (bukan NETRAL/kosong).
+        var volConf = verdict.volume_confirmation || {};
+        var volState = String(volConf.state || '').toUpperCase();
+        if ((volState === 'CONFIRMED' || volState === 'UNCONFIRMED') && volConf.label) {
+            notes.push(String(volConf.label));
+        }
         if (!notes.length) notes.push('Rencana teknikal belum tersedia untuk emiten ini');
         var note = byId('arch-sig-note');
         if (note) note.textContent = notes.join(' \u00b7 ');

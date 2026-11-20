@@ -9,22 +9,26 @@ var bb1UpperSeries = null;
 var bb1LowerSeries = null;
 var bb2UpperSeries = null;
 var bb2LowerSeries = null;
+var bb1ZoneUpperSeries = null;
+var bb1ZoneLowerSeries = null;
 var rsiSeries = null;
 var volAvgSeries = null;
 var obvSeries = null;
 var vpdSeries = null;
-var currentPeriod = "3mo";
+var kalmanSeries = null;
+var currentPeriod = "1day";
 // Declutter default (0.4 fix): hanya Candle + EMA + Plan Overlay yang menyala.
 // BB1/BB2 tetap tersedia via toggle, namun default OFF agar chart tidak kusut.
-// Default startup (Act: preferensi user): Candle/Volume + Flow + RSI + BB1 + BB2 ON;
-// EMA & OBV OFF. Chart fokus pada pita volatilitas + alur dana, tanpa EMA/OBV.
-var activeIndicators = { ema: false, bb1: true, bb2: true, rsi: true, obv: false, flow: true, vpd: false };
+// Default startup (Act: preferensi user): Candle/Volume + Kalman + RSI + BB1 + BB2 ON;
+// EMA & OBV OFF. Telemetri alur dana selalu tampil (chip Flow sudah diganti Kalman).
+var activeIndicators = { ema: false, bb1: true, bb2: true, rsi: true, obv: false, kalman: true, vpd: false };
+var lastFetchedKalman = [];
 var activeSingleTicker = "IHSG";
 var lastFetchedCandles = [];
 var identityToken = 0;
 var chartRequestToken = 0;
 var chartAbortController = null;
-var activeChartPeriod = "3mo";
+var activeChartPeriod = "1day";
 
 // Initialize UI Elements
 var tickerInput = document.getElementById("ticker-input");
@@ -103,8 +107,8 @@ var tfButtons = document.querySelectorAll(".tf-btn");
 
                 // Add EMA Lines (21, 50)
                 // lastValueVisible=false: matikan label kanan agar tidak bertumpuk
-                const ema21Opt = { color: '#f0883e', lineWidth: 1.5, title: 'EMA21', lastValueVisible: false, priceLineVisible: false };
-                const ema50Opt = { color: '#38bdf8', lineWidth: 1.5, title: 'EMA50', lastValueVisible: false, priceLineVisible: false };
+                const ema21Opt = { color: '#38bdf8', lineWidth: 1.5, title: 'EMA21', lastValueVisible: false, priceLineVisible: false };
+                const ema50Opt = { color: '#f0883e', lineWidth: 1.5, title: 'EMA50', lastValueVisible: false, priceLineVisible: false };
                 if (typeof chart.addLineSeries === 'function') {
                     ema21Series = chart.addLineSeries(ema21Opt);
                     ema50Series = chart.addLineSeries(ema50Opt);
@@ -113,9 +117,31 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                     ema50Series = chart.addSeries(LightweightCharts.LineSeries, ema50Opt);
                 }
 
-                // Add BB1 Lines (Squeeze detector — default OFF, tanpa label kanan)
-                const bb1UpperOpt = { color: 'rgba(255, 255, 255, 0.45)', lineWidth: 1.5, title: 'BB1 High', lastValueVisible: false, priceLineVisible: false };
-                const bb1LowerOpt = { color: 'rgba(255, 255, 255, 0.45)', lineWidth: 1.5, title: 'BB1 Low', lastValueVisible: false, priceLineVisible: false };
+                // BB1 zona tipis: dua area series translusen yang saling bertumpuk.
+                // LightweightCharts 4.0.1 belum menyediakan topValue/bottomValue,
+                // jadi area atas (upper → bawah) + area bawah (lower → atas)
+                // menghasilkan pita yang sedikit lebih pekat DI ANTARA kedua garis.
+                const bb1ZoneOpt = {
+                    lineColor: 'rgba(255, 255, 255, 0)',
+                    topColor: 'rgba(226, 232, 240, 0.09)',
+                    bottomColor: 'rgba(226, 232, 240, 0.03)',
+                    priceLineVisible: false,
+                    lastValueVisible: false,
+                    crosshairMarkerVisible: false,
+                };
+                if (typeof chart.addAreaSeries === 'function') {
+                    bb1ZoneUpperSeries = chart.addAreaSeries(bb1ZoneOpt);
+                    bb1ZoneLowerSeries = chart.addAreaSeries(Object.assign({}, bb1ZoneOpt, { invertFilledArea: true }));
+                } else if (typeof chart.addSeries === 'function' && LightweightCharts.AreaSeries) {
+                    bb1ZoneUpperSeries = chart.addSeries(LightweightCharts.AreaSeries, bb1ZoneOpt);
+                    bb1ZoneLowerSeries = chart.addSeries(LightweightCharts.AreaSeries, Object.assign({}, bb1ZoneOpt, { invertFilledArea: true }));
+                }
+
+                // Add BB1 Lines (20, 0.7) — putus-putus, tanpa label kanan.
+                const bb1Dash = (typeof LightweightCharts !== 'undefined' && LightweightCharts.LineStyle)
+                    ? LightweightCharts.LineStyle.Dashed : 2;
+                const bb1UpperOpt = { color: 'rgba(226, 232, 240, 0.7)', lineWidth: 1.2, lineStyle: bb1Dash, title: 'BB1 High', lastValueVisible: false, priceLineVisible: false };
+                const bb1LowerOpt = { color: 'rgba(226, 232, 240, 0.7)', lineWidth: 1.2, lineStyle: bb1Dash, title: 'BB1 Low', lastValueVisible: false, priceLineVisible: false };
 
                 if (typeof chart.addLineSeries === 'function') {
                     bb1UpperSeries = chart.addLineSeries(bb1UpperOpt);
@@ -249,6 +275,19 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                         autoScale: true,
                         visible: false,
                     });
+                }
+
+                // Garis Kalman fair-value — DERET dari /api/history. Sengaja di
+                // skala harga yang sama dengan candle (tanpa priceScaleId) agar
+                // posisi harga vs ekuilibrium langsung terbaca. Tanpa label kanan
+                // supaya poros harga tidak bertumpuk dengan level plan.
+                // Ungu gelap matte: jelas terbedakan dari candle hijau/merah,
+                // EMA oranye, BB putus-putus abu, dan OBV/VPD cyan (bukan neon glow).
+                const kalmanOpt = { color: '#8B5CF6', lineWidth: 2.5, title: 'KALMAN', lastValueVisible: false, priceLineVisible: false };
+                if (typeof chart.addLineSeries === 'function') {
+                    kalmanSeries = chart.addLineSeries(kalmanOpt);
+                } else if (typeof chart.addSeries === 'function' && LightweightCharts.LineSeries) {
+                    kalmanSeries = chart.addSeries(LightweightCharts.LineSeries, kalmanOpt);
                 }
 
                 // Responsive sizing
@@ -717,6 +756,9 @@ var tfButtons = document.querySelectorAll(".tf-btn");
             // Compute and update Dual Bollinger Bands with custom parameters
             const bb1 = calculateBollinger(src, bb1Len, bb1Mult, bb1Offset);
             const bb2 = calculateBollinger(src, bb2Len, bb2Mult, bb2Offset);
+            // Zona fill tipis mengikuti toggle BB1 yang sama dengan garisnya.
+            if (bb1ZoneUpperSeries) bb1ZoneUpperSeries.setData(activeIndicators.bb1 ? bb1.upper : []);
+            if (bb1ZoneLowerSeries) bb1ZoneLowerSeries.setData(activeIndicators.bb1 ? bb1.lower : []);
             if (bb1UpperSeries) bb1UpperSeries.setData(activeIndicators.bb1 ? bb1.upper : []);
             if (bb1LowerSeries) bb1LowerSeries.setData(activeIndicators.bb1 ? bb1.lower : []);
             if (bb2UpperSeries) bb2UpperSeries.setData(activeIndicators.bb2 ? bb2.upper : []);
@@ -751,11 +793,16 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 vpdSeries.setData(activeIndicators.vpd ? vpdLine : []);
             }
 
-            // Flow panel: gabungkan sinyal OBV/VPD lokal + data orchestrator (jika ada).
-            // updateFlowPanel() men-transform sendiri agar tidak terjadi HA-dari-HA.
-            if (activeIndicators.flow) {
-                updateFlowPanel(candles);
+            // Garis Kalman — deret dihitung sekali di backend (KalmanFilter1D)
+            // dan dikirim lewat /api/history. Klien TIDAK menghitung ulang;
+            // toggle hanya mengosongkan/mengisi data series.
+            if (kalmanSeries) {
+                kalmanSeries.setData(activeIndicators.kalman ? lastFetchedKalman : []);
             }
+
+            // Telemetri alur dana SELALU aktif: panel Flow klasik & 6 kolom Arch
+            // diperbarui tanpa syarat (tidak ada lagi toggle Flow).
+            updateFlowPanel(candles);
 
             // P1: Deteksi BB Squeeze & pamerkan sebagai badge (bukan garis mentah).
             const squeeze = detectSqueeze(src);
@@ -857,19 +904,6 @@ var tfButtons = document.querySelectorAll(".tf-btn");
         function toggleIndicator(indType) {
             activeIndicators[indType] = !activeIndicators[indType];
             syncIndicatorLegend();
-            // Panel Flow bukan series chart — hanya show/hide panel info.
-            if (indType === 'flow') {
-                const panel = document.getElementById('flow-panel');
-                if (panel) panel.style.display = activeIndicators.flow ? 'block' : 'none';
-                if (activeIndicators.flow && lastFetchedCandles) {
-                    updateFlowPanel(lastFetchedCandles);
-                }
-                // Layout Arch: panel klasik sengaja disembunyikan; chip Flow
-                // mengontrol telemetri 6-kolom sebagai penggantinya.
-                if (window.PulseArchTelemetry && typeof window.PulseArchTelemetry.setFlowEnabled === 'function') {
-                    window.PulseArchTelemetry.setFlowEnabled(activeIndicators.flow);
-                }
-            }
             if (lastFetchedCandles) {
                 renderIndicators(lastFetchedCandles);
                 // P2: setMarkers terhapus saat series di-set ulang → pasang kembali
@@ -960,6 +994,23 @@ var tfButtons = document.querySelectorAll(".tf-btn");
             return ['1m', '5m', '15m', '1h', '4h'].indexOf(String(p || '').toLowerCase()) !== -1;
         }
 
+        // Label timeframe pada dock AI: "SESSION: <TICKER> · 1D|1W|4H|..."
+        const TF_BADGES = {
+            '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H',
+            '1day': '1D', '1d': '1D', '1week': '1W', '1wk': '1W',
+            '1mo': '1MO', '3mo': '3M', '6mo': '6M', '1y': '1Y'
+        };
+
+        function updateDockSessionLabel(ticker, period) {
+            const el = document.getElementById('dock-session-label');
+            if (!el) return;
+            const t = (ticker || 'IHSG').toUpperCase();
+            const key = String(period || '').toLowerCase();
+            const badge = TF_BADGES[key] || String(period || '').toUpperCase();
+            el.textContent = `SESSION: ${t} · ${badge}`;
+        }
+        window.updateDockSessionLabel = updateDockSessionLabel;
+
         // Banner non-blocking: data fallback/stale tetap ditampilkan, chart tidak hilang.
         function showChartNotice(text) {
             let el = document.getElementById('chart-notice');
@@ -1027,6 +1078,9 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                         ? `⚠ Data terakhir (sumber ${src}) — request Yahoo sedang dibatasi. Klik Retry untuk membarui.`
                         : `⚠ TF direduksi ke sumber ${src} — interval diminta belum tersedia.`);
                 }
+
+                // Label timeframe pada dock AI: "SESSION: <TICKER> · 1D|1W|4H|..."
+                updateDockSessionLabel(result.ticker || requestedTicker, period);
 
                 // Update info headers: ticker + nama emiten + sektor (orchestrator).
                 bindChartIdentity(result.ticker);
@@ -1106,6 +1160,7 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 if (volumeSeries) volumeSeries.setData(volumes);
 
                 lastFetchedCandles = candles;
+                lastFetchedKalman = Array.isArray(result.kalman) ? result.kalman : [];
                 activeSingleTicker = ticker;
                 renderIndicators(candles);
 

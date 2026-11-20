@@ -35,7 +35,7 @@
 /* Layar sedang: rail dikorbankan lebih dulu, dock tetap terbaca. */
 @media (max-width: 1180px) {
     .arch-rail { display: none; }
-    .arch-dock { flex-basis: 280px; width: 280px; }
+    .arch-dock { flex-basis: 300px; width: 300px; }
 }
 
 /* Tablet & ponsel: tumpuk vertikal, izinkan gulir halaman. */

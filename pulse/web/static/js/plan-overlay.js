@@ -181,6 +181,8 @@
 
             hud.classList.remove('tone-buy', 'tone-wait', 'tone-danger');
             hud.classList.add('tone-' + toneInfo.tone);
+            // LEVELS OFF: HUD menyusut jadi strip ringkas agar tidak menutup chart.
+            hud.classList.toggle('is-levels-off', !levelsOn);
 
             // --- Zona kiri: verdict + confidence ---
             if (actionEl) actionEl.innerText = toneInfo.label;

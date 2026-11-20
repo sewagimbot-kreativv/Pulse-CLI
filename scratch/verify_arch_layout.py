@@ -131,6 +131,8 @@ check("grid-template-columns: repeat(4" in ctrl_css, "chip indikator 4 kolom", "
 
 n_chips = len(re.findall(r'id="ind-[a-z0-9]+"', src))
 check(n_chips == 7, f"7 chip indikator produksi (+1 LEVELS = 8 = 4x2) — ditemukan {n_chips}", f"jumlah chip tidak 7 (ditemukan {n_chips})")
+check('id="ind-kalman"' in src and 'id="ind-flow"' not in src,
+      "chip Flow digantikan chip Kalman", "chip Flow masih ada / chip Kalman hilang")
 
 print("\n[7] Integritas produksi")
 for name, must in [("index.html", 'data-layout'), ("css/themes-slate.css", "#D4F34A")]:

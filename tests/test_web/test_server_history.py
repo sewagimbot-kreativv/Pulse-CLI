@@ -5,8 +5,20 @@ import urllib.parse
 
 import numpy as np
 import pandas as pd
+import pytest
 
 import pulse.web.server as server
+
+
+@pytest.fixture(autouse=True)
+def _no_upstream_throttle(monkeypatch):
+    """Throttle global Yahoo dimatikan di regresi.
+
+    Fokus test adalah urutan fallback, cache & stale-if-error — bukan timing.
+    Tanpa fixture ini setiap fetch upstream diantri 0.45s dan sesi test
+    bertambah belasan detik tanpa nilai uji tambahan.
+    """
+    monkeypatch.setattr(server, "_UPSTREAM_MIN_INTERVAL_S", 0.0)
 
 _FREQ = {
     "1m": "1min", "5m": "5min", "15m": "15min",
@@ -236,3 +248,150 @@ def test_sumber_15m_dipakai_ulang_oleh_tf_4h(monkeypatch):
     assert fetcher.calls[0][1:3] == ("60d", "15m")
     assert second["payload"]["source_interval"] == "15m"
     assert len(second["payload"]["data"]) == 8
+
+
+def test_api_history_menyertakan_deret_kalman(monkeypatch):
+    """Garis Kalman dihitung sekali di server, sejajar dengan candle."""
+    fetcher = FakeFetcher({"15m": _frame(40)})
+    out = _call(monkeypatch, fetcher, FakeCache(),
+                "/api/history?ticker=ESIP&period=15m")
+
+    assert out["status"] == 200
+    payload = out["payload"]
+    series = payload["kalman"]
+    assert len(series) == len(payload["data"])
+    assert [p["time"] for p in series] == [c["time"] for c in payload["data"]]
+    assert all(isinstance(p["value"], float) and p["value"] > 0 for p in series)
+    assert series[0]["value"] == pytest.approx(payload["data"][0]["close"], abs=0.01)
+
+
+def test_api_history_period_1day_resolusi_harian(monkeypatch):
+    """period=1day → 1 candle = 1 hari bursa, sumber interval 1d, riwayat panjang."""
+    fetcher = FakeFetcher({"1d": _frame(250, "1d")})
+    out = _call(monkeypatch, fetcher, FakeCache(),
+                "/api/history?ticker=ESIP&period=1day")
+
+    assert out["status"] == 200
+    payload = out["payload"]
+    assert payload["timeframe"] == "1day"
+    assert payload["source_interval"] == "1d"
+    assert payload["degraded"] is False
+    assert len(payload["data"]) == 250
+    assert all(isinstance(c["time"], str) for c in payload["data"])
+    # Sumber diambil dengan riwayat panjang, bukan 5 hari.
+    assert fetcher.calls[0][1:3] == ("1y", "1d")
+
+
+def test_api_history_period_1week_resolusi_mingguan(monkeypatch):
+    """period=1week → 1 candle = 1 minggu bursa, sumber interval 1wk."""
+    fetcher = FakeFetcher({"1wk": _frame(52, "1wk")})
+    out = _call(monkeypatch, fetcher, FakeCache(),
+                "/api/history?ticker=ESIP&period=1week")
+
+    assert out["status"] == 200
+    payload = out["payload"]
+    assert payload["timeframe"] == "1week"
+    assert payload["source_interval"] == "1wk"
+    assert payload["degraded"] is False
+    assert len(payload["data"]) == 52
+    assert fetcher.calls[0][1:3] == ("2y", "1wk")
+
+
+def test_api_history_1week_fallback_harian_agregasi_kalender(monkeypatch):
+    """Bila 1wk kosong, 1week diagregasi kalender dari frame harian."""
+    fetcher = FakeFetcher({"1d": _frame(70, "1d")})
+    out = _call(monkeypatch, fetcher, FakeCache(),
+                "/api/history?ticker=ESIP&period=1week")
+
+    assert out["status"] == 200
+    payload = out["payload"]
+    assert payload["source_interval"] == "1d"
+    assert payload["degraded"] is True
+    assert 0 < len(payload["data"]) < 70
+    assert [c[2] for c in fetcher.calls] == ["1wk", "1d"]
+
+
+def test_tf_intraday_lama_tetap_tersedia():
+    """TF intraday lama tidak boleh hilang saat 1day/1week ditambahkan."""
+    for tf in ("1m", "5m", "15m", "1h", "4h", "1mo", "3mo", "6mo", "1y"):
+        assert server.normalize_chart_tf(tf) == tf
+        assert tf in server._CHART_TF_SOURCES
+    assert server.normalize_chart_tf("1day") == "1day"
+    assert server.normalize_chart_tf("1week") == "1week"
+
+
+def test_payload_cache_lama_tanpa_kalman_disembuhkan(monkeypatch):
+    """Payload lama dari disk cache otomatis dapat field kalman tanpa fetch."""
+    fetcher = FakeFetcher()
+    cache = FakeCache()
+    payload = server._history_payload_frame(_frame(12), "ESIP.JK", "15m", {})
+    payload.pop("kalman")
+    cache.set(server._history_cache_key("ESIP.JK", "15m"),
+              {"ts": time.time(), "payload": payload})
+
+    out = _call(monkeypatch, fetcher, cache,
+                "/api/history?ticker=ESIP&period=15m")
+
+    assert out["status"] == 200
+    assert len(out["payload"]["kalman"]) == len(out["payload"]["data"])
+    assert fetcher.calls == []
+
+
+# ---------------------------------------------------------------------------
+# Bedakan "ticker salah" vs "throttle" (bug MBMBA: pesan 503 menyalahkan
+# throttle padahal simbol memang tidak ada di Yahoo — typo MBMBA vs MBMA).
+# ---------------------------------------------------------------------------
+
+class FakeFetcherDenganKehadiran(FakeFetcher):
+    """FakeFetcher + symbol_exists, meniru perilaku YFinanceFetcher produksi."""
+
+    def __init__(self, responses=None, exists=True):
+        super().__init__(responses)
+        self.exists = exists
+        self.exists_calls: list[str] = []
+
+    def symbol_exists(self, ticker):
+        self.exists_calls.append(ticker)
+        return self.exists
+
+
+def test_ticker_tidak_dikenal_404_unknown_symbol(monkeypatch):
+    fetcher = FakeFetcherDenganKehadiran(exists=False)
+    out = _call(monkeypatch, fetcher, FakeCache(),
+                "/api/history?ticker=MBMBA&period=4h")
+
+    assert out["status"] == 404
+    assert out["payload"]["reason_code"] == "unknown_symbol"
+    assert "tidak ditemukan" in out["payload"]["error"]
+    # Pemeriksaan simbol berjalan SETELAH seluruh rantai sumber gagal.
+    assert fetcher.exists_calls == ["MBMBA.JK"]
+    assert len(fetcher.calls) == 4  # rantai 4h: 15m, 30m, 1h, 1d
+
+
+def test_simbol_ada_tapi_throttle_tetap_503(monkeypatch):
+    fetcher = FakeFetcherDenganKehadiran(exists=True)
+    out = _call(monkeypatch, fetcher, FakeCache(),
+                "/api/history?ticker=ESIP&period=4h")
+
+    assert out["status"] == 503
+    assert out["payload"]["reason_code"] == "upstream_unavailable"
+    assert fetcher.exists_calls == ["ESIP.JK"]
+
+
+def test_symbol_exists_tidak_disentuh_di_jalur_panas(monkeypatch):
+    """Data berhasil -> tidak ada request pemeriksaan simbol tambahan."""
+    fetcher = FakeFetcherDenganKehadiran({"15m": _frame(32)}, exists=False)
+    out = _call(monkeypatch, fetcher, FakeCache(),
+                "/api/history?ticker=ESIP&period=4h")
+
+    assert out["status"] == 200
+    assert fetcher.exists_calls == []
+
+
+def test_throttle_upstream_memisahkan_request_beruntun(monkeypatch):
+    """Dua request berturut-turut harus berjarak >= interval throttle."""
+    monkeypatch.setattr(server, "_UPSTREAM_MIN_INTERVAL_S", 0.05)
+    t0 = time.monotonic()
+    server._throttle_upstream()
+    server._throttle_upstream()
+    assert time.monotonic() - t0 >= 0.05

@@ -94,6 +94,40 @@ class YFinanceFetcher:
         )
         return None
 
+    def symbol_exists(self, ticker: str) -> bool | None:
+        """Bedakan "salah ticker/delisted" vs "throttle" saat frame history kosong.
+
+        ``history()`` membalas DataFrame kosong untuk KEDUA kasus tanpa metadata
+        pembeda (attrs kosong di yfinance 1.5.2). Endpoint quote (``fast_info``)
+        tetap bisa membedakan: simbol tak dikenal memicu ``KeyError`` saat
+        evaluasinya (payload quote kosong, mis. typo MBMBA vs MBMA), sedangkan
+        throttle memicu ``YFRateLimitError``. Dipakai HANYA di jalur gagal —
+        satu request tambahan, bukan di jalur panas.
+
+        Returns:
+            True  -> simbol dikenal; kegagalan tadi adalah throttle/limit.
+            False -> simbol tidak ditemukan (salah ketik / delisted).
+            None  -> tidak konklusif (network/limit saat cek); caller wajib
+                     memakai pesan generik, bukan menuduh ticker salah.
+        """
+        from yfinance.exceptions import (
+            YFPricesMissingError,
+            YFRateLimitError,
+            YFTickerMissingError,
+        )
+
+        formatted = self._format_ticker(ticker)
+        try:
+            info = yf.Ticker(formatted).fast_info
+            _ = info.currency  # picu evaluasi lazy; KeyError jika tak dikenal
+            return True
+        except (KeyError, YFTickerMissingError, YFPricesMissingError):
+            return False
+        except YFRateLimitError:
+            return None
+        except Exception:  # pragma: no cover - jaringan/throttle
+            return None
+
     async def fetch_stock(
         self,
         ticker: str,

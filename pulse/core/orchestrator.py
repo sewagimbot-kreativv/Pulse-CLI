@@ -30,13 +30,190 @@ from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
 
+
+def evaluate_volume_confirmation(
+    technical: Any,
+    master_phase: str,
+    master_action: str,
+) -> dict[str, Any]:
+    """Konfirmasi partisipasi volume sebagai *soft modifier* pada Master Verdict.
+
+    Doktrin: volume TIDAK PERNAH mem-veto keputusan. Volume hanya menggeser
+    angka keyakinan (confidence) dan menambahkan catatan naratif, sehingga
+    sinyal harga yang belum didukung partisipasi pasar tetap terbaca sebagai
+    "belum terkonfirmasi" alih-alih langsung dibatalkan.
+
+    Aturan penilaian:
+      - CONFIRMED   : volume_ratio >= 1.3x dan tidak ada divergensi OBV  -> +delta
+      - NETRAL      : 0.8x - 1.3x                                       -> 0
+      - UNCONFIRMED : volume_ratio < 0.8x atau OBV bearish divergence   -> -delta
+
+    Guardrail:
+      - Hanya fase bullish (MARKUP / ACCUMULATION) yang dinilai. Fase
+        MARKDOWN / DISTRIBUTION sudah dipenalti lewat flow_index; jangan
+        dihukum dua kali.
+      - Pullback sehat ber-volume kering dikecualikan: pada konteks itu volume
+        kering justru konfirmasi suplai habis (lihat dow/rules.py), bukan
+        pelemahan.
+      - Aksi AVOID / EXIT / CASH / SELL / STOP tidak pernah diberi penalti
+        tambahan karena konsistensi narasi.
+
+    Mengembalikan dict siap-pakai untuk payload `verdict.volume_confirmation`.
+    """
+    phase_u = str(master_phase or "").upper()
+    action_u = str(master_action or "").upper()
+
+    # Nilai default: engine tidak menghukum bila data volume tidak tersedia.
+    result: dict[str, Any] = {
+        "state": "NETRAL",
+        "label": "Volume Netral (Data Tidak Cukup)",
+        "volume_ratio": None,
+        "volume_spike": None,
+        "obv_trend": None,
+        "cmf_signal": None,
+        "confidence_delta": 0,
+        "is_applicable": False,
+        "note": None,
+    }
+
+    if technical is None:
+        return result
+
+    v_ratio_raw = getattr(technical, "volume_ratio", None)
+    try:
+        v_ratio = float(v_ratio_raw) if v_ratio_raw is not None else None
+    except (TypeError, ValueError):
+        v_ratio = None
+
+    obv_trend = getattr(technical, "obv_trend", None) or None
+    result["volume_ratio"] = v_ratio
+    result["volume_spike"] = getattr(technical, "volume_spike", None)
+    result["obv_trend"] = obv_trend
+    result["cmf_signal"] = getattr(technical, "cmf_signal", None)
+
+    if v_ratio is None:
+        return result
+
+    is_bullish_phase = ("MARKUP" in phase_u) or ("ACCUMULATION" in phase_u)
+    is_bearish_action = any(
+        word in action_u for word in ("AVOID", "EXIT", "CASH", "SELL", "STOP")
+    )
+    is_dry_pullback = bool(getattr(technical, "is_healthy_pullback", False)) and v_ratio < 0.8
+
+    # Fase bearish: confidence sudah dihitung dari flow_index, tidak dihukum ulang.
+    if not is_bullish_phase:
+        result["label"] = "Volume Tidak Dinilai (Fase Bearish)"
+        result["note"] = "Fase MARKDOWN/DISTRIBUTION sudah dipenalti lewat flow index."
+        return result
+
+    if is_bearish_action:
+        result["label"] = "Volume Tidak Dinilai (Aksi Exit)"
+        result["note"] = "Aksi AVOID/EXIT tidak memerlukan konfirmasi volume."
+        return result
+
+    result["is_applicable"] = True
+
+    obv_bearish = bool(obv_trend) and (
+        "Bearish Divergence" in str(obv_trend) or "Outflow" in str(obv_trend)
+    )
+
+    if is_dry_pullback:
+        result.update({
+            "state": "NETRAL",
+            "label": f"Volume Kering Wajar (Pullback Sehat {v_ratio:.2f}x)",
+            "confidence_delta": 0,
+            "note": "Volume kering saat pullback sehat = suplai habis, bukan pelemahan.",
+        })
+        return result
+
+    if v_ratio >= 1.3 and not obv_bearish:
+        delta = 8 if v_ratio >= 2.0 and not obv_bearish else 5
+        result.update({
+            "state": "CONFIRMED",
+            "label": f"Partisipasi Terkonfirmasi ({v_ratio:.2f}x)",
+            "confidence_delta": delta,
+            "note": (
+                f"Volume {v_ratio:.2f}x rata-rata 20 hari dan OBV mendukung "
+                f"({obv_trend or 'netral'})."
+            ),
+        })
+        return result
+
+    if v_ratio < 0.8 or (obv_bearish and v_ratio < 1.3):
+        # Volume kering tidak boleh mem-veto: hanya mengurangi keyakinan.
+        # OBV outflow pada volume TINGGI (>=1.3x) tidak dihukum karena itu
+        # gejala distribusi yang sudah ditangani gate struktural, bukan
+        # "kenaikan tanpa partisipasi" yang jadi fokus modul ini.
+        delta = -10 if (v_ratio < 0.8 and obv_bearish) else -5
+        reasons = []
+        if v_ratio < 0.8:
+            reasons.append(f"volume kering ({v_ratio:.2f}x)")
+        if obv_bearish:
+            reasons.append(f"OBV {obv_trend}")
+        result.update({
+            "state": "UNCONFIRMED",
+            "label": f"Partisipasi Belum Terkonfirmasi ({v_ratio:.2f}x)",
+            "confidence_delta": delta,
+            "note": (
+                "Kenaikan harga belum didukung partisipasi volume: "
+                + "; ".join(reasons)
+                + ". Aksi tidak diveto — tunggu letupan volume untuk konfirmasi."
+            ),
+        })
+        return result
+
+    if obv_bearish and v_ratio >= 1.3:
+        # Volume tinggi namun OBV divergen/outflow: sinyal campuran.
+        # Tidak diberi bonus keyakinan, tidak juga dihukum (gate struktural
+        # yang menangani distribusi berbasis volume).
+        result.update({
+            "state": "NETRAL",
+            "label": f"Volume Tinggi, OBV Divergen ({v_ratio:.2f}x)",
+            "confidence_delta": 0,
+            "note": (
+                f"Volume {v_ratio:.2f}x tinggi tetapi OBV {obv_trend}; "
+                "sinyal campuran — tanpa bonus maupun penalti keyakinan."
+            ),
+        })
+        return result
+
+    result.update({
+        "state": "NETRAL",
+        "label": f"Volume Normal ({v_ratio:.2f}x)",
+        "confidence_delta": 0,
+    })
+    return result
+
+
+def apply_volume_confidence(
+    unified_confidence: int,
+    volume_confirmation: dict[str, Any],
+    floor: int = 40,
+    ceiling: int = 95,
+) -> int:
+    """Terapkan delta konfirmasi volume ke confidence, dengan batas aman.
+
+    Penalti dibatasi agar volume tidak pernah menurunkan keyakinan sampai
+    level AVOID secara artifisial (soft modifier, bukan veto terselubung).
+    """
+    try:
+        delta = int(volume_confirmation.get("confidence_delta") or 0)
+    except (TypeError, ValueError):
+        delta = 0
+    if delta == 0:
+        return unified_confidence
+    adjusted = int(unified_confidence) + delta
+    return max(floor, min(ceiling, adjusted))
+
+
 def apply_kalman_veto_release(
     master_phase: str, master_action: str, kalman_release: bool,
-    mtf_hard_veto: bool = False,
+    mtf_bear_regime: bool = False,  # kompatibilitas: tidak lagi memblokir release
 ) -> tuple[str, str]:
     # Harga di atas Kalman (dan bukan heavy dump) mencabut veto absolut fase lama.
-    # Veto pada TF operasional TIDAK boleh dicabut reclaim TF harian.
-    if not kalman_release or mtf_hard_veto:
+    # Regime BEAR TF operasional kini hanya WARNING: reclaim Kalman tetap
+    # mencabut veto struktural, analisa lanjutan tidak dibatalkan.
+    if not kalman_release:
         return master_phase, master_action
     if any(word in master_action.upper() for word in ("AVOID", "EXIT", "CASH")):
         return "ACCUMULATION (KALMAN RECLAIM)", "ACCUMULATE (KALMAN RECLAIM)"
@@ -123,7 +300,8 @@ class PulseCoreOrchestrator:
             mtf_context = {
                 "available": False, "style": style, "states": {},
                 "decision": {"tf_operational": "4h", "trend": "UNKNOWN",
-                             "hard_veto": False, "context_penalty": 0,
+                             "hard_veto": False, "bear_regime": False,
+                             "context_penalty": 0,
                              "available": False, "reason": str(e)},
             }
 
@@ -235,9 +413,9 @@ class PulseCoreOrchestrator:
         # Kalman reclaim: harga di atas fair value mencabut veto struktural lama.
         kalman_release = bool(getattr(technical, "kalman_release", False)) if technical else False
         mtf_decision = mtf_context.get("decision") or {}
-        mtf_hard_veto = bool(mtf_decision.get("hard_veto"))
+        mtf_bear_regime = bool(mtf_decision.get("hard_veto") or mtf_decision.get("bear_regime"))
         master_phase, master_action = apply_kalman_veto_release(
-            master_phase, master_action, kalman_release, mtf_hard_veto
+            master_phase, master_action, kalman_release, mtf_bear_regime
         )
 
         # Unified Confidence Calculation (0 - 100%)
@@ -251,6 +429,19 @@ class PulseCoreOrchestrator:
                 unified_confidence = 74
             else:
                 unified_confidence = 58
+
+        # =========================================================================
+        # 4b. KONFIRMASI PARTISIPASI VOLUME (soft modifier — BUKAN veto)
+        # =========================================================================
+        # Risiko yang ditutup: fase MARKUP bisa lolos jadi "STRONG BUY / RIDE"
+        # padahal volume kering dan OBV divergen (kenaikan tanpa partisipasi).
+        # Volume hanya menggeser angka keyakinan + menambah catatan; `action`
+        # tidak pernah diubah oleh fungsi ini.
+        volume_confirmation = evaluate_volume_confirmation(
+            technical, master_phase, master_action
+        )
+        unified_confidence = apply_volume_confidence(unified_confidence, volume_confirmation)
+
 
         # Dynamic Buy Area Calculation
         eff_bandar = bandar_avg if bandar_avg and bandar_avg > 0 else curr_price
@@ -298,6 +489,8 @@ class PulseCoreOrchestrator:
                 "smart_money_flow_index": flow_index,
                 "buy_area": buy_area,
                 "cio_thesis": cio_thesis,
+                # Konfirmasi partisipasi volume (soft modifier, bukan veto).
+                "volume_confirmation": volume_confirmation,
             },
         }
 
@@ -551,12 +744,11 @@ class PulseCoreOrchestrator:
         if is_extended_peak:
             veto = True
 
-        # Veto diambil pada TF operasional. Daily bearish + 15m/4H bullish
-        # TIDAK lagi menggugurkan kandidat (sesuai desain MTF Kalman).
+        # Regime BEAR TF operasional BUKAN veto keras lagi: kandidat tidak
+        # ditolak hanya karena di bawah garis Kalman. Analisa tetap berjalan
+        # dan hanya ditandai WARNING: BEAR REGIME (gradasi risiko).
         mtf_dec = (state.get("mtf") or {}).get("decision") or {}
-        mtf_hard_veto = bool(mtf_dec.get("hard_veto"))
-        if mtf_hard_veto:
-            veto = True
+        mtf_bear_regime = bool(mtf_dec.get("hard_veto") or mtf_dec.get("bear_regime"))
 
         return {
             "ticker": ticker.upper().strip(),
@@ -585,11 +777,11 @@ class PulseCoreOrchestrator:
             "mtf_context_penalty": mtf_dec.get("context_penalty", 0),
             "veto": veto,
             "veto_reason": (
-                f"Tren {mtf_dec.get('tf_operational')} bearish pada garis Kalman"
-                if mtf_hard_veto else
                 "Sudah di puncak + rejection (RSI overbought + distribusi/dump)"
                 if is_extended_peak
                 else (f"Fase {phase} / kualitas {quality}" if "MARKDOWN" in phase or "DISTRIBUTION" in phase
                       else ("Distribusi whale" if whale_status == "Distribusi Whale" else ("Smart money net sell" if net_smart < -10_000_000_000 else None)))
             ),
+            "mtf_bear_regime": mtf_bear_regime,
+            "regime_warning": "WARNING: BEAR REGIME" if mtf_bear_regime else None,
         }

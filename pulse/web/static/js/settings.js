@@ -57,7 +57,16 @@
                     url += `?api_key=${encodeURIComponent(typedKey)}`;
                 }
 
-                const response = await fetch(url);
+                // Timeout klien: jika request menggantung (server sibuk / koneksi
+                // di-reset), tombol tetap pulih lewat blok finally di bawah.
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 15000);
+                let response;
+                try {
+                    response = await fetch(url, { signal: controller.signal });
+                } finally {
+                    clearTimeout(timer);
+                }
                 const data = await response.json();
 
                 if (!response.ok || data.error) {

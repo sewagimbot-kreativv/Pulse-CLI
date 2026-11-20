@@ -6,6 +6,7 @@ const js = fs.readFileSync(base + 'pulse/web/static/js/arch/multitf.js', 'utf8')
 const server = fs.readFileSync(base + 'pulse/web/server.py', 'utf8');
 const shell = fs.readFileSync(base + 'pulse/web/static/js/arch/shell.js', 'utf8');
 const html = fs.readFileSync(base + 'pulse/web/static/index.html', 'utf8');
+const css = fs.readFileSync(base + 'pulse/web/static/css/arch/overlays.css', 'utf8');
 
 let pass = 0, fail = 0;
 const chk = (label, cond, extra) => {
@@ -31,9 +32,18 @@ chk('server memakai resample_weekly untuk fallback', /resample_weekly\(raw\)/.te
 chk('server tidak memasukkan 1wk ke intraday', !/_CHART_INTRADAY[^\\n]*1wk/.test(server));
 chk('judul tab memakai TIMEFRAME', /KONTEKS STRUKTUR PER TIMEFRAME/.test(shell));
 chk('cache-busting script/CSS diperbarui',
-    /multitf\.js\?v=20261119_mtf_smalltf_v1/.test(html) &&
-    /shell\.js\?v=20261119_mtf_smalltf_v1/.test(html) &&
-    /overlays\.css\?v=20261119_mtf_smalltf_v1/.test(html));
+    /multitf\.js\?v=20261119_kalman_v3/.test(html) &&
+    /shell\.js\?v=20261120_ui_v2/.test(html) &&
+    /overlays\.css\?v=20261120_ui_v2/.test(html));
+chk('MULTI-TF mengonsumsi deret kalman dari /api/history',
+    /j\.kalman/.test(js) && /res\.kalman/.test(js) && /kalman: \(j && Array\.isArray/.test(js));
+chk('MULTI-TF menggambar garis kalman + segmen tren',
+    /arch-mtf-kalman/.test(js) && /arch-mtf-price/.test(js) &&
+    /is-bull/.test(js) && /is-bear/.test(js));
+chk('MULTI-TF punya skala waktu per panel',
+    /arch-mtf-axis/.test(js) && /fmtStamp\(/.test(js) && /arch-mtf-axis/.test(css));
+chk('MULTI-TF punya badge BULLISH/BEARISH',
+    /BULLISH/.test(js) && /BEARISH/.test(js) && /arch-mtf-trend/.test(css));
 
 console.log('\n=== RESULT: ' + pass + ' passed, ' + fail + ' failed ===');
 process.exit(fail ? 1 : 0);

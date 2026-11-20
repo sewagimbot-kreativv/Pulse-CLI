@@ -82,6 +82,14 @@
             return;
         }
 
+        if (lower === 's') {
+            e.preventDefault();
+            if (window.PulseArchBar && typeof window.PulseArchBar.toggleScreener === 'function') {
+                window.PulseArchBar.toggleScreener();
+            }
+            return;
+        }
+
         if (lower === 'a') {
             e.preventDefault();
             if (window.PulseArchBar) window.PulseArchBar.openReservoir(true);

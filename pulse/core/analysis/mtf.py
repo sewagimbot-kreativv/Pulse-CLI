@@ -250,14 +250,19 @@ def build_mtf_context(
     confirm = states.get(confirm_tf) or {} if confirm_tf else {}
     daily_bear = states.get("1d", {}).get("trend") == "BEAR"
 
-    hard_veto = bool(op["available"] and op["trend"] == "BEAR")
+    # BEAR regime TF operasional bukan lagi veto keras: hanya WARNING
+    # (WARNING: BEAR REGIME) - analisa lanjutan tetap dijalankan.
+    bear_regime = bool(op["available"] and op["trend"] == "BEAR")
     penalty = (1 if confirm.get("trend") == "BEAR" else 0) + (
         1 if daily_bear and op_tf != "1d" else 0
     )
     decision = {
         "tf_operational": op_tf,
         "trend": op["trend"],
-        "hard_veto": hard_veto,
+        "bear_regime": bear_regime,
+        # hard_veto dipertahankan untuk kompatibilitas kontrak lama:
+        # kini hanya penanda regime BEAR, bukan sinyal veto keras.
+        "hard_veto": bear_regime,
         "confirm_tf": confirm_tf,
         "confirm_trend": confirm.get("trend"),
         "context_penalty": penalty,

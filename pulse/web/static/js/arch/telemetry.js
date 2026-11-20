@@ -6,6 +6,7 @@
 //   - getOrchestratorData(ticker) → dow.* (promise ter-cache di orchestrator.js)
 //   - detectOBVDivergence() / detectVPDivergence() → fungsi chart.js
 // Nilai yang tidak tersedia ditampilkan '—' (bukan angka karangan).
+// Panel ini SELALU ditampilkan: tidak ada lagi toggle Flow yang mematikannya.
 // ==========================================================================
 (function () {
     'use strict';
@@ -31,7 +32,7 @@
         none: 'Tidak ada sinyal'
     };
 
-    var state = { ticker: null, lastData: null, flowEnabled: true };
+    var state = { ticker: null, lastData: null };
 
     function byId(id) { return document.getElementById(id); }
 
@@ -91,13 +92,6 @@
         state.lastData = data || null;
         var dow = (data && data.dow) || {};
 
-        if (!state.flowEnabled) {
-            ['dow', 'asing', 'smart', 'prov'].forEach(function (id) {
-                set(id, '\u2014', 'Flow dinonaktifkan (chip Flow OFF)', '');
-            });
-            return;
-        }
-
         if (dow.phase) {
             var up = String(dow.phase).toUpperCase();
             var cls = up.indexOf('MARKDOWN') !== -1 ? 'neg'
@@ -124,15 +118,6 @@
         }
     }
 
-    function setFlowEnabled(on) {
-        state.flowEnabled = !!on;
-        var grid = byId('arch-tel-grid');
-        if (grid) grid.classList.toggle('flow-off', !state.flowEnabled);
-        // Tampilkan status OFF segera, walau payload orchestrator belum tiba.
-        // Saat data tiba, refresh() akan memanggil renderOrchestrator lagi.
-        renderOrchestrator(state.lastData || {});
-    }
-
     function refresh(ticker) {
         var t = (ticker || window.activeSingleTicker || 'IHSG').toUpperCase();
         state.ticker = t;
@@ -143,12 +128,6 @@
         window.getOrchestratorData(t).then(function (d) {
             if (state.ticker !== t) return; // guard anti-race
             if (!d || d.success === false) {
-                if (!state.flowEnabled) {
-                    ['dow', 'asing', 'smart', 'prov'].forEach(function (id) {
-                        set(id, '\u2014', 'Flow dinonaktifkan (chip Flow OFF)', '');
-                    });
-                    return;
-                }
                 set('asing', '\u2014', 'Orchestrator belum merespons', '');
                 set('smart', '\u2014', 'Orchestrator belum merespons', '');
                 set('prov', '\u2014', 'Tanpa payload orchestrator', '');
@@ -167,10 +146,8 @@
             new MutationObserver(function () { refresh(sym.textContent); })
                 .observe(sym, { childList: true, characterData: true, subtree: true });
         }
-        var flowOn = !window.activeIndicators || window.activeIndicators.flow !== false;
-        setFlowEnabled(flowOn);
         refresh();
     }
 
-    window.PulseArchTelemetry = { init: init, refresh: refresh, setFlowEnabled: setFlowEnabled };
+    window.PulseArchTelemetry = { init: init, refresh: refresh };
 })();

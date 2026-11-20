@@ -230,7 +230,7 @@
 #ind-bb2  { --chip-accent: var(--ind-bb2); }
 #ind-rsi  { --chip-accent: var(--ind-rsi); }
 #ind-obv  { --chip-accent: var(--ind-obv); }
-#ind-flow { --chip-accent: var(--ind-flow); }
+#ind-kalman { --chip-accent: var(--ind-kalman); }
 #ind-vpd  { --chip-accent: var(--ind-vpd); }
 
 /* Sel LEVELS (dibuat modul arch) memicu applyPlanOverlay(). */

@@ -8,6 +8,147 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Halaman 8402 sering gagal memuat aset (`ERR_CONNECTION_RESET`) dan tombol
+  Sumopod macet di "⏳ Detecting...".** Penyebab: `DualStackServer` memakai
+  `request_queue_size` default `socketserver` = **5**, sedangkan halaman arch
+  memuat ±40 aset paralel. Backlog 5 membuat koneksi berlebih di-reset: pada
+  uji Chromium, 6 dari 30 aset gagal; setelah dinaikkan ke 128 (batas
+  `somaxconn` macOS), 0 dari 30. Selain itu `fetchSumopodModels` kini memakai
+  timeout klien 15 detik (`AbortController`) sehingga tombol selalu pulih lewat
+  blok `finally`. Cache-busting `settings.js` → `?v=20261120_sumopod_timeout_v1`.
+- **Panel verdict menggantung saat prewarm.** `VerdictScreener` sebelumnya
+  membuat event loop kedua (`asyncio.run`) sementara orchestrator berjalan di
+  loop bersama `run_async`. Sekarang seluruh batch dijalankan sebagai satu
+  coroutine di loop bersama, dengan konkurensi dibatasi semaphore.
+
+### Added
+- **Panel baru "VERDICT SCREENER" di bawah Screener Matrix** (mockup: search +
+  chip SEMUA/BUY/WAIT/AVOID + badge verdict dengan confidence %). Endpoint
+  `GET /api/screener/verdicts` mengagregat **35 emiten** dari `UNIVERSE_PRESETS`
+  + IHSG memakai `PulseCoreOrchestrator`—bukan engine baru dan bukan angka
+  karangan. Mapping: `AVOID/EXIT/CASH` → AVOID, `TAKE PROFIT/REDUCE` → WAIT,
+  `STRONG BUY/RIDE` → BUY, `ACCUMULATE` → BUY bila confidence ≥70 else WAIT.
+  Baris IHSG ditandai `INDEKS` tanpa persentase palsu. Prewarm background
+  konkurensi 3 + cache TTL 180s (stale-while-revalidate): endpoint selalu instan,
+  UI polling 3s sampai baris terisi, dan hasilnya ditulis ke `_orchestrated_cache`
+  sehingga klik emiten di panel langsung membuka analisa penuh.
+  `js/arch/verdict-screener.js` + `css/arch/verdict-screener.css` merender panel
+  di ruang kosong dock yang sudah ada — tanpa menu/sidebar baru. Cache-busting
+  `?v=20261120_verdict_v1`. Lihat `DECISIONS.md` §14.
+- **Indikator konfirmasi volume langsung di Screener Matrix (panel yang terlihat
+  saat tab SCREENER aktif).** Sebelumnya chip `volume_confirmation` hanya tampil
+  di Decision Gate Strip — panel itu **disembunyikan** saat mode screener
+  (`shell.css:204-207`), dan `/api/screener/matrix` tidak lewat orchestrator
+  sehingga tidak punya field tersebut. Kini server.py menambahkan helper
+  `_volume_fields_for_row()` (sumber: `verdict.volume_confirmation` dari
+  orchestrator, fallback `rel_vol` scanner) dan menyertakan `volume_state`,
+  `volume_ratio`, `volume_label`, `volume_delta` di semua preset matrix.
+  `js/screener.js` merender badge ringkas `🟢1.31x` / `🟡0.56x` di kolom ACTION
+  dengan tooltip label + delta — tanpa kolom baru (dock 345px sudah padat).
+  Ambang identik dengan engine (≥1.3x / <0.8x). Tidak ada `action`, `phase`,
+  `notch`, `cr3`, atau gate yang diubah. Cache-busting `screener.js` naik ke
+  `?v=20261120_volconf_v2`. Lihat `DECISIONS.md` §13.
+- **Chip konfirmasi volume di Decision Gate Strip (`#dg-volconf`) + catatan di
+  dock RENCANA EKSEKUSI.** Backend `build_decision_gate()` kini meneruskan
+  `volume_confirmation` (pass-through dari orchestrator) dan, saat status
+  `UNCONFIRMED`, menambahkan satu kalimat alasan berisi rasio volume apa adanya
+  (mis. `Partisipasi Belum Terkonfirmasi (0.50x) — …`). Frontend
+  (`js/orchestrator.js`) merender chip `VOL OK +8` (hijau) / `VOL BELUM -10`
+  (amber) dengan tooltip berisi label & catatan lengkap; `js/arch/decision.js`
+  menambahkan `label` ke baris catatan dock. Chip disembunyikan saat `NETRAL`
+  agar strip tetap ringkas. **Tidak ada gate, status, atau veto yang berubah** —
+  volume tetap soft modifier. Cache-busting aset dinaikkan ke
+  `?v=20261120_volconf_v1`. Lihat `DECISIONS.md` §13.
+- **Konfirmasi partisipasi volume pada Master Verdict (`verdict.volume_confirmation`).**
+  Sebelumnya fase `MARKUP` dapat menghasilkan `STRONG BUY / RIDE` walau
+  `volume_ratio` kering dan OBV divergen — volume sudah dihitung di
+  `TechnicalAnalyzer` tetapi tidak pernah dipakai saat sintesis verdict.
+  Kini `pulse/core/orchestrator.py` menambahkan `evaluate_volume_confirmation()`
+  + `apply_volume_confidence()` sebagai **soft modifier**:
+  - `CONFIRMED` (`volume_ratio >= 1.3x`, OBV tidak divergen) → confidence `+5`
+    (`+8` bila `>= 2.0x`), dibatasi maksimum 95.
+  - `NETRAL` (`0.8x – 1.3x`) → tanpa perubahan.
+  - `UNCONFIRMED` (`< 0.8x` atau OBV melemah pada volume `< 1.3x`) → confidence
+    `-5` s/d `-10`, dengan lantai 40.
+  - `volume_ratio >= 1.3x` namun OBV divergen → `NETRAL` (sinyal campuran).
+  **`action` tidak pernah diubah** — volume tidak mem-veto keputusan. Guardrail:
+  fase `MARKDOWN`/`DISTRIBUTION` tidak dihukum dua kali (sudah dipenalti
+  `flow_index`), aksi `AVOID/EXIT/CASH/SELL/STOP` tidak dinilai, dan pullback
+  sehat ber-volume kering dikecualikan (volume kering = suplai habis, sejalan
+  `dow/rules.py`). Kontrak payload diperluas tanpa breaking change.
+  Lihat `DECISIONS.md` §13.
+
+### Changed
+- **Regime BEAR di bawah garis Kalman tidak lagi mem-veto seluruh analisa.**
+  Decision Gate Strip kini menampilkan status **`WARNING`** dengan label
+  `WARNING: BEAR REGIME` alih-alih `VETO`, sehingga gate struktur, flow,
+  provenance, `trigger`/`entry_note`, serta `reasons` (mis. `Reclaim MA21
+  Post-Wick Sweep`, peringatan serapan whale) tetap dihitung dan ditampilkan.
+  Veto keras kini hanya berasal dari penyebab struktural/distribusi
+  (`confluence_veto == "AVOID"`, aksi `AVOID`/`EXIT`/`CASH`/`SELL`/`STOP`,
+  peak-rejection RSI ≥ 72, distribusi whale, net-sell ekstrem). Kontrak payload
+  diperluas tanpa breaking change: MTF `decision` menambah `bear_regime`
+  (`hard_veto` tetap dikirim sebagai alias), dan `decision_gate` menambah
+  `bear_regime` + `regime_warning` dengan nilai `status` baru `WARNING`.
+  Screener/funnel tidak lagi menggugurkan kandidat hanya karena regime BEAR.
+  Lihat `DECISIONS.md` §12.
+
+### Added
+- **Dock kanan dilebarkan sedikit (`--dock-w` 315px → 345px; 300px di layar
+  ≤1180px) dan komposisi hasil screener disesuaikan** agar tidak ada teks yang
+  terpotong: kolom Ticker/Price/Chg%/Action dibagi ulang `23/21/16/40%`
+  (Action semula 30%), badge ticker & harga dipadatkan, dan pill Action kini
+  **membungkus** (`white-space: normal`) alih-alih `text-overflow: ellipsis` —
+  label panjang seperti `WHALE ACCUM` tampil utuh. Lebar dock tetap tidak
+  berubah saat berganti mode decision ⇄ screener.
+
+- **Tombol `SCREENER` menggantikan `CARI EMITEN` di command bar atas** (hotkey
+  `s`); tab SCREENER bawah dihapus. Klik mengganti **isi dock kanan** antara
+  panel decision dan preset + hasil screener — chart tetap bersebelahan, dock
+  tidak melebar, tabel dipadatkan jadi 4 kolom. Klik lagi / DECISION / `P`
+  mengembalikan panel decision. Pencarian emiten tetap lewat `/` & quick-pill.
+
+- **Telemetri 6 kolom selalu menyala.** Jalur OFF (chip Flow → `setFlowEnabled`,
+  status "Flow dinonaktifkan") dihapus; markup/CSS panel tidak berubah.
+- **Chip Flow digantikan chip `KALMAN`** (default ON). Garis fair value Kalman
+  (ungu gelap matte `#8B5CF6`, mudah dibedakan dari candle) digambar di skala
+  harga chart, terpisah dari koridor `LEVELS`. Warna yang sama dipakai di panel
+  MULTI-TF.
+- **BB1 (20, 0.7) lebih ringan**: dua garis abu-putih kini putus-putus, dengan
+  zona fill transparan tipis di antara upper/lower (dua area series translusen
+  yang bertumpuk karena LightweightCharts 4.0.1 belum punya `topValue`).
+- **Deret Kalman kanonik di `/api/history`.** Dihitung sekali oleh
+  `KalmanFilter1D` (q `1e-3`, r `0.01`), ikut ter-cache, dan payload lama
+  otomatis disembuhkan tanpa fetch tambahan. Dipakai chart utama + MULTI-TF.
+- **MULTI-TF lebih informatif**: garis Kalman, segmen harga hijau/merah sesuai
+  posisi terhadap Kalman, badge `BULLISH`/`BEARISH`/`NETRAL`, dan skala waktu
+  awal/tengah/akhir per panel (Asia/Jakarta untuk intraday).
+
+- **HUD LEVELS OFF jadi strip ringkas** (ledger disembunyikan, `R:R · MTF · Kal`
+  tetap terbaca) agar tidak menutup area analisa chart.
+- **Warna EMA21/EMA50 ditukar**: EMA21 cyan `#38bdf8`, EMA50 oranye `#f0883e`.
+
+### Fixed
+- **Tab MULTI-TF tidak lagi membuat chart utama kena throttle Yahoo.** Sebelumnya
+  tab MULTI-TF menembakkan 4 request TF paralel (`Promise.all`) dan tiap TF punya
+  rantai fallback sendiri (±10 request Yahoo serentak) — Yahoo membalas SEMUANYA
+  dengan frame kosong (throttle per laju request, bukan per ticker), semua sumber
+  gagal, dan chart utama menampilkan 503 "Data historis … tidak tersedia
+  sementara". Perbaikan tiga lapis: (1) `arch/multitf.js` fetch **berurutan** +
+  render panel progresif (skeleton grid dulu); (2) `server.py` menambah
+  **throttle upstream global** `_throttle_upstream()` — semua request Yahoo
+  diantri dengan jarak 0.45s (env `FIOS_YAHOO_MIN_INTERVAL_S`; reservasi slot di
+  dalam lock, tidur di luar lock), berlaku lintas endpoint bukan hanya MULTI-TF;
+  (3) backoff retry sumber pertama dinaikkan 0.35s → 1–1.3s karena throttle
+  Yahoo biasanya bertahan beberapa detik. Regresi di
+  `tests/test_web/test_server_history.py` mematikan throttle lewat fixture
+  autouse agar sesi test tetap cepat.
+
+- **Garis harga di panel MULTI-TF tidak putus lagi saat warna berubah.** Segmen
+  baru kini dimulai dari titik terakhir segmen sebelumnya; regresi
+  `scratch/test_multitf_spark.cjs` memeriksa semua titik downsample tetap punya
+  polyline (diuji untuk 24, 53, dan 3725 bar).
+
 - **Marker `⏳ OPEN` tidak lagi bertumpuk.** `buildMarkers()` menggabungkan
   sinyal jurnal identik pada tanggal yang sama menjadi satu marker dengan
   label `⏳ OPEN ×N`, dan `SignalJournal.record()` menolak duplikat entri open

@@ -10,7 +10,7 @@
     var FOOT_KEYS = [
         '<kbd class="arch-kbd">[/]</kbd> Ganti Emiten',
         '<kbd class="arch-kbd">[&#8593;/&#8595;]</kbd> Watchlist',
-        '<kbd class="arch-kbd">[1-5]</kbd> Timeframe',
+        '<kbd class="arch-kbd">[1-9]</kbd> Timeframe',
         '<kbd class="arch-kbd">[H]</kbd> Heikin Ashi',
         '<kbd class="arch-kbd">[L]</kbd> Level Plan',
         '<kbd class="arch-kbd">[W]</kbd> Watchlist',
@@ -28,13 +28,12 @@
         '<div class="arch-tabs" role="tablist" id="arch-tabs">' +
         '<button type="button" class="arch-tab is-active" data-arch-view="terminal" role="tab">TERMINAL</button>' +
         '<button type="button" class="arch-tab" data-arch-view="multitf" role="tab">MULTI-TF</button>' +
-        '<button type="button" class="arch-tab" data-arch-view="screener" role="tab">SCREENER</button>' +
         '</div>';
 
     var BAR_RIGHT = '' +
         '<button type="button" class="arch-btn" data-arch-toggle="rail" title="Sembunyikan/tampilkan watchlist">WATCHLIST <kbd>W</kbd></button>' +
         '<button type="button" class="arch-btn" data-arch-toggle="dock" title="Sembunyikan/tampilkan panel keputusan">DECISION <kbd>P</kbd></button>' +
-        '<button type="button" class="arch-btn" id="arch-ticker-btn" title="Fokus kolom pencarian emiten">CARI EMITEN <kbd>/</kbd></button>' +
+        '<button type="button" class="arch-btn" id="arch-screener-btn" title="Buka preset &amp; hasil screener (tekan lagi untuk kembali)">SCREENER <kbd>S</kbd></button>' +
         '<button type="button" class="arch-btn" id="arch-command-btn" title="Palet perintah (Ctrl/Cmd+K)">PERINTAH</button>' +
         '<button type="button" class="arch-btn" id="arch-theme-btn" title="Rotasi tema">TEMA</button>' +
         '<button type="button" class="arch-btn" id="arch-classic-btn" title="Kembali ke layout klasik">CLASSIC</button>';
@@ -91,21 +90,23 @@
             '<div class="arch-sc-head">' +
             '<div><div class="arch-sc-title">KONTEKS STRUKTUR PER TIMEFRAME</div>' +
             '<div class="arch-sc-sub">5m &rarr; 15m &rarr; 4H &rarr; 1W (candle mingguan, bukan lookback 7 hari). ' +
-            'Harga &amp; rentang per TF. Indikator teknikal tetap di tab Terminal agar tidak dihitung dua kali.</div></div>' +
+            'Harga + garis Kalman &amp; skala waktu per TF. Hijau = di atas Kalman, merah = di bawah; deret dari /api/history.</div></div>' +
             '</div>' +
             '<div id="arch-mtf"></div>' +
             '</section>' +
-            '<section class="arch-view" id="arch-view-screener">' +
-            '<div class="arch-sc-head">' +
-            '<div><div class="arch-sc-title">SCREENER MATRIX</div>' +
-            '<div class="arch-sc-sub">Tabel produksi (preset &amp; funnel) dipakai apa adanya. ' +
-            '&#9889; <b>Radar Scalper</b> memakai universe yang dipilih pada dropdown di kartu bawah \u2014 ' +
-            'bila hasilnya 0, ganti ke <b>&#9889; Scalper Momentum (Spike)</b>.</div></div>' +
-            '</div>' +
-            '<div class="arch-sc-slot" id="arch-sc-slot"></div>' +
-            '</section>' +
             '</main>' +
-            '<aside class="arch-dock" id="arch-dock"></aside>' +
+            // Dock kanan = SATU slot aktif: decision (default) bergantian dengan
+            // screener. Chart di main tidak pernah diganti / ditutup.
+            '<aside class="arch-dock" id="arch-dock">' +
+            '<div class="arch-dock-slot arch-dock-decision" id="arch-decision-slot"></div>' +
+            '<div class="arch-dock-slot arch-dock-screener" id="arch-screener-slot">' +
+            '<div class="arch-sc-head arch-dock-sc-head">' +
+            '<div><div class="arch-sc-title">SCREENER MATRIX</div>' +
+            '<div class="arch-sc-sub">Preset &amp; hasil produksi. Radar Scalper memakai universe terpilih; ' +
+            'bila kosong, coba &#9889; Scalper Momentum.</div></div>' +
+            '</div>' +
+            '</div>' +
+            '</aside>' +
             '</div>';
     }
 

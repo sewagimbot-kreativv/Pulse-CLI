@@ -72,13 +72,13 @@
             ov.appendChild(el);
         });
 
-        // ---- 5. Screener tab ----
-        move(byId('screener-matrix-card'), byId('arch-sc-slot'));
-
-        // ---- 6. Dock kanan = AI Command Center (menggantikan decision bento) ----
+        // ---- 5/6. Dock kanan = SATU slot aktif, bergantian ----
+        // Screener tidak membuka halaman baru: kartu produksinya dipindah ke
+        // slot screener di dalam dock yang sama dengan AI Command Center.
         // Panel keputusan (sinyal/level/sizing) TIDAK dihapus: decision.js
         // memindahkannya ke blok "Rencana" di panel ANALITIK (#arch-plan).
-        move(byId('ai-assistant-card'), byId('arch-dock'));
+        move(byId('ai-assistant-card'), byId('arch-decision-slot'));
+        move(byId('screener-matrix-card'), byId('arch-screener-slot'));
 
         // ---- 7. Reservoir: analitik klasik yang tetap hidup ----
         // Hanya kartu BERISI yang dipindahkan. Sisa `#m3-omnibar` (brand saja)

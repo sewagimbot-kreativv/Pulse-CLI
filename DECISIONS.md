@@ -282,3 +282,247 @@ Dokumen ini mencatat keputusan desain teknis penting yang diambil selama pengemb
   * Riset `docs/edge_calibration.md` tetap dihormati: label `net_edge` negatif untuk intraday dipertahankan; fitur ini memperbaiki geometri entry, bukan mengklaim edge baru.
 * **Menunggu kalibrasi**: ambang `TF_EPS_PCT` (0,02%/0,06%/0,12% per bar) dan minimum keluarga konfluensi perlu diukur ulang dari `data/signals/journal.jsonl` per gaya & regime sebelum dijadikan default final.
 
+
+---
+
+## 10. Telemetri Always-On, Chip Kalman & Visualisasi MULTI-TF
+* **Keputusan**:
+  * Telemetri 6 kolom (`OBV · VPD · Fase Dow · Asing · Smart Money · Provenance`)
+    **selalu ditampilkan**. Jalur OFF (`flowEnabled`, `setFlowEnabled()`, teks
+    "Flow dinonaktifkan", kelas `flow-off`) dihapus. Markup, label, warna, grid
+    3×2 / 2 kolom pada breakpoint, posisi di bawah chart, dan sumber
+    `getOrchestratorData()` **tidak diubah satu pun**.
+  * Chip `Flow` di grid 4×2 digantikan chip `KALMAN` (default ON) yang
+    menampilkan/menyembunyikan **garis fair value Kalman** di chart harga.
+    Garis koridor upper/lower tetap menjadi milik chip `LEVELS` — dua konsep
+    ini sengaja dipisah: garis mengikuti waktu vs price line horizontal.
+  * Deret Kalman dihitung **sekali** di backend memakai `KalmanFilter1D` yang
+    sama dengan orchestrator (q `1e-3`, r `0.01`), dikirim sebagai
+    `/api/history.kalman`, lalu dikonsumsi read-only oleh chart utama dan
+    keempat panel MULTI-TF. Payload cache lama disembuhkan otomatis tanpa
+    fetch tambahan. Tidak ada implementasi Kalman kedua di frontend.
+  * MULTI-TF kini menggambar 2 polyline (harga + Kalman) dengan indeks
+    downsample yang sama. Segmen harga hijau saat close ≥ Kalman dan merah
+    saat close < Kalman; badge `BULLISH` (di atas + slope naik), `BEARISH`
+    (di bawah + slope turun), sisanya `NETRAL`. Skala waktu 3 titik
+    (awal/tengah/akhir) memakai Asia/Jakarta untuk intraday dan `dd MMM yy`
+    untuk candle mingguan.
+* **Rasionalisasi**:
+  * Telemetri adalah konteks alur dana, bukan efek samping toggle indikator.
+    Mematikannya justru menghilangkan provenance saat data broker EOD absen —
+    kondisi yang paling membutuhkan kejujuran data.
+  * Garis Kalman memberi arti visual pada guardrail `kalman_release` yang sudah
+    dipakai engine: pengguna bisa melihat langsung kapan harga reclaim /
+    kehilangan ekuilibrium, tanpa menyentuh LEVELS.
+  * Satu deret kanonik mencegah chart, MULTI-TF, dan decision gate menampilkan
+    nilai ekuilibrium yang berbeda (doktrin `AGENTS.md §7`).
+* **Dampak**: chip produksi tetap 7 + LEVELS = 4×2; tes layout dan kontrak
+  `/api/history` diperbarui, dokumen desain diselaraskan.
+
+
+---
+
+## 11. Penyesuaian Retakan Chart & Command Bar
+* **Keputusan**:
+  * Warna EMA21 dan EMA50 ditukar: EMA21 `#38bdf8` (cyan), EMA50 `#f0883e`
+    (oranye), token `--ind-ema` mengikuti EMA21.
+  * Saat chip `LEVELS` nonaktif, HUD rencana menyusut menjadi strip ringkas:
+    ledger level disembunyikan, verdict/confidence dipadatkan, dan metrik
+    `R:R · MTF · Kal` tetap tampil dalam satu baris. Ini mengembalikan ruang
+    analisa chart tanpa menghilangkan konteks.
+  * Tombol `CARI EMITEN` di command bar digantikan tombol `SCREENER` (hotkey
+    `s`); tab SCREENER di rail bawah dihapus. Saat ditekan, **isi panel kanan**
+    (`#arch-dock`) bergantian antara panel decision (default) dan preset +
+    hasil screener — chart di `#arch-view-terminal` tetap tampil bersebelahan
+    dan lebar dock tidak diubah (315px / 280px). Klik kedua, tombol DECISION,
+    atau hotkey `P` mengembalikan panel decision. Pencarian emiten tetap lewat
+    `/` dan quick-pill.
+* **Rasionalisasi**: HUD penuh dengan pesan "Level disembunyikan" memakan area
+  chart justru saat pengguna tidak ingin melihat level. Screener tidak perlu
+  halaman baru — kartu produksinya cukup dipindah ke slot dock yang sama,
+  dengan tabel dipadatkan ke 4 kolom esensial (Ticker/Price/Chg%/Action) agar
+  chart utama tetap jelas dan lebar dock tidak bertambah.
+* **Dampak**: zero-scroll dan grid 4×2 tidak berubah; runtime test diperluas
+  untuk tab bawah 2 tombol, dock 2 slot, chart tetap aktif, screener
+  bersebelahan tanpa overlap, dan HUD ringkas.
+
+
+---
+
+## 12. Regime BEAR di Bawah Kalman = WARNING, Bukan Veto Keras
+
+* **Konteks**: Keputusan §9 menetapkan veto keras begitu tren **TF operasional**
+  `BEAR` (harga di bawah garis Kalman + velocity negatif + BOS turun). Di
+  praktik hasilnya terlalu agresif: satu kondisi regime langsung mengunci
+  seluruh hasil analisa. Contoh nyata pada emiten `DEWI` (TF 4H): strip
+  menampilkan `DEWI · VETO · 2/3`, padahal gate struktur, flow, dan provenance
+  sebenarnya terpenuhi/sedang dinilai dan `Reclaim MA21 Post-Wick Sweep` serta
+  peringatan serapan whale tetap informatif. Semua pembacaan lanjutan menjadi
+  tidak terpakai hanya karena posisi harga di bawah Kalman.
+* **Keputusan**:
+  * Regime `BEAR` pada TF operasional **tidak lagi menjadi veto keras**. Status
+    gate naik menjadi **`WARNING`** dengan label eksplisit
+    `WARNING: BEAR REGIME`, dan seluruh analisa lain (struktur, flow,
+    provenance, trigger/`entry_note`, `reasons`) tetap dijalankan serta
+    ditampilkan.
+  * Veto keras kini **hanya** dari penyebab struktural/distribusi: normalisasi
+    `confluence_veto == "AVOID"` dan kata aksi `AVOID / EXIT / CASH / CUT LOSS /
+    SELL / STOP` (`_has_veto`). Peak-rejection (`RSI ≥ 72` + dump/distribusi/
+    climax) dan distribusi whale / net-sell ekstrem tetap mem-veto.
+  * Reclaim Kalman (`kalman_release`) mencabut veto struktural lama tanpa syarat
+    regime — sebelumnya diblokir bila TF operasional `BEAR`.
+  * Kontrak data diperluas, bukan dipatahkan: `decision` MTF mengirim
+    `bear_regime` (baru) dan tetap mengirim `hard_veto` dengan nilai identik
+    sebagai alias kompatibilitas. `decision_gate` mengirim `bear_regime` dan
+    `regime_warning`; `status` mengenal nilai baru `WARNING`.
+  * UI: `#dg-regime` di strip menampilkan `WARNING: BEAR REGIME` (amber), kelas
+    `is-warning` mewarnai badge status, CSS `#dg-regime:empty` disembunyikan
+    agar baris meta tidak menyisakan ruang kosong.
+  * Funnel/screener tidak lagi menggugurkan kandidat hanya karena `BEAR`
+    (sebelumnya `summary["veto"]` True membuat kandidat hilang dari daftar).
+    Funnel tetap menghormati veto struktural, `MARKDOWN`/`DISTRIBUTION`,
+    `AVOID`/`HIGH_RISK`, distribuksi whale, dan net-sell ekstrem.
+* **Rasionalisasi**:
+  * Preseden §9 dan poin 6 tetap berlaku dan kini ditegaskan: **veto keras yang
+    terlalu sering mengosongkan funnel merusak nilai alat**. Regime adalah
+    konteks ukuran posisi (sizing) dan tingkat kehati-hatian, bukan tombol mati
+    seluruh analisa.
+  * Pengguna tetap mendapat informasi penuh: bahaya regime tidak disembunyikan,
+    ia dipromosikan menjadi label `WARNING` yang terlihat, bukan menghapus
+    temuan `Reclaim MA21`, serapan whale, dan rencana entry.
+  * Tidak ada perhitungan baru maupun duplikasi I/O — perubahan murni di lapisan
+    konsumsi state sesuai doktrin §7 (`Calculate Once, Consume Everywhere`).
+* **Dampak**: `apply_kalman_veto_release()` tidak lagi menerima pengecualian
+  regime; 3 unit test diperbarui (`test_mtf.py`) untuk kontrak `WARNING`, dan
+  `test_decision_gate.py` + `test_kalman_structure_guardrail.py` tetap hijau.
+  Veto struktural (distribusi, peak-rejection, `AVOID`) **tidak dilonggarkan** —
+  hanya regime Kalman yang berubah dari blokir menjadi peringatan.
+
+---
+
+## 13. Volume sebagai Konfirmasi (Soft Modifier), Bukan Veto
+
+* **Konteks**: `TechnicalAnalyzer` sudah menghitung `volume_ratio`,
+  `volume_spike`, `obv_trend`, `cmf_20`, dan `mfi_14`, tetapi sintesis Master
+  Verdict di `orchestrator.py` **tidak pernah** memakainya. Akibatnya fase
+  `MARKUP` dapat keluar sebagai `STRONG BUY / RIDE` walau `volume_ratio` 0.6x
+  dan OBV menandai `Bearish Divergence (Volume Drop)` — kenaikan harga tanpa
+  partisipasi pasar lolos tanpa catatan. Volume hanya masuk secara tidak
+  langsung lewat `flow_index += cmf_20 * 25`, yang menggeser angka confidence
+  tanpa menyatakan status konfirmasi.
+* **Keputusan**:
+  * Ditambahkan `evaluate_volume_confirmation(technical, phase, action)` dan
+    `apply_volume_confidence(confidence, result)` di `orchestrator.py`, serta
+    field payload baru `verdict.volume_confirmation`
+    (`state`, `label`, `volume_ratio`, `volume_spike`, `obv_trend`,
+    `cmf_signal`, `confidence_delta`, `is_applicable`, `note`).
+  * **Volume tidak pernah mem-veto.** Modul ini murni menggeser `confidence`
+    dan menambah catatan naratif; `action` hanya diubah oleh
+    `apply_kalman_veto_release()` dan blok resolusi fase. Regresi ini dijaga
+    unit test (`test_action_tidak_pernah_diubah_oleh_modifier_volume`).
+  * Ambang & delta: `>= 1.3x` + OBV sehat → `CONFIRMED` (`+5`; `+8` bila
+    `>= 2.0x`), `0.8x–1.3x` → `NETRAL` (`0`), `< 0.8x` atau OBV melemah pada
+    volume `< 1.3x` → `UNCONFIRMED` (`-5`; `-10` bila keduanya). Total
+    confidence di-clamp `40..95` agar penalti volume tidak menjatuhkan keyakinan
+    ke level `AVOID` secara artifisial.
+  * `volume_ratio >= 1.3x` dengan OBV divergen = **sinyal campuran** →
+    `NETRAL`. Volume tinggi membuktikan partisipasi ada; distribusi berbasis
+    volume sudah ditangani gate struktural (`confluence_veto`, `is_heavy_dump`).
+    Menghukum di sini akan menduplikasi penalti yang sama.
+* **Guardrail**:
+  * Hanya fase `MARKUP` / `ACCUMULATION` yang dinilai. `MARKDOWN` /
+    `DISTRIBUTION` sudah dipenalti `flow_index` (92/75) — tidak dihukum dua kali.
+  * Aksi `AVOID / EXIT / CASH / SELL / STOP` tidak dinilai volume, menjaga
+    konsistensi narasi exit.
+  * Pullback sehat ber-volume kering (`is_healthy_pullback` + `< 0.8x`)
+    dikecualikan: pada konteks itu volume kering justru konfirmasi suplai habis
+    (aturan yang sama dipakai `dow/rules.py`). Tanpa pengecualian ini, logika
+    "volume kering itu sehat saat pullback" akan saling bertabrakan.
+  * Data volume tidak tersedia (`None`) → `NETRAL`, engine tidak menghukum
+    ketiadaan data (kejujuran data §0).
+* **Rasionalisasi**:
+  * Menjaga doktrin §7: tidak ada fetch atau hitung ulang indikator — modul
+    hanya mengonsumsi `TechnicalIndicators` yang sudah dihitung sekali di
+    orchestrator.
+  * Searah dengan §12: **veto keras yang terlalu sering mengosongkan hasil
+    merusak nilai alat**. Volume adalah konteks keyakinan, bukan tombol mati.
+  * Mengangkat temuan yang sebelumnya menganggur: teks `orchestrator.py`
+    ("Volume kering terkonfirmasi; bersiap entry saat terjadi letupan volume
+    breakout") kini benar-benar tercermin di angka dan catatan verdict.
+* **Dampak**: `tests/test_core/test_volume_confirmation.py` (10 test baru).
+  Seluruh 147 test repo hijau. Payload diperluas tanpa breaking change —
+  konsumen lama yang hanya membaca `verdict.confidence`/`action` tetap aman,
+  sedangkan UI dapat menampilkan `volume_confirmation.label` sebagai konteks.
+* **Permukaan UI (append)**:
+  * `build_decision_gate()` meneruskan `volume_confirmation` apa adanya ke
+    kontrak gate (pass-through, bukan gate baru). Saat `state == UNCONFIRMED`,
+    satu kalimat alasan ditambahkan di awal `reasons` berisi label + catatan
+    apa adanya — sengaja **tidak** memakai `_compact()` karena helper itu
+    membuang angka sebagai level harga dan akan merusak rasio (`0.41x` → `41x`).
+  * Decision Gate Strip mendapat elemen `#dg-volconf`: `VOL OK +8` (hijau) /
+    `VOL BELUM -10` (amber), disembunyikan saat `NETRAL`/kosong (pola sama
+    dengan `#dg-regime`). Tooltip memuat label + catatan lengkap.
+  * Dock RENCANA EKSEKUSI (`js/arch/decision.js`) menambahkan `label` ke baris
+    catatan yang sudah ada, tanpa elemen DOM baru.
+  * Dijaga oleh 4 test tambahan di `test_decision_gate.py`, termasuk regresi
+    eksplisit bahwa `status`, `veto`, `passed`, dan `total` **identik** dengan
+    baseline saat volume `UNCONFIRMED`.
+  * **Screener Matrix (permukaan yang terlihat saat tab SCREENER aktif)**:
+    `build_decision_gate()` tidak membantu di sini karena panel DECISION
+    disembunyikan saat mode screener, dan `/api/screener/matrix` punya jalur
+    data sendiri. Maka helper `_volume_fields_for_row()` ditambahkan di
+    `server.py` dengan prioritas sumber: `verdict.volume_confirmation` dari
+    orchestrator (bila tersedia) → fallback `rel_vol` TradingView scanner
+    dengan ambang identik. Helper ini **read-only** terhadap payload analisa
+    dan tidak mengubah `action`/`phase`/`notch`/`cr3`. Badge di kolom ACTION
+    hanya muncul untuk `CONFIRMED`/`UNCONFIRMED`; `NETRAL` sengaja kosong agar
+    tabel tetap bersih.
+  * Dijaga oleh 12 test tambahan di `tests/test_web/test_screener_volume.py`
+    (ambang batas, fallback tanpa data, prioritas orchestrator, payload rusak,
+    dan jaminan tidak ada mutasi payload).
+
+---
+
+## 14. Verdict Screener — Panel BUY/WAIT/AVOID di Bawah Matrix
+
+* **Konteks**: Mockup yang diminta pengguna menampilkan daftar emiten dengan
+  search, chip filter BUY/WAIT/AVOID, dan badge confidence %. Tiga percobaan
+  sebelumnya hanya menambal indikator ke panel lama: chip ditaruh di Decision
+  Gate Strip yang tersembunyi saat mode SCREENER aktif, lalu badge volume
+  ditaruh di Screener Matrix — keduanya **bukan** panel verdict yang diminta.
+* **Keputusan**:
+  * Panel baru `#arch-verdict-screener` dimount di bawah `#screener-matrix-card`
+    pada dock yang sama (ruang kosong yang sudah ada, `overflow-y:auto`).
+    Tidak ada menu/sidebar/tab baru.
+  * Endpoint baru `GET /api/screener/verdicts` memakai orchestrator yang sama
+    dengan `/api/v2/ticker-orchestrate`. Universe = 35 ticker unik dari
+    `UNIVERSE_PRESETS` + IHSG.
+  * Mapping ke tiga kelompok (lihat `classify_verdict()`):
+    `AVOID|EXIT|CASH|SELL|STOP` → AVOID; `TAKE PROFIT|REDUCE|TRIM` → WAIT;
+    `STRONG BUY|RIDE THE TREND|MARKUP` → BUY; `ACCUMULATE|BUY ON WEAKNESS`
+    → BUY bila confidence ≥ 70, else WAIT; sisanya WAIT. Urutan ini sengaja
+    menempatkan guardrail risiko lebih dulu.
+  * Confidence = `verdict.confidence` langsung dari engine (termasuk soft
+    modifier volume). IHSG tidak diberi persentase karangan: `confidence=None`,
+    label `INDEKS`.
+  * Performa: prewarm background `asyncio` konkurensi 3 + cache TTL 180s
+    stale-while-revalidate. Endpoint tidak pernah menunggu orchestrator; UI
+    menampilkan progress `ready/total` dan poll 3s. Hasil juga mengisi
+    `_orchestrated_cache` — efek samping positif: ACTION di Screener Matrix
+    lama ikut terisi setelah panel ini dijalankan.
+  * Klik baris membuka analisa penuh emiten (`loadStockData`) dan kembali ke
+    panel DECISION; `↑/↓`, `Enter`, `Esc` mengikuti pola hotkey arch.
+* **Rasionalisasi**:
+  * Engine tidak diubah — ini murni lapisan agregasi + konsumsi (doktrin §7
+    `Calculate Once, Consume Everywhere`).
+  * Tidak ada angka hardcoded; mockup hanya ditiru dari sikan visualnya.
+  * Prewarm background mencegah "screener cepat" berubah menjadi 35× request
+    serial yang memblokir UI.
+* **Dampak**: `tests/test_core/test_verdict_screener.py` (15 test). Seluruh
+  178 test repo hijau. Live 8402: 35 emiten, distribusi nyata BUY/WAIT/AVOID
+  terbentuk (mis. BBCA BUY 69, BMRI WAIT 53, ADRO AVOID 92, IHSG WAIT 64).
+
+
+
+
+

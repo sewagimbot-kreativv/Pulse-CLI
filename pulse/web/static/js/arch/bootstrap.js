@@ -27,6 +27,8 @@
         if (window.PulseArchMtf) window.PulseArchMtf.init();
         if (window.PulseArchModalWatch) window.PulseArchModalWatch.init();
         if (window.PulseArchHotkeys) window.PulseArchHotkeys.init();
+        // Verdict Screener: di-mount di #arch-screener-slot (di bawah matrix).
+        if (window.PulseVerdictScreener) window.PulseVerdictScreener.init();
     }
 
     function boot() {

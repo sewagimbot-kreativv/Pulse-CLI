@@ -47,6 +47,11 @@ SNIFF_ARCH = """() => {
         modeSwitchInDisplay: !!q('#arch-display #chart-mode-switch'),
         legendItems: document.querySelectorAll('#arch-ind .legend-item').length,
         levelsChip: !!q('#arch-chip-levels'),
+        screenerBtn: !!q('#arch-screener-btn'),
+        tickerBtnLegacy: !!q('#arch-ticker-btn'),
+        bottomTabs: document.querySelectorAll('#arch-tabs .arch-tab').length,
+        screenerTabLegacy: !!q('.arch-tab[data-arch-view="screener"]'),
+        dockSlots: document.querySelectorAll('#arch-dock .arch-dock-slot').length,
         indentRowContents: indentRow ? getComputedStyle(indentRow).display : null,
         sidebarHidden: cs('.fios-sidebar') ? cs('.fios-sidebar').display === 'none' : false,
         wrapperHidden: cs('.fios-main-wrapper') ? cs('.fios-main-wrapper').display === 'none' : false,
@@ -127,6 +132,14 @@ def test_arch(page, s):
     check(s["modeSwitchInDisplay"], "switch Tipe/Sumber indikator tetap hidup (chart-mode.js)", "switch mode hilang")
     check(s["legendItems"] == 7, f"7 chip indikator produksi ({s['legendItems']})", f"chip indikator = {s['legendItems']}")
     check(s["levelsChip"], "chip LEVELS (ke-8) dibuat", "chip LEVELS tidak ada")
+    check(s["screenerBtn"] and not s["tickerBtnLegacy"],
+          "tombol atas SCREENER menggantikan CARI EMITEN",
+          "tombol SCREENER tidak ada / CARI EMITEN masih di bar")
+    check(s["bottomTabs"] == 2 and not s["screenerTabLegacy"],
+          f"tab bawah hanya TERMINAL/MULTI-TF ({s['bottomTabs']})",
+          "tombol SCREENER bawah masih ada")
+    check(s["dockSlots"] == 2, "dock punya 2 slot bergantian (decision & screener)",
+          f"jumlah slot dock = {s['dockSlots']}")
     check(s["indentRowContents"] == "contents", "grid 4x2 aktif (wrapper chip = display:contents)",
           f"wrapper display={s['indentRowContents']}")
     check(s["sidebarHidden"], "sidebar klasik disembunyikan", "sidebar klasik masih tampil")
@@ -252,32 +265,54 @@ def test_arch_interaction(page):
           "kelas is-on sinkron dengan state overlay", "kelas is-on tidak sinkron dengan state")
     page.click("#arch-chip-levels")  # kembalikan ke state awal
 
-    flow_before = page.evaluate(
-        "() => !!window.activeIndicators && window.activeIndicators.flow !== false"
+    kalman_before = page.evaluate(
+        "() => !!window.activeIndicators && window.activeIndicators.kalman !== false"
     )
-    levels_before_flow = page.evaluate(
+    levels_before_kalman = page.evaluate(
         "() => window.isPlanOverlayEnabled ? window.isPlanOverlayEnabled() : null"
     )
-    page.click("#ind-flow")
-    flow_after = page.evaluate(
-        "() => !!window.activeIndicators && window.activeIndicators.flow !== false"
+    page.click("#ind-kalman")
+    kalman_after = page.evaluate(
+        "() => !!window.activeIndicators && window.activeIndicators.kalman !== false"
     )
-    levels_after_flow = page.evaluate(
+    levels_after_kalman = page.evaluate(
         "() => window.isPlanOverlayEnabled ? window.isPlanOverlayEnabled() : null"
     )
-    check(flow_before != flow_after,
-          f"chip Flow mengubah state independen ({flow_before} → {flow_after})",
-          "chip Flow tidak merespons")
-    check(levels_after_flow == levels_before_flow,
-          "toggle Flow tidak mengubah state LEVELS (independen)",
-          "toggle Flow ikut mengubah state LEVELS")
-    prov_desc = page.evaluate(
-        "() => (document.getElementById('arch-tel-prov-d') || {}).textContent || ''"
+    check(kalman_before != kalman_after,
+          f"chip KALMAN mengubah state independen ({kalman_before} → {kalman_after})",
+          "chip KALMAN tidak merespons")
+    check(levels_after_kalman == levels_before_kalman,
+          "toggle KALMAN tidak mengubah state LEVELS (independen)",
+          "toggle KALMAN ikut mengubah state LEVELS")
+    # Nilai Fase Dow bergantung pada orchestrator (bisa lambat / gagal saat
+    # upstream dibatasi). Tunggu sebentar; kegagalan pengisian bukan berarti
+    # panel dimatikan — status itu memang jujur "—" bila data belum ada.
+    try:
+        page.wait_for_function(
+            "() => { const e = document.getElementById('arch-tel-dow-v'); "
+            "return e && e.textContent && e.textContent.trim() !== '\\u2014'; }",
+            timeout=8000,
+        )
+    except Exception:
+        pass
+    tel = page.evaluate(
+        """() => ({
+            cells: document.querySelectorAll('#arch-tel .arch-tel-cell').length,
+            dow: (document.getElementById('arch-tel-dow-v') || {}).textContent || '',
+            prov: (document.getElementById('arch-tel-prov-d') || {}).textContent || ''
+        })"""
     )
-    check(("Flow dinonaktifkan" in prov_desc) == (not flow_after),
-          f"telemetri mengikuti chip Flow: {prov_desc[:60]}",
-          f"telemetri tidak mengikuti chip Flow: {prov_desc[:60]}")
-    page.click("#ind-flow")  # kembalikan Flow ke state awal
+    check(tel["cells"] == 6,
+          f"telemetri 6 kolom tetap tampil ({tel['cells']})",
+          "telemetri tidak lengkap")
+    check("Flow dinonaktifkan" not in tel["prov"],
+          f"telemetri tidak punya status OFF: {tel['prov'][:60]}",
+          f"telemetri masih bisa dimatikan: {tel['prov'][:60]}")
+    check(tel["dow"].strip() not in ("", "\u2014"),
+          f"nilai Fase Dow tetap terisi: {tel['dow'][:60]}",
+          "nilai Fase Dow kosong setelah toggle KALMAN (orchestrator belum merespons)",
+          soft=True)
+    page.click("#ind-kalman")  # kembalikan KALMAN ke state awal
 
     before = page.evaluate("() => window.getChartMode()")
     page.keyboard.press("h")
@@ -305,16 +340,111 @@ def test_arch_interaction(page):
     page.click("#ind-ema")
     page.wait_for_timeout(300)
 
-    page.click('.arch-tab[data-arch-view="screener"]')
-    page.wait_for_timeout(600)
-    scr = page.evaluate("""() => ({
-        active: !!document.querySelector('#arch-view-screener.is-active'),
-        card: !!document.querySelector('#arch-view-screener #screener-matrix-card')
-    })""")
-    check(scr["active"] and scr["card"], "tab SCREENER menampilkan tabel produksi", f"tab screener gagal: {scr}")
+    # HUD ringkas saat LEVELS OFF — diuji setelah HUD benar-benar terbentuk.
+    page.click("#arch-chip-levels")
+    try:
+        page.wait_for_function(
+            "() => { const h = document.getElementById('chart-trade-hud'); "
+            "return h && h.classList.contains('is-levels-off'); }",
+            timeout=6000,
+        )
+    except Exception:
+        pass
+    hud_off = page.evaluate(
+        """() => { const h = document.getElementById('chart-trade-hud');
+            if (!h) return null;
+            const rows = h.querySelector('.hud-rows');
+            const foot = h.querySelector('.hud-foot');
+            return { cls: h.classList.contains('is-levels-off'),
+                     rows: rows ? getComputedStyle(rows).display : null,
+                     foot: foot ? foot.textContent.trim() : '' }; }"""
+    )
+    if hud_off is None:
+        # HUD hanya dibuat setelah data chart+orchestrator tersedia; saat
+        # upstream dibatasi, kontrak tetap diverifikasi test statis.
+        print("  (info) HUD plan belum terbentuk (data chart belum siap)")
+    else:
+        check(hud_off["cls"] and hud_off["rows"] == "none" and len(hud_off["foot"]) > 0,
+              f"HUD LEVELS OFF ringkas, metrik tetap terbaca: {hud_off['foot'][:60]}",
+              f"HUD LEVELS OFF masih penuh / metrik hilang ({hud_off})")
+    page.click("#arch-chip-levels")  # kembalikan LEVELS ke state awal
 
-    page.click('.arch-tab[data-arch-view="terminal"]')
+    dock_w_before = page.evaluate(
+        "() => { const d = document.getElementById('arch-dock');"
+        " return d ? Math.round(d.getBoundingClientRect().width) : 0; }")
+    page.click("#arch-screener-btn")
+    page.wait_for_timeout(800)
+    scr = page.evaluate("""() => {
+        const dock = document.getElementById('arch-dock');
+        const main = document.querySelector('.arch-main');
+        const card = document.querySelector('#arch-screener-slot #screener-matrix-card');
+        const ai = document.getElementById('ai-assistant-card');
+        const chart = document.getElementById('chart-container');
+        const dr = dock ? dock.getBoundingClientRect() : null;
+        const mr = main ? main.getBoundingClientRect() : null;
+        const chr = chart ? chart.getBoundingClientRect() : null;
+        const rows = [...document.querySelectorAll('#screener-matrix-tbody tr')];
+        const visibleCols = rows.length && rows[0].querySelectorAll('td').length
+            ? [...rows[0].querySelectorAll('td')].filter(td => getComputedStyle(td).display !== 'none').length
+            : 0;
+        return {
+            terminal: !!document.querySelector('#arch-view-terminal.is-active'),
+            chartVisible: !!(chr && chr.width > 600),
+            dockMode: !!(dock && dock.classList.contains('is-screener')),
+            dockVisible: dock ? getComputedStyle(dock).display !== 'none' : false,
+            dockWidth: dr ? Math.round(dr.width) : 0,
+            card: !!card,
+            preset: !!document.querySelector('#arch-screener-slot #screener-universe-select'),
+            results: rows.length,
+            visibleCols: visibleCols,
+            aiHidden: ai ? getComputedStyle(ai.closest('.arch-dock-slot')).display === 'none' : false,
+            sideBySide: !!(dr && mr && chr && dr.left >= mr.right - 2 && chr.right <= mr.right + 2)
+        };
+    }""")
+    check(scr["terminal"] and scr["chartVisible"],
+          f"chart tetap tampil di halaman yang sama (lebar {int(scr['chartVisible'])})",
+          "chart ikut tertutup saat screener dibuka")
+    # Dock boleh dilebarkan sedikit (--dock-w 345px) supaya kolom ACTION tidak
+    # terpotong, tetapi lebarnya TIDAK boleh berubah saat berganti mode dan
+    # harus tetap proporsional (tidak mendominasi chart).
+    check(scr["dockMode"] and scr["dockVisible"] and 240 <= scr["dockWidth"] <= 360
+          and scr["dockWidth"] == dock_w_before,
+          f"screener menggantikan isi dock tanpa mengubah lebar ({scr['dockWidth']}px)",
+          f"dock tidak masuk mode screener / melebar: {scr} (sebelum {dock_w_before}px)")
+    check(scr["card"] and scr["preset"], "preset + hasil screener ada di dock",
+          f"kartu/preset screener tidak ada: {scr}")
+    check(scr["aiHidden"], "panel decision tersembunyikan saat screener aktif",
+          "panel decision masih tampil bersama screener")
+    check(scr["sideBySide"], "screener bersebelahan dengan chart (tanpa overlap)",
+          f"screener tidak bersebelahan dengan chart: {scr}")
+    check(scr["visibleCols"] == 4,
+          f"tabel screener ringkas 4 kolom di dock (dapat {scr['visibleCols']})",
+          f"kolom tabel tidak ringkas: {scr['visibleCols']}")
+    check(scr["results"] > 0, "tabel hasil screener terisi",
+          f"baris hasil = {scr['results']}", soft=True)
+
+    page.click("#arch-screener-btn")  # klik lagi → kembali ke decision
     page.wait_for_timeout(400)
+    back = page.evaluate(
+        """() => { const d = document.getElementById('arch-dock');
+            const ai = document.getElementById('ai-assistant-card');
+            return { mode: !d.classList.contains('is-screener'),
+                     ai: ai ? getComputedStyle(ai.closest('.arch-dock-slot')).display !== 'none' : false,
+                     chart: !!document.querySelector('#arch-view-terminal.is-active') }; }"""
+    )
+    check(back["mode"] and back["ai"] and back["chart"],
+          "klik kedua SCREENER kembali ke panel decision + chart",
+          f"tidak bisa kembali ke decision: {back}")
+
+    page.click("#arch-screener-btn")
+    page.wait_for_timeout(300)
+    page.click('[data-arch-toggle="dock"]')
+    page.wait_for_timeout(300)
+    via_decision = page.evaluate(
+        "() => !document.getElementById('arch-dock').classList.contains('is-screener')"
+    )
+    check(via_decision, "tombol DECISION saat screener aktif kembali ke decision",
+          "tombol DECISION tidak mengembalikan panel decision")
 
     page.click("#arch-q-analytics")
     page.wait_for_timeout(400)
@@ -444,7 +574,7 @@ def test_watchlist_edit(page):
 
 def test_screener_modals(page):
     print("\n  -- funnel & radar: umpan balik progres --")
-    page.click('.arch-tab[data-arch-view="screener"]')
+    page.click("#arch-screener-btn")
     page.wait_for_timeout(1200)
 
     page.click("#funnel-swing-btn")
@@ -485,7 +615,7 @@ def test_screener_modals(page):
     check(bool(rl["badge"]), f"penghitung waktu tampil di radar ({rl['badge']!r})", "penghitung waktu radar tidak muncul")
     print(f"     isi radar: {' '.join(rl['head'].split())}")
     page.evaluate("() => window.closeScalperRadarModal && window.closeScalperRadarModal()")
-    page.click('.arch-tab[data-arch-view="terminal"]')
+    page.click("#arch-screener-btn")  # tutup screener → decision
     page.wait_for_timeout(400)
 
 
@@ -503,6 +633,15 @@ def main():
         page.on("pageerror", lambda e: page_errors.append(str(e)))
 
         page.goto(BASE + "/?layout=arch&ticker=IHSG", wait_until="load", timeout=60000)
+        # Watchlist rail diisi asinkron dari API; tunggu terisi sebelum SNIFF_ARCH
+        # supaya pemeriksaan tidak menilai snapshot awal yang masih kosong.
+        try:
+            page.wait_for_function(
+                "() => document.querySelectorAll('#arch-rail-list .arch-rail-item').length > 0",
+                timeout=10000,
+            )
+        except Exception:
+            pass
         try:
             page.wait_for_selector("#arch-root", timeout=20000)
         except Exception:

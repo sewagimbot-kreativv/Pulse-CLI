@@ -23,23 +23,24 @@
     <link rel="stylesheet" href="/css/themes-slate.css?v=20261118_arch_v1">
     <!-- Tombol ganti layout (tampil di layout classic) -->
     <link rel="stylesheet" href="/css/arch/switcher.css?v=20261118_arch_v1">
-    <link rel="stylesheet" href="/css/styles.css?v=20261118_header_v2">
+    <link rel="stylesheet" href="/css/styles.css?v=20261120_ui_v1">
     <!-- FIOS Arch Layout (aktif hanya dengan ?layout=arch) -->
-    <link rel="stylesheet" href="/css/arch/tokens.css?v=20261118_arch_v1">
-    <link rel="stylesheet" href="/css/arch/shell.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/tokens.css?v=20261120_ui_v1">
+    <link rel="stylesheet" href="/css/arch/shell.css?v=20261120_ui_v2">
     <link rel="stylesheet" href="/css/arch/panels.css?v=20261118_arch_v1">
     <link rel="stylesheet" href="/css/arch/watchlist.css?v=20261118_arch_v1">
-    <link rel="stylesheet" href="/css/arch/controls.css?v=20261119_flowlevel_v1">
+    <link rel="stylesheet" href="/css/arch/controls.css?v=20261119_kalman_v1">
     <link rel="stylesheet" href="/css/arch/hud.css?v=20261118_arch_v1">
     <link rel="stylesheet" href="/css/arch/decision.css?v=20261118_arch_v1">
-    <link rel="stylesheet" href="/css/arch/overlays.css?v=20261119_mtf_smalltf_v1">
+    <link rel="stylesheet" href="/css/arch/overlays.css?v=20261120_ui_v2">
     <link rel="stylesheet" href="/css/arch/responsive.css?v=20261118_arch_v1">
     <link rel="stylesheet" href="/css/arch/command-center.css?v=20261119_compact_v3">
-    <link rel="stylesheet" href="/css/arch/decision-gate.css?v=20261119_gate_v1">
-    <link rel="stylesheet" href="/css/arch/rail-menu.css?v=20261119_railmenu_v2">
+    <link rel="stylesheet" href="/css/arch/decision-gate.css?v=20261120_volconf_v1">
+    <link rel="stylesheet" href="/css/arch/verdict-screener.css?v=20261120_verdict_v1">
+    <link rel="stylesheet" href="/css/arch/rail-menu.css?v=20261120_ui_v2">
     <link rel="stylesheet" href="/css/arch/compact-pills.css?v=20261119_flowlevel_v1">
     <!-- GB2 command dock: gaya visual terminal ringkas, handler produksi tetap sama -->
-    <link rel="stylesheet" href="/css/arch/command-dock.css?v=20261119_gb2_v2">
+    <link rel="stylesheet" href="/css/arch/command-dock.css?v=20261120_gate_v3">
     <link rel="stylesheet" href="/css/arch/command-dock-controls.css?v=20261119_gb2_v2">
     <!-- Registry layout (hanya atribut data-layout — aman di head, tanpa FOUC).
          Shell + adapter + bootstrap dimuat di akhir body karena memindahkan
@@ -140,8 +141,10 @@
             <button class="omnibar-tf-btn tf-btn" data-period="15m" title="15 menit — TF operasional scalper">15m</button>
             <button class="omnibar-tf-btn tf-btn" data-period="1h" title="1 jam">1H</button>
             <button class="omnibar-tf-btn tf-btn" data-period="4h" title="4 jam (agregasi 16 bar 15m)">4H</button>
+            <button class="omnibar-tf-btn tf-btn active" data-period="1day" title="1 candle = 1 hari bursa (Yahoo Finance daily)">1D</button>
+            <button class="omnibar-tf-btn tf-btn" data-period="1week" title="1 candle = 1 minggu bursa Sen-Jum (Yahoo Finance weekly)">1W</button>
             <button class="omnibar-tf-btn tf-btn" data-period="1mo">1MO</button>
-            <button class="omnibar-tf-btn tf-btn active" data-period="3mo">3M</button>
+            <button class="omnibar-tf-btn tf-btn" data-period="3mo">3M</button>
             <button class="omnibar-tf-btn tf-btn" data-period="6mo">6M</button>
             <button class="omnibar-tf-btn tf-btn" data-period="1y">1Y</button>
         </div>
@@ -253,9 +256,9 @@
                         <span class="color-dot" style="background-color: #38bdf8"></span>
                         <span>OBV</span>
                     </div>
-                    <div class="legend-item" id="ind-flow" onclick="toggleIndicator('flow')" title="Alur Dana (SAPTA/Dow): status broker/asing, OBV divergence, &amp; provenance data">
-                        <span class="color-dot" style="background-color: var(--ind-flow, #2dd4bf)"></span>
-                        <span>Flow</span>
+                    <div class="legend-item" id="ind-kalman" onclick="toggleIndicator('kalman')" title="Garis Kalman (fair value zero-lag): posisi harga terhadap ekuilibrium di chart">
+                        <span class="color-dot" style="background-color: var(--ind-kalman, #8B5CF6)"></span>
+                        <span>Kalman</span>
                     </div>
                     <div class="legend-item" id="ind-vpd" onclick="toggleIndicator('vpd')" title="Volume-Price Divergence (VPD): konflik tren harga vs volume (pivot-based)">
                         <span class="color-dot" style="background-color: #22d3ee"></span>
@@ -265,7 +268,7 @@
                 </div>
 
                 <!-- Panel Flow: status alur dana & provenance data (SAPTA/Dow) -->
-                <div id="flow-panel" style="display:none; margin:6px 0 0; padding:8px 12px; border:1px solid rgba(168,85,247,0.35); border-radius:8px; background:rgba(168,85,247,0.08); font-size:0.78rem; color:var(--text-muted);">
+                <div id="flow-panel" style="display:block; margin:6px 0 0; padding:8px 12px; border:1px solid rgba(168,85,247,0.35); border-radius:8px; background:rgba(168,85,247,0.08); font-size:0.78rem; color:var(--text-muted);">
                     <span id="flow-panel-content">Memuat alur dana…</span>
                 </div>
 
@@ -763,7 +766,7 @@
                         <div class="bot-title">
                             <span class="pulse-indicator"></span>
                             <span>AI ANALYST TERMINAL</span>
-                            <span class="dock-session">SESSION: IHSG · 3M</span>
+                            <span class="dock-session" id="dock-session-label">SESSION: IHSG · 1D</span>
                         </div>
                         <button class="btn btn-sm dock-clear" onclick="clearBotChat()" title="Kosongkan percakapan">[ CLEAR ]</button>
                     </div>
@@ -775,9 +778,11 @@
                                 <span class="dg-status" id="dg-status">MENUNGGU</span>
                                 <span class="dg-count" id="dg-count">— / 3</span>
                             </div>
-                            <div class="dg-body" id="dg-body">Menunggu payload orchestrator…</div>
+                            <div class="dg-body" id="dg-body"><p class="dg-line">Menunggu payload orchestrator…</p></div>
                             <div class="dg-meta">
                                 <span id="dg-veto">Veto —</span>
+                                <span id="dg-regime"></span>
+                                <span id="dg-volconf" class="dg-volconf"></span>
                                 <span id="dg-mtf">TF —</span>
                                 <span id="dg-prov">Data —</span>
                                 <button type="button" id="dg-reasons-btn" class="dg-btn"
@@ -1161,34 +1166,35 @@
     <!-- FIOS Arch Layout — shell + relocation adapter + bootstrap.
          Diletakkan SEBELUM modul produksi agar relokasi node selesai lebih dulu
          (chart.js merekam #chart-container / #ticker-input / .tf-btn saat eval). -->
-    <script src="/js/arch/shell.js?v=20261119_mtf_smalltf_v1"></script>
-    <script src="/js/arch/adapter.js?v=20261118_arch_v1"></script>
-    <script src="/js/arch/bootstrap.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/shell.js?v=20261120_ui_v2"></script>
+    <script src="/js/arch/adapter.js?v=20261120_ui_v2"></script>
+    <script src="/js/arch/bootstrap.js?v=20261120_verdict_v2"></script>
 
     <!-- Pulse Modular Frontend & Global Orchestrator -->
     <script src="/js/theme.js?v=20261116_funnel_v2"></script>
     <script src="/js/commands.js?v=20261116_funnel_v2"></script>
-    <script src="/js/chart.js?v=20261119_flowlevel_v1"></script>
+    <script src="/js/chart.js?v=20261120_ui_v1"></script>
     <script src="/js/broker.js?v=20261116_funnel_v2"></script>
-    <script src="/js/screener.js?v=20261119_flowlevel_v1"></script>
-    <script src="/js/settings.js?v=20261116_fios_jwt_v1"></script>
+    <script src="/js/screener.js?v=20261120_volconf_v2"></script>
+    <script src="/js/settings.js?v=20261120_sumopod_timeout_v1"></script>
     <script src="/js/terminal.js?v=20261116_funnel_v2"></script>
-    <script src="/js/orchestrator.js?v=20261119_flowlevel_v1"></script>
-    <script src="/js/plan-overlay.js?v=20261119_flowlevel_v1"></script>
+    <script src="/js/orchestrator.js?v=20261120_volconf_v1"></script>
+    <script src="/js/plan-overlay.js?v=20261120_ui_v1"></script>
     <script src="/js/chart-markers.js?v=20261118_ha_dual_v1"></script>
     <script src="/js/chart-mode.js?v=20261118_ha_dual_v1"></script>
     <!-- FIOS Arch Layout — modul panel (hanya aktif di layout arch) -->
     <script src="/js/arch/position-size.js?v=20261118_arch_v1"></script>
     <script src="/js/arch/quotes.js?v=20261118_arch_v1"></script>
     <script src="/js/arch/modal-watch.js?v=20261118_arch_v1"></script>
-    <script src="/js/arch/bar.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/bar.js?v=20261120_ui_v2"></script>
     <script src="/js/arch/indicator.js?v=20261119_flowlevel_v1"></script>
     <script src="/js/arch/hud.js?v=20261118_arch_v1"></script>
-    <script src="/js/arch/telemetry.js?v=20261119_flowlevel_v3"></script>
-    <script src="/js/arch/decision.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/telemetry.js?v=20261119_kalman_v1"></script>
+    <script src="/js/arch/decision.js?v=20261120_volconf_v1"></script>
+    <script src="/js/arch/verdict-screener.js?v=20261120_verdict_v2"></script>
     <script src="/js/arch/watchlist.js?v=20261118_arch_v1"></script>
-    <script src="/js/arch/multitf.js?v=20261119_mtf_smalltf_v1"></script>
+    <script src="/js/arch/multitf.js?v=20261119_kalman_v3"></script>
     <script src="/js/arch/palette.js?v=20261118_arch_v1"></script>
-    <script src="/js/arch/hotkeys.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/hotkeys.js?v=20261120_ui_v2"></script>
 </body>
 </html>

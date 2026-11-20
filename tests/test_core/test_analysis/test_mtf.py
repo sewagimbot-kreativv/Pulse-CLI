@@ -64,14 +64,17 @@ def test_daily_bearish_15m_bullish_tidak_veto():
     assert ctx["decision"]["kalman_release"] is True
 
 
-def test_operasional_bearish_baru_hard_veto():
+def test_operasional_bearish_jadi_warning_bukan_veto():
+    """Regime BEAR TF operasional hanya WARNING: reclaim Kalman tetap
+    mencabut veto struktural dan analisa lanjutan tidak dibatalkan."""
     ctx = build_mtf_context(_daily_bear(), _m15_down(), style="intraday")
     assert ctx["states"]["15m"]["trend"] == "BEAR"
-    assert ctx["decision"]["hard_veto"] is True
+    assert ctx["decision"]["bear_regime"] is True
+    assert ctx["decision"]["hard_veto"] is True  # kompatibilitas kontrak lama
     phase, action = apply_kalman_veto_release(
         "DISTRIBUTION", "AVOID / EXIT", True, ctx["decision"]["hard_veto"]
     )
-    assert action == "AVOID / EXIT"
+    assert action == "ACCUMULATE (KALMAN RECLAIM)"
 
 
 def _gate_state(mtf_decision):
@@ -97,12 +100,16 @@ def test_gate_mengikuti_tren_tf_operasional():
     assert gate["tf_operational"] == "15m"
 
     bear = _gate_state({"tf_operational": "15m", "trend": "BEAR",
-                        "hard_veto": True, "kalman_release": False,
+                        "hard_veto": True, "bear_regime": True,
+                        "kalman_release": False,
                         "reason": "Kalman 15m bearish"})
     gate = build_decision_gate(bear)
+    # Veto tetap dari struktural (confluence AVOID), regime BEAR hanya WARNING
     assert gate["veto"] is True
     assert gate["status"] == "VETO"
-    assert "15m" in gate["missing"]
+    assert gate["bear_regime"] is True
+    assert "WARNING: BEAR REGIME" in gate["missing"]
+    assert gate["regime_warning"] == "WARNING: BEAR REGIME"
 
 
 def test_summary_veto_mengikuti_tf_operasional(monkeypatch):
@@ -132,8 +139,10 @@ def test_summary_veto_mengikuti_tf_operasional(monkeypatch):
         return state
     monkeypatch.setattr(orch, "get_orchestrated_ticker_state", fake_state_bear)
     summary = asyncio.run(orch.get_orchestrated_summary("TEST", style="intraday"))
-    assert summary["veto"] is True
-    assert "15m" in summary["veto_reason"]
+    # Regime BEAR bukan lagi veto keras: hanya WARNING gradasi risiko.
+    assert summary["veto"] is False
+    assert summary["mtf_bear_regime"] is True
+    assert summary["regime_warning"] == "WARNING: BEAR REGIME"
 
 
 def test_resample_ohlcv_bucket_partial_tidak_dibuang():

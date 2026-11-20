@@ -139,7 +139,7 @@ function renderFunnelCandidateCard(c) {
         <div class="scalper-candidate-card">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
                 <div style="display:flex; align-items:center; gap:10px;">
-                    <button onclick="closeFunnelModal(); loadStockData('${c.ticker}', '3mo'); tickerInput.value='${c.ticker}';"
+                    <button onclick="closeFunnelModal(); loadStockData('${c.ticker}', currentPeriod); tickerInput.value='${c.ticker}';"
                         style="font-family:'JetBrains Mono', monospace; font-size:1.15rem; font-weight:800; color:var(--accent,#e3b341); background:rgba(227,179,65,0.12); border:1px solid rgba(227,179,65,0.3); border-radius:6px; padding:4px 10px; cursor:pointer;"
                         title="Buka chart ${c.ticker}">${c.ticker} ↗</button>
                     <div>
@@ -230,6 +230,24 @@ async function showFunnelJournal() {
             loadScreenerMatrix(true);
         }
         window.changeScreenerUniverse = changeScreenerUniverse;
+
+        // Indikator konfirmasi partisipasi volume (soft modifier, bukan veto).
+        // Ringkas: dot + rasio, supaya kolom ACTION tetap muat di dock 345px.
+        function volIndicator(r) {
+            const state = String((r && r.volume_state) || 'NETRAL').toUpperCase();
+            if (state !== 'CONFIRMED' && state !== 'UNCONFIRMED') return '';
+            const ratio = (r.volume_ratio !== null && r.volume_ratio !== undefined)
+                ? Number(r.volume_ratio) : null;
+            const ratioText = (ratio !== null && isFinite(ratio)) ? ratio.toFixed(2) + 'x' : '';
+            const isOk = state === 'CONFIRMED';
+            const dot = isOk ? '🟢' : '🟡';
+            const color = isOk ? 'var(--success, #3fb950)' : 'var(--warning, #e3b341)';
+            const delta = Number(r.volume_delta);
+            const deltaText = (isFinite(delta) && delta !== 0)
+                ? ' · ' + (delta > 0 ? '+' + delta : String(delta)) + ' confidence' : '';
+            const tip = String(r.volume_label || (isOk ? 'Partisipasi terkonfirmasi' : 'Partisipasi belum terkonfirmasi')) + deltaText;
+            return `<span class="screener-vol-badge" title="${tip}" style="display:inline-flex; align-items:center; gap:2px; margin-left:4px; font-family:'JetBrains Mono',monospace; font-size:0.6rem; font-weight:700; color:${color};">${dot}${ratioText}</span>`;
+        }
 
         // Load dynamic Screener Matrix Table with Seamless Real-Time Streaming
         async function loadScreenerMatrix(forceRefresh = false, isSilent = false) {
@@ -381,6 +399,7 @@ async function showFunnelJournal() {
                             </td>
                             <td style="text-align: center;">
                                 <span class="${actClass}"><span class="act-dot"></span>${actText}</span>
+                                ${volIndicator(r)}
                             </td>
                         </tr>
                     `;
@@ -725,7 +744,7 @@ async function showFunnelJournal() {
                         <div class="scalper-candidate-card">
                             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap;">
                                 <div style="display: flex; align-items: center; gap: 10px;">
-                                    <button onclick="closeScalperRadarModal(); loadStockData('${c.ticker}', '3mo'); tickerInput.value='${c.ticker}';"
+                                    <button onclick="closeScalperRadarModal(); loadStockData('${c.ticker}', currentPeriod); tickerInput.value='${c.ticker}';"
                                         style="font-family: 'JetBrains Mono', monospace; font-size: 1.15rem; font-weight: 800; color: var(--accent, #e3b341); background: rgba(227,179,65,0.12); border: 1px solid rgba(227,179,65,0.3); border-radius: 6px; padding: 4px 10px; cursor: pointer;"
                                         title="Buka chart ${c.ticker}">
                                         ${c.ticker} ↗

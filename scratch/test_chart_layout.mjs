@@ -35,12 +35,12 @@ chk('label kolom "Indikator"', html.includes('chart-controls-label">Indikator'))
 chk('label pill kedua = "Sumber"', html.includes('<span class="chart-switch-label">Sumber</span>'));
 chk('tidak ada pill berlabel "Indikator" lagi', !html.includes('<span class="chart-switch-label">Indikator</span>'));
 chk('baris indikator memakai --indicators', html.includes('chart-controls-row--indicators'));
-chk('7 chip indikator utuh', ['ind-ema', 'ind-bb1', 'ind-bb2', 'ind-rsi', 'ind-obv', 'ind-flow', 'ind-vpd'].every(id => html.includes('id="' + id + '"')));
+chk('7 chip indikator utuh (Flow diganti Kalman)', ['ind-ema', 'ind-bb1', 'ind-bb2', 'ind-rsi', 'ind-obv', 'ind-kalman', 'ind-vpd'].every(id => html.includes('id="' + id + '"')) && !html.includes('id="ind-flow"'));
 chk('inline opacity:0.4 dihapus dari chip', !/legend-item"[^>]*style="opacity:\s*0\.4/.test(html));
 chk('chart.js pakai class is-off', chartSrc.includes("classList.toggle('is-off'") && !chartSrc.includes('el.style.opacity'));
 chk('4 tombol mode utuh', ['chart-mode-candle', 'chart-mode-ha', 'indicator-source-actual', 'indicator-source-ha'].every(id => html.includes('id="' + id + '"')));
-const tfLines = (html.match(/^.*tf-btn.*$/gm) || []).length;
-chk('tf-btn tetap 5 baris', tfLines === 5, tfLines);
+const tfButtons = (html.match(/<button[^>]*class="[^"]*\btf-btn\b/g) || []).length;
+chk('tf-btn tetap 9 tombol', tfButtons === 9, tfButtons);
 
 // --- 4. CSS layout & skala font ---
 chk('CSS .legend-indicator.chart-controls grid', /\.legend-indicator\.chart-controls\s*\{[^}]*display:\s*grid/s.test(css));

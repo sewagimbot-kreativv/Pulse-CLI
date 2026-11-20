@@ -47,13 +47,23 @@
     color: var(--text-muted, #8b949e);
 }
 
+/* Badan gate: satu kesimpulan = satu paragraf, dengan ruang antar paragraf.
+   Sengaja TANPA line-clamp — kalimat tidak boleh terpotong di tengah jalan. */
 .decision-gate .dg-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     font-size: 0.8rem;
     color: var(--text-main, #e6edf3);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+}
+
+.decision-gate .dg-line {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.decision-gate .dg-line:first-child {
+    font-weight: 600;
 }
 
 .decision-gate .dg-meta {
@@ -88,10 +98,28 @@
 }
 
 .decision-gate .dg-reasons {
-    margin: 8px 0 0;
-    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 10px 0 0;
+    padding: 9px 0 0 18px;
+    border-top: 1px dashed var(--border-color, rgba(139, 148, 158, 0.25));
+    list-style: none;
     font-size: 0.75rem;
     color: var(--text-muted, #8b949e);
+}
+
+.decision-gate .dg-reasons li {
+    position: relative;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.decision-gate .dg-reasons li::before {
+    content: '└─';
+    position: absolute;
+    left: -12px;
+    opacity: 0.6;
 }
 
 .decision-gate .dg-reasons.hidden { display: none; }
@@ -106,6 +134,43 @@
 
 .decision-gate.is-veto .dg-status {
     color: var(--danger, #f85149);
+}
+
+.decision-gate.is-warning .dg-status {
+    color: var(--warning, #e3b341);
+}
+
+.decision-gate #dg-regime {
+    color: var(--warning, #e3b341);
+    font-weight: 700;
+}
+
+.decision-gate #dg-regime:empty {
+    display: none;
+}
+
+/* Chip konfirmasi partisipasi volume (soft modifier, bukan veto). */
+.decision-gate .dg-volconf {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    cursor: help;
+}
+
+.decision-gate .dg-volconf:empty {
+    display: none;
+}
+
+.decision-gate .dg-volconf.is-ok {
+    color: var(--success, var(--primary, #3fb950));
+}
+
+.decision-gate .dg-volconf.is-warn {
+    color: var(--warning, #e3b341);
 }
 
 @media (max-width: 640px) {

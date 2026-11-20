@@ -27,20 +27,119 @@ def _text(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
-def _compact(value: Any, limit: int = 96) -> str:
-    """Teks kondisi tanpa angka level (level tetap jadi milik chart)."""
+MAX_TRIGGER_LEN = 200
+MAX_REASON_LEN = 320
+
+# Label struktur yang angkanya WAJIB dipertahankan ("Fib 0.786", "Support 1",
+# "(3 keluarga)", "4h"). Ikut memotong angka ini merusak kalimat di tengah
+# jalan ("Support ( keluarga)"), padahal hanya angka LEVEL HARGA yang boleh
+# dibuang karena level sudah jadi milik chart.
+_PROTECTED_RES = (
+    re.compile(r"\b\d+\s*(?:m|h|d|w|mo|y|menit|jam|hari|minggu|bulan|tahun)\b", re.I),
+    re.compile(
+        r"\b(?:fib|fibonacci|fibo|support|resistance|s/r|demand|supply|vwap|poc|"
+        r"sma|ema|ma|ob|fvg|bb|zona|zone|level|lvl|tier|fase|phase|tf|timeframe|"
+        r"stretch|range|score|rank|bar|candle|sesi|session|keluarga)\b"
+        r"[\s#:=\-]*\d[\d.,]*",
+        re.I,
+    ),
+    re.compile(
+        r"\b\d[\d.,]*\s*(?:keluarga|konfirmasi|candle|bar|hari|sesi|level|zona|"
+        r"tier|fase|phase)\b",
+        re.I,
+    ),
+)
+# Pecah per kalimat. Lookbehind (?<!\d\.) mencegah pemotongan setelah titik
+# desimal ("Rp 2.0B", "Fib 0.786") supaya angka tidak jadi batas kalimat.
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])(?<!\d\.)\s*")
+_SENTINEL = re.compile(r"\x00G(\d+)G\x00")
+
+
+def _protect_labels(text: str) -> tuple[str, list[str]]:
+    """Sembunyikan label+angka dari mesin pemotong angka level harga."""
+    tokens: list[str] = []
+
+    def _hide(match: re.Match[str]) -> str:
+        tokens.append(match.group(0))
+        return f"\x00G{len(tokens) - 1}G\x00"
+
+    for pattern in _PROTECTED_RES:
+        text = pattern.sub(_hide, text)
+    return text, tokens
+
+
+def _terminate(sentence: str) -> str:
+    """Kalimat harus selalu berakhir dengan tanda baca, bukan menggantung."""
+    sentence = sentence.strip().rstrip(" ,;:-\u2013\u2014")
+    if not sentence:
+        return ""
+    return sentence if sentence[-1] in ".!?\u2026" else sentence + "."
+
+
+def _fit_sentences(text: str, limit: int) -> str:
+    """Potong di batas kalimat — tidak pernah di tengah kata.
+
+    Sisa kalimat yang tidak muat dibuang utuh (teks lengkapnya tetap tersedia
+    di panel ALASAN), bukan dipotong lalu digantung dengan elipsis.
+    """
+    text = text.strip()
+    if not text:
+        return ""
+    if len(text) <= limit:
+        return _terminate(text)
+
+    kept: list[str] = []
+    for sentence in _SENTENCE_BREAK.split(text):
+        candidate = " ".join(kept + [sentence]).strip()
+        if len(candidate) > limit:
+            break
+        kept.append(sentence)
+    if kept:
+        return _terminate(" ".join(kept))
+
+    # Satu kalimat lebih panjang dari budget: potong di batas klausa terakhir,
+    # lalu di batas kata — bukan di tengah kata.
+    head = text[:limit]
+    for separator in (",", ";", "\u2014", "\u2013", ":"):
+        cut = head.rfind(separator)
+        if cut > limit * 0.5:
+            head = head[:cut]
+            break
+    else:
+        space = head.rfind(" ")
+        if space > 0:
+            head = head[:space]
+    return head.rstrip(" ,;:-\u2013\u2014") + " \u2026"
+
+
+def _compact(value: Any, limit: int = MAX_TRIGGER_LEN) -> str:
+    """Teks kondisi utuh: angka level harga dibuang, label struktur selamat,
+    dan kalimat selalu berakhir rapi (tanpa potongan di tengah jalan)."""
     text = _text(value)
+    if not text:
+        return ""
     text = re.split(r";\s*(?:SL|TP|Stop Loss|Take Profit)\b", text, maxsplit=1, flags=re.I)[0]
-    text = re.sub(r"Rp\s*[\d.,\s\-–—]+", "", text, flags=re.I)
+    text, tokens = _protect_labels(text)
+    # Hanya angka LEVEL HARGA / ukuran posisi yang dibuang (milik chart).
+    text = re.sub(r"Rp\s*[\d.,\s\-\u2013\u2014]+", "", text, flags=re.I)
     text = re.sub(r"\b\d[\d.,]*\s*(?:tick|lot|persen|%)\b", "", text, flags=re.I)
-    text = re.sub(r"\b\d[\d.,]*\s*(?:-|–|—|s/d|to)\s*\d[\d.,]*\b", "", text, flags=re.I)
+    text = re.sub(r"\b\d[\d.,]*\s*(?:-|\u2013|\u2014|s/d|to)\s*\d[\d.,]*\b", "", text, flags=re.I)
     text = re.sub(r"\b\d[\d.,]*\b", "", text)
+    text = _SENTINEL.sub(lambda m: tokens[int(m.group(1))], text)
+    # Bersihkan sisa tanda baca kosong bekas angka yang dibuang.
     text = re.sub(r"\(\s*[<>]\s*\)", "", text)
     text = re.sub(r"[<>]\s*(?=[,.;]|$)", "", text)
+    text = re.sub(r"\(\s*\)|\[\s*\]|\{\s*\}", " ", text)
     text = re.sub(r"\s+", " ", text).strip(" ;,-\u2013\u2014")
-    if len(text) > limit:
-        text = text[:limit].rstrip() + "\u2026"
-    return text
+    return _fit_sentences(text, limit)
+
+
+def _reason_key(value: Any) -> str:
+    """Kunci perbandingan longgar: angka & tanda baca diabaikan, supaya satu
+    fakta yang sama tidak tampil dua kali (baris Pemicu vs daftar ALASAN)."""
+    stripped = re.sub(r"\d[\d.,]*", " ", _text(value).lower())
+    stripped = re.sub(r"[^\w\s]+", " ", stripped)
+    return " ".join(stripped.split())
 
 
 _VETO_LEVELS = {"AVOID", "WARNING", "NONE"}
@@ -74,15 +173,17 @@ def build_decision_gate(state: dict) -> dict:
     whale = state.get("whale") or {}
     bandarmology = state.get("bandarmology") or {}
     mtf_dec = (state.get("mtf") or {}).get("decision") or {}
-    mtf_hard_veto = bool(mtf_dec.get("hard_veto"))
+    # BEAR regime TF operasional bukan lagi veto keras: hanya WARNING -
+    # analisa lainnya tetap berjalan, tidak langsung dibatalkan.
+    mtf_bear_regime = bool(mtf_dec.get("hard_veto") or mtf_dec.get("bear_regime"))
 
-    veto = _has_veto(verdict, plan) or mtf_hard_veto
+    veto = _has_veto(verdict, plan)
     kalman_release = bool(
         verdict.get("kalman_release") or plan.get("kalman_release") or pullback.get("kalman_release")
         or mtf_dec.get("kalman_release")
     )
-    # Reclaim Kalman di TF harian tidak boleh mencabut veto TF operasional.
-    if kalman_release and not mtf_hard_veto:
+    # Reclaim Kalman mencabut veto struktural lama; regime BEAR hanya warning.
+    if kalman_release:
         veto = False
 
     structure_ok = bool(
@@ -103,31 +204,69 @@ def build_decision_gate(state: dict) -> dict:
     provenance = _text(dow.get("data_availability")) or "UNKNOWN"
     data_ok = provenance.upper() == "FULL" and state.get("data_verified", True) is not False
 
+    # Konfirmasi partisipasi volume (soft modifier dari orchestrator).
+    # Dipakai UI untuk chip status, dan untuk narasi alasan saat belum
+    # terkonfirmasi. Tidak pernah mengubah `status`/`veto` gate.
+    volume_confirmation = verdict.get("volume_confirmation")
+    if not isinstance(volume_confirmation, dict):
+        volume_confirmation = None
+    vol_state = _text((volume_confirmation or {}).get("state")).upper()
+
     gates = [structure_ok, flow_ok, data_ok]
     passed = sum(bool(gate) for gate in gates)
 
     missing: list[str] = []
     if veto:
-        missing.append(
-            f"Tren {mtf_dec.get('tf_operational')} bearish (Kalman)"
-            if mtf_hard_veto else "Veto distribusi/struktural aktif"
-        )
+        missing.append("Veto distribusi/struktural aktif")
     if not structure_ok:
         missing.append(_compact(pullback.get("condition")) or "Pullback belum terkonfirmasi")
     if not flow_ok:
         missing.append("Konfirmasi flow (smart money + asing) belum solid")
     if not data_ok:
         missing.append("Data broker belum FULL/terverifikasi")
+    if mtf_bear_regime:
+        missing.append(
+            "WARNING: BEAR REGIME - tren TF operasional di bawah garis Kalman; "
+            "analisa lanjutan tetap dijalankan"
+        )
 
-    trigger = (
+    # Setiap item adalah kalimat utuh (tidak pernah terpotong di tengah kata).
+    conclusions = [_terminate(item) for item in missing]
+    conclusions = [item for item in conclusions if item]
+    if not conclusions:
+        conclusions = ["Semua gate terpenuhi."]
+
+    trigger = _terminate(
         _compact(plan.get("entry_note"))
         or _compact(pullback.get("condition"))
         or "Tunggu konfirmasi struktur, volume, dan aliran dana"
     )
 
-    status = "VETO" if veto else ("READY" if passed == TOTAL_GATES else "WAIT")
+    # Volume belum terkonfirmasi = konteks kehati-hatian, BUKAN veto/gate gagal.
+    # Ditempatkan sebelum trigger agar terbaca lebih dulu oleh pengguna.
+    # Catatan: TIDAK memakai `_compact()` karena helper itu membuang angka
+    # sebagai level harga — di sini rasio (mis. 0.41x) justru informasinya.
+    vol_reason = ""
+    if vol_state == "UNCONFIRMED":
+        vol_label = re.sub(r"\s+", " ", _text((volume_confirmation or {}).get("label"))).strip()
+        vol_note = re.sub(r"\s+", " ", _text((volume_confirmation or {}).get("note"))).strip()
+        vol_reason = _terminate(
+            _fit_sentences(
+                f"{vol_label} — {vol_note}" if vol_note else vol_label,
+                MAX_REASON_LEN,
+            )
+        )
+
+    status = "VETO" if veto else (
+        "WARNING" if mtf_bear_regime else
+        ("READY" if passed == TOTAL_GATES else "WAIT")
+    )
 
     reasons: list[str] = []
+    seen = {_reason_key(trigger)} if trigger else set()
+    if vol_reason:
+        seen.add(_reason_key(vol_reason))
+        reasons.append(vol_reason)
     candidates = (
         _text(plan.get("entry_note")),
         _text(pullback.get("condition")),
@@ -138,8 +277,12 @@ def build_decision_gate(state: dict) -> dict:
         *(_text(r) for r in (bandarmology.get("risks") or [])[:2]),
     )
     for candidate in candidates:
-        if candidate and candidate not in reasons:
-            reasons.append(candidate)
+        fitted = _fit_sentences(re.sub(r"\s+", " ", candidate).strip(), MAX_REASON_LEN)
+        key = _reason_key(fitted)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        reasons.append(fitted)
         if len(reasons) >= 3:
             break
 
@@ -147,9 +290,12 @@ def build_decision_gate(state: dict) -> dict:
         "status": status,
         "passed": passed,
         "total": TOTAL_GATES,
-        "missing": "; ".join(missing) if missing else "Semua gate terpenuhi",
+        "missing": " ".join(conclusions),
+        "missing_items": conclusions,
         "trigger": trigger,
         "veto": bool(veto),
+        "bear_regime": mtf_bear_regime,
+        "regime_warning": "WARNING: BEAR REGIME" if mtf_bear_regime else None,
         "kalman_release": kalman_release,
         "tf_operational": mtf_dec.get("tf_operational"),
         "mtf_trend": mtf_dec.get("trend"),
@@ -157,4 +303,6 @@ def build_decision_gate(state: dict) -> dict:
         "provenance": provenance,
         "cache_age_s": None,
         "reasons": reasons,
+        # Konfirmasi partisipasi volume (soft modifier, bukan gate/veto).
+        "volume_confirmation": volume_confirmation,
     }

@@ -148,3 +148,18 @@ agregasi 4H di UI dan di engine berasal dari resolver yang sama. Chart menambah
 TF `1m/5m/15m/1H/4H`; resolver server memiliki rantai fallback + cache + label
 `degraded`/`stale` (lihat `DECISIONS.md §0c`).
 
+### D.4 Garis Kalman untuk UI (FIOS 2.3)
+`/api/history` menyertakan `kalman: [{time, value}]` yang dihitung sekali dari
+`KalmanFilter1D` (engine yang sama dengan orchestrator), tersimpan di cache
+payload yang sama, lalu dikonsumsi read-only oleh `js/chart.js` (garis fair
+value di chart harga) dan `js/arch/multitf.js` (garis per TF + skala waktu +
+badge tren). Payload lama tanpa field ini disembuhkan otomatis oleh
+`_ensure_payload_kalman()` tanpa fetch tambahan. Telemetri 6 kolom di
+`js/arch/telemetry.js` selalu tampil — tidak ada jalur OFF yang mengubah
+nilainya menjadi `—`.
+
+Dock kanan `#arch-dock` punya dua slot (`#arch-decision-slot`,
+`#arch-screener-slot`) yang aktif bergantian lewat `PulseArchBar.setDockMode()`.
+`#ai-assistant-card` dan `#screener-matrix-card` tetap merupakan node produksi
+tunggal hasil relokasi adapter — bukan duplikat, dan tidak membuka view baru.
+

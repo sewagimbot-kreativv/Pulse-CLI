@@ -10,6 +10,7 @@ import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import traceback
+from math import isfinite
 from typing import Any
 
 # Add project root to path so we can import pulse modules
@@ -26,6 +27,7 @@ from pulse.ai.response_guard import guard_command_response  # noqa: E402
 from pulse.cli.commands.registry import CommandRegistry  # noqa: E402
 from pulse.core.config import settings  # noqa: E402
 from pulse.core.analysis.mtf import resample_ohlcv, resample_weekly  # noqa: E402
+from pulse.core.analysis.kalman import KalmanFilter1D  # noqa: E402
 
 PORT = int(os.getenv("FIOS_PORT") or os.getenv("PULSE_WEB_PORT") or "8318")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -174,9 +176,9 @@ _CHART_TF_ALIASES = {
     "hour": "4h", "h4": "4h", "4hour": "4h",
     "m1": "1m", "min1": "1m", "m5": "5m", "min5": "5m",
     "m15": "15m", "min15": "15m", "60m": "1h", "hourly": "1h",
-    "day": "1d", "1day": "1d", "month": "1mo", "1month": "1mo",
-    "1w": "1wk", "w1": "1wk", "1wk": "1wk", "1week": "1wk",
-    "week": "1wk", "weekly": "1wk", "mingguan": "1wk",
+    "day": "1d", "harian": "1day", "month": "1mo", "1month": "1mo",
+    "1w": "1wk", "w1": "1wk", "1wk": "1wk",
+    "week": "1wk", "weekly": "1wk", "mingguan": "1wk", "1minggu": "1week",
 }
 
 # Sumber dicoba berurutan. `bucket` = jumlah bar mentah per 1 bar TF diminta.
@@ -215,6 +217,14 @@ _CHART_TF_SOURCES: dict[str, tuple[dict, ...]] = {
         {"interval": "1d", "period": "1y", "bucket": "week", "degraded": True},
     ),
     "1d": ({"interval": "1d", "period": "5d", "bucket": 1},),
+    # Resolusi candle harian dengan riwayat panjang: 1 candle = 1 hari bursa.
+    "1day": ({"interval": "1d", "period": "1y", "bucket": 1},),
+    # Resolusi candle mingguan: 1 candle = 1 minggu bursa (Sen-Jum).
+    "1week": (
+        {"interval": "1wk", "period": "2y", "bucket": 1},
+        # IDX libur membuat jumlah bar per pekan < 5: agregasi kalender.
+        {"interval": "1d", "period": "2y", "bucket": "week", "degraded": True},
+    ),
     "1mo": ({"interval": "1d", "period": "1mo", "bucket": 1},),
     "3mo": ({"interval": "1d", "period": "3mo", "bucket": 1},),
     "6mo": ({"interval": "1d", "period": "6mo", "bucket": 1},),
@@ -230,6 +240,35 @@ _HISTORY_DAILY_TTL = int(os.getenv("FIOS_HISTORY_TTL_DAILY", "1800"))
 _HISTORY_STALE_TTL = int(os.getenv("FIOS_HISTORY_STALE_TTL", str(86400 * 7)))
 _history_locks: dict[str, threading.Lock] = {}
 _history_locks_guard = threading.Lock()
+
+# ---------------------------------------------------------------------------
+# Throttle upstream GLOBAL (Yahoo). Yahoo membatasi berdasar LAJU REQUEST per
+# proses/IP — bukan per (ticker, interval). MULTI-TF meminta 4 TF yang masing-
+# masing punya rantai fallback: tanpa pagar ini satu tab bisa mengirim belasan
+# request serentak, Yahoo membalas frame kosong (throttle), semua sumber gagal
+# -> 503 untuk seluruh tab termasuk chart utama (bug "MBMBA tidak tersedia"
+# saat tab MULTI-TF dibuka). Lock per (ticker, tf) tidak menolong karena
+# throttling-nya lintas-ticker.
+# ---------------------------------------------------------------------------
+_UPSTREAM_MIN_INTERVAL_S = float(os.getenv("FIOS_YAHOO_MIN_INTERVAL_S", "0.45"))
+_upstream_gate = threading.Lock()
+_upstream_next_slot = 0.0  # time.monotonic() kapan request berikutnya boleh berangkat
+
+
+def _throttle_upstream() -> None:
+    """Jarakkan SETIAP request Yahoo minimal _UPSTREAM_MIN_INTERVAL_S.
+
+    Reservasi slot dilakukan di dalam lock, tapi tidurnya di LUAR lock —
+    thread lain tetap bisa memesan gilirannya tanpa terblokir oleh tidur
+    thread ini. Nilai 0 mematikan throttle (dipakai regresi test).
+    """
+    global _upstream_next_slot
+    with _upstream_gate:
+        now = time.monotonic()
+        wait = max(0.0, _upstream_next_slot - now)
+        _upstream_next_slot = max(now, _upstream_next_slot) + _UPSTREAM_MIN_INTERVAL_S
+    if wait > 0:
+        time.sleep(wait)
 
 
 def get_history_cache():
@@ -289,12 +328,20 @@ def _fetch_source_frame(
         ):
             return entry["frame"]
 
+    # Rate limit per proses: anti-burst MULTI-TF / rantai fallback. Cache hit
+    # di atas tidak menyentuh Yahoo, jadi hanya request upstream asli yang
+    # diantri.
+    _throttle_upstream()
     raw = fetcher.get_ohlcv_with_retry(
         ticker,
         period=period,
         interval=interval,
         retries=2 if index == 0 else 1,
-        backoff=0.35 + random.uniform(0.0, 0.15) if index == 0 else 0.0,
+        # Throttle Yahoo biasanya bertahan beberapa detik: backoff 0.35s
+        # menghabiskan attempt selagi masih dibatasi. Sumber pertama diberi
+        # backoff lebih sabar (1s -> 2s); sumber berikutnya mengandalkan
+        # rantai fallback + antrian throttle.
+        backoff=1.0 + random.uniform(0.0, 0.3) if index == 0 else 0.0,
     )
     if raw is None:
         return None  # kegagalan tidak di-cache
@@ -334,6 +381,122 @@ def _resolve_chart_history(
     return None, {"reasons": reasons}
 
 
+def _kalman_series_from_data(data: list[dict]) -> list[dict]:
+    """Deret fair value Kalman (zero-lag) yang sejajar dengan candle /api/history.
+
+    Memakai engine KANONIK yang sama dengan orchestrator (KalmanFilter1D,
+    q=1e-3, r=0.01). Dihitung sekali per payload lalu ikut ter-cache, sehingga
+    chart utama dan keempat panel MULTI-TF hanya mengonsumsi — tidak ada
+    komputasi indikator duplikat di frontend (AGENTS.md §7).
+    """
+    valid: list[tuple[object, float]] = []
+    for row in data or []:
+        try:
+            close = float(row.get("close", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if close > 0 and isfinite(close):
+            valid.append((row.get("time"), close))
+    if not valid:
+        return []
+
+    estimates = KalmanFilter1D().filter([close for _, close in valid])["estimates"]
+    return [
+        {"time": stamp, "value": round(float(value), 2)}
+        for (stamp, _), value in zip(valid, estimates)
+    ]
+
+# =========================================================================
+# Konfirmasi partisipasi volume untuk Screener Matrix.
+# Satu tempat kalkulasi (doktrin §7): dipakai semua cabang preset.
+# Soft modifier — TIDAK mengubah action/phase/notch. Ambang sengaja identik
+# dengan evaluate_volume_confirmation() di orchestrator (>=1.3x / <0.8x).
+# =========================================================================
+VOLUME_CONFIRM_SURGE = 1.3
+VOLUME_CONFIRM_DRY = 0.8
+
+
+def _volume_state_from_ratio(ratio: float | None) -> str:
+    if ratio is None:
+        return "NETRAL"
+    if ratio >= VOLUME_CONFIRM_SURGE:
+        return "CONFIRMED"
+    if ratio < VOLUME_CONFIRM_DRY:
+        return "UNCONFIRMED"
+    return "NETRAL"
+
+
+def _volume_fields_for_row(code: str, rel_vol: float | None = None) -> dict:
+    """Susun field volume_confirmation untuk satu baris Screener Matrix.
+
+    Prioritas sumber (single source of truth):
+      1. ``verdict.volume_confirmation`` dari orchestrator (sudah menghitung
+         fase, guardrail pullback sehat, dan OBV).
+      2. Fallback ``rel_vol`` scanner TradingView dengan ambang yang sama.
+
+    Tidak pernah mengembalikan angka karangan: bila tidak ada data, state
+    ``NETRAL`` dengan ratio ``None`` sehingga UI menampilkan tanda strip.
+    """
+    fields = {
+        "volume_state": "NETRAL",
+        "volume_ratio": None,
+        "volume_label": None,
+        "volume_delta": 0,
+    }
+
+    # 1. Sumber utama: hasil orchestrator yang sudah tersimpan di cache.
+    try:
+        cached = ChartServerHandler._orchestrated_cache.get(code)
+    except (AttributeError, TypeError):
+        cached = None
+    if cached:
+        orch_data = cached[1] if isinstance(cached, (tuple, list)) and len(cached) > 1 else None
+        vc = ((orch_data or {}).get("verdict") or {}).get("volume_confirmation")
+        if isinstance(vc, dict) and vc.get("state"):
+            fields["volume_state"] = str(vc.get("state")).upper()
+            fields["volume_ratio"] = vc.get("volume_ratio")
+            fields["volume_label"] = vc.get("label")
+            try:
+                fields["volume_delta"] = int(vc.get("confidence_delta") or 0)
+            except (TypeError, ValueError):
+                fields["volume_delta"] = 0
+            return fields
+
+    # 2. Fallback: relative volume dari scanner (tanpa delta confidence,
+    #    karena confidence hanya boleh berasal dari engine orchestrator).
+    ratio = None
+    try:
+        if rel_vol is not None:
+            ratio = round(float(rel_vol), 2)
+    except (TypeError, ValueError):
+        ratio = None
+    if ratio is None:
+        return fields
+
+    state = _volume_state_from_ratio(ratio)
+    if state == "CONFIRMED":
+        label = f"Partisipasi Terkonfirmasi ({ratio:.2f}x)"
+    elif state == "UNCONFIRMED":
+        label = f"Partisipasi Belum Terkonfirmasi ({ratio:.2f}x)"
+    else:
+        label = f"Volume Normal ({ratio:.2f}x)"
+    fields.update({
+        "volume_state": state,
+        "volume_ratio": ratio,
+        "volume_label": label,
+    })
+    return fields
+
+
+def _ensure_payload_kalman(payload: dict) -> dict:
+    """Self-healing untuk payload cache lama yang belum punya field ``kalman``."""
+    if not isinstance(payload, dict) or "kalman" in payload:
+        return payload
+    healed = dict(payload)
+    healed["kalman"] = _kalman_series_from_data(healed.get("data") or [])
+    return healed
+
+
 def _history_payload_frame(frame, ticker: str, tf: str, meta: dict) -> dict:
     """Konversi DataFrame OHLCV -> kontrak JSON LightweightCharts."""
     intraday = tf in _CHART_INTRADAY
@@ -356,6 +519,7 @@ def _history_payload_frame(frame, ticker: str, tf: str, meta: dict) -> dict:
         "degraded": bool(meta.get("degraded", False)),
         "stale": False,
         "cached": False,
+        "kalman": _kalman_series_from_data(data_list),
         "data": data_list,
     }
 
@@ -415,6 +579,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         elif parsed_url.path == "/api/screener/funnel":
             # Screener Funnel: union vote seluruh preset + verifikasi engine
             self._handle_api_screener_funnel(parsed_url)
+        elif parsed_url.path == "/api/screener/verdicts":
+            # Verdict Screener: BUY/WAIT/AVOID + confidence dari orchestrator
+            self._handle_api_screener_verdicts(parsed_url)
         elif parsed_url.path == "/api/funnel/journal":
             # P3: Jurnal sinyal - settle open signals + statistik hit-rate
             self._handle_api_funnel_journal()
@@ -452,7 +619,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         Tidak pernah mengembalikan 404 hanya karena Yahoo mengembalikan frame
         kosong: semua sumber intraday dicoba dulu, lalu cache lama dipakai
         dengan label ``stale``. 503 dipakai bila memang tidak ada data sama
-        sekali, supaya frontend bisa membedakan "throttle" vs "ticker salah".
+        sekali (throttle), dan 404 ``unknown_symbol`` hanya bila jalur gagal
+        pun dikonfirmasi simbolnya tidak ada di Yahoo — frontend bisa
+        membedakan "throttle" vs "ticker salah".
         """
         query_params = urllib.parse.parse_qs(parsed_url.query)
         ticker = query_params.get("ticker", [""])[0].strip()
@@ -490,7 +659,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         def fresh_entry():
             entry = cache.get(key)
             if isinstance(entry, dict) and time.time() - float(entry.get("ts", 0)) <= ttl:
-                payload = dict(entry["payload"])
+                payload = _ensure_payload_kalman(dict(entry["payload"]))
                 payload["cached"] = True
                 return payload
             return None
@@ -527,7 +696,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             # Semua sumber gagal -> sajikan cache lama dengan label jujur.
             entry = cache.get(key)
             if isinstance(entry, dict) and time.time() - float(entry.get("ts", 0)) <= _HISTORY_STALE_TTL:
-                payload = dict(entry["payload"])
+                payload = _ensure_payload_kalman(dict(entry["payload"]))
                 payload.update({
                     "cached": True,
                     "stale": True,
@@ -535,6 +704,30 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "reason": "; ".join(meta.get("reasons", [])) or "upstream unavailable",
                 })
                 self._send_json(payload)
+                return
+
+            # Bedakan "ticker salah/delisted" vs "Yahoo membatasi request":
+            # menyalahkan throttle saat simbol memang tidak ada (mis. typo
+            # MBMBA vs MBMA) menyesatkan pengguna. Pemeriksaan simbol hanya
+            # dijalankan di jalur gagal ini — tidak membebani jalur panas.
+            checker = getattr(get_history_fetcher(), "symbol_exists", None)
+            exists: bool | None = None
+            if callable(checker):
+                try:
+                    _throttle_upstream()
+                    exists = checker(ticker_formatted)
+                except Exception:  # pragma: no cover - jaringan
+                    exists = None
+            if exists is False:
+                self._send_json({
+                    "error": f"Ticker {ticker_formatted} tidak ditemukan di Yahoo Finance "
+                             "(salah ketik / delisted?). Periksa kode emiten lalu muat ulang.",
+                    "reason_code": "unknown_symbol",
+                    "ticker": ticker.upper(),
+                    "formatted_ticker": ticker_formatted,
+                    "timeframe": tf,
+                    "reason": "; ".join(meta.get("reasons", [])),
+                }, 404)
                 return
 
             self._send_json({
@@ -1004,6 +1197,42 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             traceback.print_exc()
             self._send_json({"success": False, "error": str(e)}, 500)
 
+
+    def _handle_api_screener_verdicts(self, parsed_url) -> None:
+        """Panel verdict: data instan dari cache + prewarm background."""
+        import urllib.parse
+
+        query = urllib.parse.parse_qs(parsed_url.query)
+        force = str(query.get("refresh", ["false"])[0]).lower() == "true"
+        screener = self._verdict_screener()
+        started = screener.refresh(force=force)
+        payload = screener.snapshot()
+        payload["prewarm_started"] = started
+        self._send_json(payload)
+
+    _verdict_screener_singleton = None
+
+    @classmethod
+    def _verdict_screener(cls):
+        """Lazy singleton — universe diambil dari preset yang sudah ada."""
+        if cls._verdict_screener_singleton is None:
+            from pulse.core.verdict_screener import VerdictScreener
+
+            universe = ["IHSG"]
+            for tickers in cls.UNIVERSE_PRESETS.values():
+                universe.extend(t["code"] for t in tickers)
+            universe = list(dict.fromkeys(universe))
+            # analyze mengembalikan COROUTINE; submit=run_async menjalankannya di
+            # loop bersama proses. Satu loop, satu antrean — tidak memblokir request lain.
+            cls._verdict_screener_singleton = VerdictScreener(
+                analyze=lambda t: get_orchestrator().get_orchestrated_ticker_state(
+                    t, "3mo", style="swing"
+                ),
+                universe=universe,
+                submit=run_async,
+            )
+            cls._verdict_screener_singleton.refresh(force=True)
+        return cls._verdict_screener_singleton
 
     _scalper_radar_cache = {}
     _funnel_cache = {}
@@ -1535,6 +1764,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     r.pop("_sort", None)
                     r.pop("_score", None)
                     r.pop("val", None)
+                    # Konfirmasi partisipasi volume: satu tempat untuk semua
+                    # preset scanner (rel_vol tersedia di setiap baris).
+                    if "volume_state" not in r:
+                        r.update(_volume_fields_for_row(r.get("ticker", ""), r.get("rel_vol")))
 
             else:
                 # Sector & Watchlist presets (Watchlist, Banking, Miners) - Real-time via TradingView Scanner
@@ -1628,6 +1861,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
                     prio = 0 if notch == "gold" else (1 if notch == "green" else (2 if notch == "white" else 3))
 
+                    # Konfirmasi partisipasi volume (soft modifier, bukan veto).
+                    vol_fields = _volume_fields_for_row(
+                        code, (tv_item or {}).get("rel_vol")
+                    )
+
                     results.append({
                         "ticker": code,
                         "name": item.get("name", code),
@@ -1639,6 +1877,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         "action_type": act_type,
                         "notch": notch,
                         "short_warning": short_warning if 'short_warning' in locals() else None,
+                        **vol_fields,
                         "_sort": prio
                     })
 
@@ -1659,7 +1898,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "phase": "—",
                     "cr3": None,
                     "action": None,
-                    "action_type": "unknown"
+                    "action_type": "unknown",
+                    "volume_state": "NETRAL",
+                    "volume_ratio": None,
+                    "volume_label": None,
+                    "volume_delta": 0,
                 }
                 for t in self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"])
             ]
@@ -1700,7 +1943,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     "phase": "—",
                     "cr3": None,
                     "action": None,
-                    "action_type": "unknown"
+                    "action_type": "unknown",
+                    "volume_state": "NETRAL",
+                    "volume_ratio": None,
+                    "volume_label": None,
+                    "volume_delta": 0,
                 }
                 for t in self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"])
             ]
@@ -2578,6 +2825,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 class DualStackServer(ThreadingHTTPServer):
     """Threading HTTP server supporting dual-stack IPv4 and IPv6 (vital for macOS Safari localhost resolution)."""
     address_family = socket.AF_INET6
+    # Default socketserver = 5. Halaman arch memuat ±40 aset paralel; backlog 5
+    # membuat koneksi berlebih di-reset (ERR_CONNECTION_RESET) di Chromium.
+    # Batas atas efektif tetap dibatasi kernel (somaxconn, 128 di macOS).
+    request_queue_size = 128
 
     def server_bind(self):
         try:

@@ -53,7 +53,7 @@ Reset ke default otomatis: `PulseTheme.clearExplicit()`.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ COMMAND BAR 38px   FIOS · [TERMINAL|MULTI-TF|SCREENER]   TF   tools  │
+│ COMMAND BAR 38px   FIOS · [TERMINAL|MULTI-TF]   TF   SCREENER   tools│
 ├────────────┬───────────────────────────────────────┬─────────────────┤
 │ WATCHLIST  │ ASSET HEADER (ticker · sektor · harga)│ KEPUTUSAN       │
 │ RAIL       ├───────────────────────────────────────┤ 5-DETIK         │
@@ -68,6 +68,11 @@ Reset ke default otomatis: `PulseTheme.clearExplicit()`.
 │ FOOTER 24px  hotkeys · feed status                                   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
+
+Catatan: panel kanan (dock, 315px / 280px di layar sedang) berisi **satu slot
+aktif** — `decision` (default) bergantian dengan `screener`. Tombol `SCREENER`
+di command bar (hotkey `s`) mengganti isi dock; chart di tengah tidak berpindah
+halaman dan lebar dock tidak berubah. Tab bawah hanya `TERMINAL | MULTI-TF`.
 
 ---
 
@@ -100,11 +105,16 @@ Konsekuensi: **toggle tema existing tetap berlaku di layout arch** (4 profil:
 | radius arsitektural | `2px` |
 
 Warna indikator arsitektural **mengikuti legenda produksi** agar chip tidak
-berbohong terhadap garis di chart: `EMA #f0883e`, `BB1 rgba(255,255,255,.55)`,
-`BB2 #fbbf24`, `RSI #f97316`, `OBV #38bdf8`, `VPD #22d3ee`.
+berbohong terhadap garis di chart: `EMA21 #38bdf8`, `EMA50 #f0883e`,
+`BB1 rgba(255,255,255,.55)` (putus-putus + zona tipis),
+`BB2 #fbbf24`, `RSI #f97316`, `OBV #38bdf8`, `VPD #22d3ee`,
+`KALMAN #8B5CF6`.
 
-Satu-satunya penyimpangan: **Flow = `#2dd4bf`** (teal) menggantikan `#a855f7`
-(ungu neon) sesuai `AGENTS.md §6`.
+**Kalman = `#8B5CF6`** (ungu gelap matte, bukan neon) menggantikan warna teal
+chip Flow lama — sesuai larangan kartu/aksen neon ungu `AGENTS.md §6`.
+Warna yang sama dipakai garis fair value di chart dan garis Kalman di panel
+MULTI-TF, sehingga chip tidak pernah berbohong terhadap visualisasi dan garis
+mudah dibedakan dari candle hijau/merah maupun garis cyan.
 
 ---
 
@@ -114,11 +124,11 @@ Satu-satunya penyimpangan: **Flow = `#2dd4bf`** (teal) menggantikan `#a855f7`
 |---|---|
 | Candle ↔ Heikin Ashi | `chart-mode.js` → `setChartMode()` |
 | Sumber Indikator Aktual ↔ HA | `chart-mode.js` → `setIndicatorSource()` |
-| 8 chip indikator | `chart.js` → `toggleIndicator()`; LEVELS → `plan-overlay.js` → `applyPlanOverlay()` |
+| 8 chip indikator | `chart.js` → `toggleIndicator()` (chip Flow diganti `KALMAN`); LEVELS → `plan-overlay.js` → `applyPlanOverlay()` |
 | Timeframe 4H/1M/3M/6M/1Y | `chart.js` → `.tf-btn[data-period]`, `loadStockData()` |
-| MULTI-TF 5m/15m/4H/1W | `js/arch/multitf.js` → `/api/history`; 1W = candle mingguan (W1), bukan lookback 7 hari |
+| MULTI-TF 5m/15m/4H/1W | `js/arch/multitf.js` → `/api/history` (deret `kalman` dari server); garis harga + Kalman, sumbu waktu awal/tengah/akhir, badge BULLISH/BEARISH; 1W = candle mingguan (W1) |
 | Chart | `chart.js` → LightweightCharts di `#chart-container` |
-| Telemetri 6 kolom | `getOrchestratorData()` (`.dow`, `.verdict`) + `detectOBVDivergence()` / `detectVPDivergence()` |
+| Telemetri 6 kolom | `getOrchestratorData()` (`.dow`, `.verdict`) + `detectOBVDivergence()` / `detectVPDivergence()` — **selalu tampil, tanpa toggle**; markup & CSS identik |
 | Decision 5-detik | `plan-overlay.js` (`.plan`, `.verdict`, `.kalman_atr`) |
 | Position & Risk Sizing | `js/arch/position-size.js` (modul baru, mengonsumsi `.plan`) |
 | Watchlist rail | `orchestrator.js` → `selectQuickStock()` |
@@ -134,7 +144,9 @@ generator ticker berbasis hash, dan Tailwind CDN.
 ## 5. Larangan
 
 * Tidak ada angka pasar hardcoded di layout arch.
-* Tidak ada perhitungan indikator/level baru di layout arch.
+* Tidak ada perhitungan indikator/level baru di layout arch. Deret Kalman yang
+  digambar di chart dan MULTI-TF dihitung sekali di server
+  (`pulse/core/analysis/kalman.py` → `/api/history.kalman`), bukan di modul arch.
 * Tidak ada `#chart-container` kedua (node asli dipindah, bukan dikloning).
 * Tidak ada neon ungu (`AGENTS.md §6`).
 * Tidak ada file >300 baris (`AGENTS.md` / `.clinerules`).

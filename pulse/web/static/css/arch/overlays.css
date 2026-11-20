@@ -38,7 +38,7 @@
     gap: 16px;
 }
 
-/* -------------------------------------------------- SCREENER TAB -------- */
+/* ---------------------------------------- HEADER SCREENER / MULTI-TF ---- */
 .arch-sc-head {
     display: flex;
     flex-wrap: wrap;
@@ -64,12 +64,114 @@
     margin-top: 2px;
 }
 
-.arch-sc-slot > .bento-card {
+/* -------------------------------- SCREENER DI DOCK (mode compact) -------
+   Kartu produksi yang SAMA dipindah ke #arch-screener-slot. Dock dilebarkan
+   sedikit (345px / 300px di layar sedang) supaya kolom ACTION tidak mudah
+   terpotong — kontrol & kolom tabel tetap menyesuaikan di dalamnya. */
+#arch-screener-slot { padding: 8px; gap: 6px; }
+
+.arch-dock-sc-head {
+    flex: 0 0 auto;
+    padding: 0 0 6px;
+    gap: 2px;
+}
+.arch-dock-sc-head .arch-sc-title { font-size: 10.5px; }
+.arch-dock-sc-head .arch-sc-sub { font-size: 9.5px; line-height: 1.3; }
+
+#arch-screener-slot > .bento-card {
     margin: 0 !important;
     background: var(--panel) !important;
     border: 1px solid var(--grid-line) !important;
     border-radius: var(--radius-arch) !important;
     box-shadow: none !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    height: 100%;
+    padding: 8px !important;
+    gap: 6px;
+    overflow: hidden;
+}
+
+#arch-screener-slot .bento-card-header {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px !important;
+    margin-bottom: 6px !important;
+}
+#arch-screener-slot .bento-card-header > div { flex-wrap: wrap; gap: 4px; }
+#arch-screener-slot .bento-card-header h3 { font-size: 0.78rem !important; }
+#arch-screener-slot #screener-live-badge { margin-left: 0 !important; font-size: 0.58rem !important; }
+
+#arch-screener-slot .screener-universe-dropdown {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    font-size: 0.66rem !important;
+    padding: 3px 6px !important;
+}
+#arch-screener-slot #funnel-intraday-btn,
+#arch-screener-slot #funnel-btst-btn,
+#arch-screener-slot #funnel-swing-btn,
+#arch-screener-slot #scalper-radar-btn {
+    flex: 1 1 calc(50% - 4px) !important;
+    min-width: 0 !important;
+    padding: 3px 5px !important;
+    font-size: 0.6rem !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+}
+#arch-screener-slot #screener-refresh-btn { flex: 0 0 26px !important; padding: 3px 4px !important; }
+
+#arch-screener-slot .screener-matrix-wrapper {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+#arch-screener-slot .screener-matrix-table { font-size: 0.66rem; }
+#arch-screener-slot .screener-matrix-table th,
+#arch-screener-slot .screener-matrix-table td { padding: 4px 2px !important; font-size: 0.62rem !important; }
+#arch-screener-slot .screener-matrix-table th { font-size: 0.58rem !important; }
+
+/* 4 kolom esensial: Phase & CR3 disembunyikan di dock sempit. <col> memakai
+   inline width, jadi override memakai !important agar table-layout:fixed
+   tidak meninggalkan kolom kosong. */
+#arch-screener-slot .screener-matrix-table col:nth-child(1) { width: 23% !important; }
+#arch-screener-slot .screener-matrix-table col:nth-child(2) { width: 21% !important; }
+#arch-screener-slot .screener-matrix-table col:nth-child(3) { width: 16% !important; }
+#arch-screener-slot .screener-matrix-table col:nth-child(6) { width: 40% !important; }
+#arch-screener-slot .screener-matrix-table col:nth-child(4),
+#arch-screener-slot .screener-matrix-table col:nth-child(5),
+#arch-screener-slot .screener-matrix-table th:nth-child(4),
+#arch-screener-slot .screener-matrix-table td:nth-child(4),
+#arch-screener-slot .screener-matrix-table th:nth-child(5),
+#arch-screener-slot .screener-matrix-table td:nth-child(5) { display: none; }
+
+/* Badge ticker & harga dipadatkan agar 4 kolom tetap muat di 345px/300px. */
+#arch-screener-slot .screener-matrix-table .broker-badge {
+    font-size: 0.6rem !important;
+    padding: 1px 4px !important;
+}
+#arch-screener-slot .screener-matrix-table .screener-price-badge {
+    font-size: 0.6rem !important;
+    padding: 2px 3px !important;
+}
+
+/* Pill ACTION: bungkus teks alih-alih ellipsis — label panjang seperti
+   "WHALE ACCUMULATION" tampil utuh (multi-baris bila perlu), tidak terpotong. */
+#arch-screener-slot .screener-matrix-table td:last-child {
+    white-space: normal;
+    overflow: visible;
+}
+#arch-screener-slot .screener-action-pill {
+    max-width: 100%;
+    white-space: normal;
+    line-height: 1.25;
+    font-size: 0.55rem;
+    letter-spacing: 0.2px;
+    padding: 2px 5px;
+    gap: 3px;
 }
 
 /* -------------------------------------------------- MULTI-TF TAB -------- */
@@ -139,6 +241,28 @@
 .arch-mtf-badge.is-stale { color: var(--neg); border-color: var(--neg); }
 
 .arch-mtf-canvas { display: block; width: 100%; height: 132px; margin-top: 6px; background: var(--canvas); border: 1px solid var(--grid-line); }
+.arch-mtf-price.is-bull { stroke: #34D399; }
+.arch-mtf-price.is-bear { stroke: #F87171; }
+
+/* Sumbu waktu 3 titik per panel: awal · tengah · akhir. */
+.arch-mtf-axis {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    margin-top: 2px;
+    font-family: var(--mono);
+    font-size: 9px;
+    line-height: 1.2;
+    color: var(--tx-muted);
+    opacity: 0.85;
+}
+.arch-mtf-axis span { white-space: nowrap; }
+
+.arch-mtf-badge.arch-mtf-trend.is-bull { color: var(--pos); border-color: var(--pos); }
+.arch-mtf-badge.arch-mtf-trend.is-bear { color: var(--neg); border-color: var(--neg); }
+.arch-mtf-badge.arch-mtf-kal-legend { color: #8B5CF6; border-color: rgba(139, 92, 246, 0.6); }
+
+
 
 .arch-mtf-note {
     padding: 8px 10px;
@@ -198,7 +322,8 @@ html[data-layout="arch"] #toast {
    Panel ANALITIK adalah overlay layar penuh. Aturan di bawah memastikan tiap
    kartu memakai lebar penuh sehingga tidak ada kolom/kotak kosong. */
 html[data-layout="arch"] .arch-reservoir .split-screener-layout {
-    /* Tabel screener → tab SCREENER, AI Command Center → dock kanan. Wadah ini
+    /* Tabel screener → slot screener di dock kanan, AI Command Center → slot
+       decision di dock yang sama. Wadah ini
        praktis kosong; bila tersisa, tetap ditata satu kolom agar aman. */
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;

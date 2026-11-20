@@ -37,7 +37,7 @@
     --bar-h: 38px;
     --foot-h: 24px;
     --rail-w: 205px;
-    --dock-w: 315px;
+    --dock-w: 345px;
     --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     --sans: 'Outfit', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --t-fast: 120ms ease;
@@ -45,13 +45,13 @@
     /* ---- Swatch indikator ----
        Warna ini MENIRU legenda produksi (chart.js) agar chip tidak berbohong
        terhadap garis yang benar-benar digambar di chart.
-       Pengecualian: Flow = teal (bukan ungu neon) sesuai AGENTS.md §6. */
-    --ind-ema: #f0883e;
+       Kalman = ungu gelap matte (bukan neon) agar beda dari candle & garis cyan. */
+    --ind-ema: #38bdf8;
     --ind-bb1: rgba(255, 255, 255, 0.55);
     --ind-bb2: #fbbf24;
     --ind-rsi: #f97316;
     --ind-obv: #38bdf8;
-    --ind-flow: #2dd4bf;
+    --ind-kalman: #8B5CF6;
     --ind-vpd: #22d3ee;
     --ind-levels: var(--profit);
 }

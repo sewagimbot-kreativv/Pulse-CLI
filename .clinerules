@@ -1,6 +1,7 @@
 # MANDATORY PROJECT RULES (.clinerules) - TRADING SYSTEM REFACTORING
 
 > **CORE DIRECTIVE (READ BEFORE EVERY ACTION):**
+>
 > 1. **Calculate Once, Consume Everywhere** (Zero duplicate calculation logic).
 > 2. **No Jumbo Files** (Strictly enforce modular architecture; split large files).
 > 3. **Zero-Error Execution** (Every script must run cleanly and pass verification without errors).
@@ -9,33 +10,53 @@
 ---
 
 ## 1. ARCHITECTURAL PRINCIPLE: CALCULATE ONCE, CONSUME EVERYWHERE
+
 - **Single Source of Truth:** All trading indicators, position sizing, risk-reward ratios, fees, slippage, and PnL formulas MUST be computed in ONE dedicated module/function and passed downstream as structured data/state.
-- **No Redundant Math:** Never recalculate the same metric across execution, logging, or UI/CLI layers. Downstream modules must strictly *consume* pre-calculated values.
+- **No Redundant Math:** Never recalculate the same metric across execution, logging, or UI/CLI layers. Downstream modules must strictly _consume_ pre-calculated values.
 - **Financial Precision:** Use exact decimal representations (e.g., `Decimal` / `BigNumber`) for all prices, balances, and lot sizes. Avoid standard floating-point arithmetic (`float`) for currency or order calculations.
 
 ## 2. MODULAR STRUCTURE (NO JUMBO FILES)
+
 - **Strict File Size Limit:** Never create or maintain monolithic/jumbo files. Keep every file focused on a single responsibility (ideally under 250–300 lines of code).
 - **Mandatory Separation of Concerns:** Separate code cleanly into dedicated modules:
-  - `core/` or `calculators/`: Pure mathematical & trading logic (*Calculate Once*).
-  - `executors/`: Exchange API calls and order placement (*Consume Everywhere*).
+  - `core/` or `calculators/`: Pure mathematical & trading logic (_Calculate Once_).
+  - `executors/`: Exchange API calls and order placement (_Consume Everywhere_).
   - `risk/`: Hard stop-loss, max drawdown, and exposure validation.
   - `cli/`: Entry points powered strictly by `pulse.cli`.
 - **Refactor Before Expanding:** If an existing file becomes too large or handles multiple responsibilities, split it into clean submodules before adding new logic.
 
 ## 3. PRESERVE `pulse.cli` LIBRARY (DO NOT MODIFY)
+
 - **Locked Dependency:** Keep the existing `pulse.cli` library, its command structure, decorators, and initialization flow intact.
 - **No Unsolicited Replacements:** Do NOT migrate to `argparse`, `click`, `typer`, or any other CLI framework. Do NOT modify the internal source or wrapper signatures of `pulse.cli` unless explicitly instructed by the user.
 
 ## 4. VERIFICATION & ZERO-ERROR EXECUTION
+
 - **Test Every Change:** Ensure every modified or newly created script runs smoothly without syntax, import, or runtime errors before marking a task complete.
 - **Unit Testing:** Write or update isolated unit tests for calculation and risk modules using mock market data to verify mathematical accuracy.
 - **Safe Dry-Run:** Never execute live orders against real exchange endpoints during verification. Run terminal checks in dry-run/test mode to confirm zero errors.
 
 ---
 
+## 5. ACT MODE EXECUTION & TOOL STABILITY (GLM-5.3 / KIMI K2.6)
+
+- **Strict Plan Adherence:** Strictly follow the approved architectural plan. Do NOT redesign architecture, rename agreed variables/files, or introduce unrequested features or scope creep. Execute one logical milestone at a time and verify before moving to the next step.
+- **Zero Fluff & Token Efficiency:** Never output conversational filler (e.g., "Sure, I will now...", "Here is the updated code...", "Let's proceed to..."). Go straight to tool calls.
+- **Targeted File Reading:** Avoid reading entire large files (over 250–300 lines) when only a specific function or block is needed. Locate exact line ranges first.
+- **Batch Related Edits:** Group multiple changes within the same file into a single `replace_in_file` call whenever possible instead of calling it repeatedly.
+- **Strict Search/Replace Diffs:** In `replace_in_file`, the `SEARCH` block must match existing content character-for-character (including indentation, spaces, and newlines), include 2 to 3 unchanged anchor lines above and below, and NEVER use truncation placeholders like `// ... existing code ...` or `# rest of file`.
+- **Diff Retry Fallback:** If `replace_in_file` fails twice on the same file, re-read the exact target lines first, or use `write_to_file` only for small files (under 150 lines) while respecting the 250–300 line modular limit.
+- **Diagnose Before Retrying:** If a command or test fails, do not blindly repeat the exact same command. Inspect the error trace, pinpoint the root cause, fix it, and re-run in safe dry-run/test mode.
+- **Non-Interactive Commands:** Always pass non-interactive flags (such as `-y`, `--yes`, or `--no-input`) on CLI commands so execution never hangs.
+- **Concise Completion with Mandatory Verification:** On `attempt_completion`, keep prose brief and bulleted without unnecessary recaps, while always explicitly reporting the 4 mandatory verification checks below.
+
+---
+
 ## MANDATORY PRE-COMPLETION CHECKLIST (REPEAT & VERIFY)
+
 Before finishing any **Plan** or **Act** step, explicitly verify these 4 non-negotiable rules:
+
 - [ ] **Calculate Once, Consume Everywhere:** Is every trading metric calculated in only one place and reused everywhere else?
-- [ ] **No Jumbo Files / Modular Structure:** Are all files small, modular, and strictly separated by responsibility?
-- [ ] **Zero-Error Execution:** Have all scripts been executed/tested to confirm they run smoothly without errors?
+- [ ] **No Jumbo Files / Modular Structure:** Are all files small (ideally under 250–300 lines), modular, and strictly separated by responsibility?
+- [ ] **Zero-Error Execution:** Have all scripts been executed/tested in dry-run/test mode to confirm they run smoothly without errors?
 - [ ] **Intact `pulse.cli`:** Is the original `pulse.cli` library completely preserved without unauthorized changes?

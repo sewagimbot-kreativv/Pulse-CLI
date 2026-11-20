@@ -10,15 +10,16 @@
 
     // --------------------------------------------------------------- TAB ---
     function showView(name) {
-        ['terminal', 'multitf', 'screener'].forEach(function (v) {
+        ['terminal', 'multitf'].forEach(function (v) {
             var sec = byId('arch-view-' + v);
             if (sec) sec.classList.toggle('is-active', v === name);
         });
         document.querySelectorAll('#arch-tabs .arch-tab').forEach(function (tab) {
             tab.classList.toggle('is-active', tab.getAttribute('data-arch-view') === name);
         });
+        // Dock tetap bersebelahan dengan chart. Mode screener/decision hanya
+        // mengganti ISI dock, bukan view — tidak ada arch-view-screener lagi.
         if (name === 'multitf' && window.PulseArchMtf) window.PulseArchMtf.ensure();
-        if (name === 'screener' && window.PulseArchWatchlist) window.PulseArchWatchlist.refresh();
         // Chart di section tersembunyi berukuran 0 — paksa ukur ulang saat kembali.
         if (name === 'terminal' && window.chart && typeof chart.resize === 'function') {
             setTimeout(function () {
@@ -29,10 +30,55 @@
         return name;
     }
 
+    // Dock kanan bergantian: decision (default) <-> screener. Chart tidak
+    // pernah berpindah halaman; lebar dock juga tidak diubah.
+    function setDockMode(mode) {
+        var dock = byId('arch-dock');
+        if (!dock) return mode;
+        var screener = mode === 'screener';
+        dock.classList.toggle('is-screener', screener);
+        dock.classList.remove('is-collapsed');
+        var dBtn = document.querySelector('[data-arch-toggle="dock"]');
+        if (dBtn) dBtn.classList.add('is-on');
+        var sBtn = byId('arch-screener-btn');
+        if (sBtn) {
+            sBtn.classList.toggle('is-on', screener);
+            sBtn.setAttribute('aria-pressed', screener ? 'true' : 'false');
+        }
+        if (screener) {
+            // Tabel sudah dimuat orchestrator.js saat init; ini hanya pengaman.
+            if (typeof window.loadScreenerMatrix === 'function') window.loadScreenerMatrix(false, true);
+            if (window.PulseArchWatchlist) window.PulseArchWatchlist.refresh();
+        }
+        if (window.chart && typeof chart.resize === 'function') {
+            setTimeout(function () {
+                var wrap = byId('arch-chartwrap');
+                if (wrap) chart.resize(wrap.clientWidth, wrap.clientHeight);
+            }, 30);
+        }
+        return screener ? 'screener' : 'decision';
+    }
+
+    function isScreenerOn() {
+        var dock = byId('arch-dock');
+        return !!(dock && dock.classList.contains('is-screener'));
+    }
+
+    function toggleScreener() {
+        setDockMode(isScreenerOn() ? 'decision' : 'screener');
+        showView('terminal'); // pastikan chart tetap di samping dock
+    }
+
     // ------------------------------------------------------------ TOGGLE ---
     function togglePanel(which) {
         var el = byId(which === 'rail' ? 'arch-rail' : 'arch-dock');
         if (!el) return;
+        // DECISION / hotkey P saat screener aktif mengembalikan panel decision,
+        // bukan sekadar menyembunyikan dock.
+        if (which === 'dock' && isScreenerOn()) {
+            setDockMode('decision');
+            return;
+        }
         el.classList.toggle('is-collapsed');
         var on = !el.classList.contains('is-collapsed');
         var btn = document.querySelector('[data-arch-toggle="' + which + '"]');
@@ -102,8 +148,8 @@
         var resClose = byId('arch-res-close');
         if (resClose) resClose.addEventListener('click', function () { openReservoir(false); });
 
-        var tickerBtn = byId('arch-ticker-btn');
-        if (tickerBtn) tickerBtn.addEventListener('click', focusTicker);
+        var screenerBtn = byId('arch-screener-btn');
+        if (screenerBtn) screenerBtn.addEventListener('click', toggleScreener);
 
         var cmdBtn = byId('arch-command-btn');
         if (cmdBtn) cmdBtn.addEventListener('click', function () {
@@ -132,6 +178,9 @@
     window.PulseArchBar = {
         init: init,
         showView: showView,
+        setDockMode: setDockMode,
+        isScreenerOn: isScreenerOn,
+        toggleScreener: toggleScreener,
         togglePanel: togglePanel,
         openReservoir: openReservoir,
         focusTicker: focusTicker,

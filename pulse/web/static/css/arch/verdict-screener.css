@@ -1,0 +1,166 @@
+/* ==========================================================================
+   FIOS Verdict Screener — panel BUY/WAIT/AVOID di bawah Screener Matrix.
+   Mengikuti token tema existing; tidak menambah warna baru.
+   ========================================================================== */
+.vs-panel {
+    margin-top: 10px;
+    padding: 10px;
+    border: 1px solid var(--grid-line, var(--border-color));
+    border-radius: var(--radius-arch, 4px);
+    background: var(--panel, var(--bg-card));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 280px;
+    max-height: 520px;
+}
+
+.vs-head { display: flex; flex-direction: column; gap: 7px; }
+
+.vs-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font: 700 10px/1.3 var(--mono, monospace);
+    letter-spacing: 0.1em;
+    color: var(--tx-primary, var(--text-main));
+}
+
+.vs-sub {
+    font-weight: 500;
+    letter-spacing: 0;
+    font-size: 9px;
+    color: var(--tx-muted, var(--text-dim));
+}
+
+.vs-search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid var(--grid-line, var(--border-color));
+    border-radius: 4px;
+    background: var(--panel-2, var(--surface-container-low));
+}
+
+.vs-search-wrap:focus-within { border-color: var(--chartreuse, var(--primary)); }
+.vs-search-icon { color: var(--tx-muted); font-size: 14px; line-height: 1; }
+
+.vs-search-wrap input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--tx-primary, var(--text-main));
+    font: 500 10px/1.4 var(--mono, monospace);
+}
+.vs-search-wrap input::placeholder { color: var(--tx-muted, var(--text-dim)); }
+
+.vs-search-wrap button {
+    flex: 0 0 auto;
+    border: 0;
+    background: transparent;
+    color: var(--tx-muted, var(--text-dim));
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    padding: 2px 4px;
+}
+.vs-search-wrap button:hover { color: var(--chartreuse, var(--primary)); }
+
+.vs-chips { display: flex; gap: 5px; flex-wrap: wrap; }
+
+.vs-chip {
+    border: 1px solid var(--grid-line, var(--border-color));
+    background: transparent;
+    color: var(--tx-muted, var(--text-dim));
+    border-radius: 999px;
+    padding: 3px 9px;
+    font: 700 9px/1.2 var(--mono, monospace);
+    letter-spacing: 0.06em;
+    cursor: pointer;
+}
+.vs-chip:hover { color: var(--tx-primary, var(--text-main)); }
+.vs-chip.is-active {
+    background: var(--chartreuse, var(--primary));
+    color: var(--chartreuse-fg, #000);
+    border-color: var(--chartreuse, var(--primary));
+}
+
+.vs-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: 1px solid var(--hairline, var(--border-subtle));
+}
+
+.vs-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 2px;
+    border-bottom: 1px solid var(--hairline, var(--border-subtle));
+    cursor: pointer;
+}
+.vs-row:hover, .vs-row.is-selected { background: var(--panel-2, rgba(255, 255, 255, 0.03)); }
+.vs-row:focus { outline: 1px solid var(--chartreuse, var(--primary)); outline-offset: -1px; }
+
+.vs-ident { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.vs-ticker {
+    font: 700 10px/1.2 var(--mono, monospace);
+    color: var(--tx-primary, var(--text-main));
+    letter-spacing: 0.04em;
+}
+.vs-name {
+    font-size: 9px;
+    color: var(--tx-body, var(--text-muted));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.vs-sector { font: 500 8px/1.2 var(--mono, monospace); color: var(--tx-muted, var(--text-dim)); text-transform: uppercase; }
+
+.vs-nums { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.vs-price { font: 600 10px/1.2 var(--mono, monospace); color: var(--tx-primary, var(--text-main)); }
+.vs-chg { font: 600 9px/1.2 var(--mono, monospace); }
+.vs-pos { color: var(--pos, var(--success, #3fb950)); }
+.vs-neg { color: var(--neg, var(--danger, #f85149)); }
+
+.vs-action { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+
+.vs-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font: 700 9px/1.2 var(--mono, monospace);
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+}
+.vs-badge.is-buy { color: var(--pos, var(--success, #3fb950)); }
+.vs-badge.is-wait { color: var(--warn, var(--warning, #e3b341)); }
+.vs-badge.is-avoid { color: var(--neg, var(--danger, #f85149)); }
+.vs-conf { font-weight: 600; opacity: 0.85; }
+
+.vs-vol {
+    font: 600 7px/1.2 var(--mono, monospace);
+    letter-spacing: 0.06em;
+    opacity: 0.8;
+}
+.vs-vol.ok { color: var(--pos, var(--success, #3fb950)); }
+.vs-vol.warn { color: var(--warn, var(--warning, #e3b341)); }
+
+.vs-empty, .vs-foot {
+    padding: 10px 2px;
+    color: var(--tx-muted, var(--text-dim));
+    font: 500 9px/1.4 var(--mono, monospace);
+    text-align: center;
+}
+.vs-foot { border-top: 1px solid var(--hairline, var(--border-subtle)); }
+
+html[data-layout="arch"] .arch-dock:not(.is-screener) #arch-verdict-screener { display: none; }
