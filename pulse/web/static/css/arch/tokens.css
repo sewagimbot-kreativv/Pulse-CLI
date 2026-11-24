@@ -37,7 +37,7 @@
     --bar-h: 38px;
     --foot-h: 24px;
     --rail-w: 205px;
-    --dock-w: 345px;
+    --dock-w: clamp(300px, 24vw, 340px);
     --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     --sans: 'Outfit', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --t-fast: 120ms ease;
@@ -50,8 +50,8 @@
     --ind-bb1: rgba(255, 255, 255, 0.55);
     --ind-bb2: #fbbf24;
     --ind-rsi: #f97316;
-    --ind-obv: #38bdf8;
+    --ind-obv: #F472B6;
     --ind-kalman: #8B5CF6;
-    --ind-vpd: #22d3ee;
+    --ind-vpd: #2DD4BF;
     --ind-levels: var(--profit);
 }

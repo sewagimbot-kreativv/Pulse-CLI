@@ -7,6 +7,7 @@ import threading
 import time
 import random
 import urllib.parse
+from datetime import date
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import traceback
@@ -27,10 +28,17 @@ from pulse.ai.response_guard import guard_command_response  # noqa: E402
 from pulse.cli.commands.registry import CommandRegistry  # noqa: E402
 from pulse.core.config import settings  # noqa: E402
 from pulse.core.analysis.mtf import resample_ohlcv, resample_weekly  # noqa: E402
+from pulse.core.decision_arbiter import resolve_action  # noqa: E402
 from pulse.core.analysis.kalman import KalmanFilter1D  # noqa: E402
+from pulse.utils.logger import get_logger  # noqa: E402
+from pulse.web.health import health_snapshot  # noqa: E402
 
-PORT = int(os.getenv("FIOS_PORT") or os.getenv("PULSE_WEB_PORT") or "8318")
+log = get_logger(__name__)
+
+PORT = int(os.getenv("FIOS_PORT") or os.getenv("PULSE_WEB_PORT") or "8402")
 STATIC_DIR = Path(__file__).parent / "static"
+# Referensi umur proses untuk /api/health (dipakai launcher & watchdog pasif).
+_PROCESS_STARTED_AT = time.time()
 
 # ---------------------------------------------------------------------------
 # FIOS: infrastruktur bersama.
@@ -488,6 +496,37 @@ def _volume_fields_for_row(code: str, rel_vol: float | None = None) -> dict:
     return fields
 
 
+def _merge_volume_surge(primary: list, surge: list) -> list:
+    """Gabungkan universe utama dengan saham volume-surge 20D.
+
+    Bila kode sudah ada di universe utama, field rel_vol/volume_ratio_20d
+    ditimpa dengan rasio 20D yang terverifikasi (bukan dibuang sebagai duplikat).
+    """
+    merged = [dict(row) for row in (primary or [])]
+    index = {}
+    for row in merged:
+        code = str(row.get("code") or row.get("ticker") or "").upper()
+        if code:
+            index[code] = row
+    for row in surge or []:
+        code = str((row or {}).get("code") or (row or {}).get("ticker") or "").upper()
+        if not code:
+            continue
+        ratio = row.get("volume_ratio_20d") or row.get("rel_vol")
+        if code in index:
+            index[code]["rel_vol"] = ratio
+            index[code]["volume_ratio_20d"] = ratio
+            index[code]["source"] = "VOLUME_SURGE_20D"
+            continue
+        enriched = dict(row)
+        enriched["rel_vol"] = ratio
+        enriched["volume_ratio_20d"] = ratio
+        enriched.setdefault("source", "VOLUME_SURGE_20D")
+        merged.append(enriched)
+        index[code] = enriched
+    return merged
+
+
 def _ensure_payload_kalman(payload: dict) -> dict:
     """Self-healing untuk payload cache lama yang belum punya field ``kalman``."""
     if not isinstance(payload, dict) or "kalman" in payload:
@@ -535,7 +574,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         """Add CORS headers for local API testing convenience."""
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         # Aset statis (HTML/JS/CSS) tidak boleh di-cache browser: edit engine dan UI
         # harus langsung terlihat tanpa hard refresh manual.
@@ -555,7 +594,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         """Handle GET requests for static files and api routes."""
         parsed_url = urllib.parse.urlparse(self.path)
 
-        if parsed_url.path == "/api/history":
+        if parsed_url.path == "/api/health":
+            # Probe kesehatan: launcher Dock & watchdog pasif pakai ini.
+            self._handle_api_health()
+        elif parsed_url.path == "/api/history":
             # API endpoint to fetch stock data
             self._handle_api_history(parsed_url)
         elif parsed_url.path == "/api/settings":
@@ -606,12 +648,23 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             self._handle_api_post_command_stream()
         elif parsed_url.path == "/api/screener/sleeper":
             self._handle_api_post_sleeper_screener()
+        elif parsed_url.path == "/api/screener/verdicts/universe":
+            self._handle_api_post_screener_verdict_universe()
         elif parsed_url.path == "/api/vision-screen":
             self._handle_api_post_vision_screen()
         elif parsed_url.path == "/api/backup-github":
             self._handle_api_post_backup_github()
         else:
             self.send_error(404, "Not Found")
+
+    def _handle_api_health(self) -> None:
+        """Sajikan health probe: 200 saat sehat, 503 saat perlu restart.
+
+        Payload hanya telemetri proses + status aset statis. Tidak ada token,
+        API key, atau secret lain yang boleh bocor dari endpoint ini.
+        """
+        payload = health_snapshot(STATIC_DIR, _PROCESS_STARTED_AT)
+        self._send_json(payload, 200 if payload.get("ok") else 503)
 
     def _handle_api_history(self, parsed_url) -> None:
         """Sajikan OHLCV chart dengan fallback, cache & stale-if-error.
@@ -763,7 +816,15 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
 
         try:
-            res = run_async(get_bandarmology().analyze(ticker, days=10))
+            # B4: pakai hasil EOD yang sudah dihitung orchestrator hari ini.
+            _today = date.today().isoformat()
+            res = None
+            for _k, (_d, _r) in getattr(sys, "_pulse_bm_ram_cache", {}).items():
+                if _k.startswith(f"{ticker}_") and _d == _today and _r is not None:
+                    res = _r
+                    break
+            if res is None:
+                res = run_async(get_bandarmology().analyze(ticker, days=10))
         except Exception as e:
             import traceback
             print(f"[ChartServer] Error in _handle_api_broker_summary for {ticker}: {e}")
@@ -949,8 +1010,14 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 "ticker": ticker,
                 "phase": res.phase.value if hasattr(res.phase, "value") else str(res.phase),
                 "signal": res.signal.value if hasattr(res.signal, "value") else str(res.signal),
-                "flow_momentum_score": getattr(res, "flow_momentum_score", 0.0),
+                "flow_momentum_score": getattr(res, "flow_momentum_score", None),
                 "markup_readiness_score": getattr(res, "markup_readiness_score", 0.0),
+                # B3: provenance snapshot — UI wajib tahu ini EOD, bukan live.
+                "as_of": (
+                    res.analyzed_at.isoformat()
+                    if getattr(res, "analyzed_at", None) else None
+                ),
+                "data_mode": "EOD",
                 "bandar_avg": getattr(res, "bandar_avg", None),
                 "cr3": getattr(res, "cr3", None),
                 "safety_zone": getattr(res, "safety_zone", None),
@@ -1038,17 +1105,20 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             import asyncio
             now = time.time()
             query_params = urllib.parse.parse_qs(parsed_url.query)
-            preset = query_params.get("preset", ["watchlist"])[0].lower()
+            requested_preset = query_params.get("preset", ["watchlist"])[0].lower()
+            preset = requested_preset
             force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
 
             if not isinstance(ChartServerHandler._scalper_radar_cache, dict):
                 ChartServerHandler._scalper_radar_cache = {}
 
             if force_refresh:
-                ChartServerHandler._scalper_radar_cache.pop(preset, None)
-                ChartServerHandler._screener_preset_cache.pop(preset, None)
+                ChartServerHandler._scalper_radar_cache.pop(requested_preset, None)
+                ChartServerHandler._screener_preset_cache.pop(requested_preset, None)
+                # fallback memakai preset scalper; cache lama harus ikut dibuang
+                ChartServerHandler._screener_preset_cache.pop("scalper", None)
 
-            cached = ChartServerHandler._scalper_radar_cache.get(preset)
+            cached = ChartServerHandler._scalper_radar_cache.get(requested_preset)
             if not force_refresh and cached and (now - cached[0] < 30):
                 self._send_json(cached[1])
                 return
@@ -1065,14 +1135,41 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     log.warning(f"Could not pre-compute screener results for preset {preset}: {e}")
                     candidate_snapshots = []
 
+            # Watchlist/sector tanpa setup tetap harus punya jalur radar: pakai
+            # universe dinamis Scalper Momentum bila snapshot aktif kosong.
+            # Preset statis (watchlist/sector) dipakai untuk konteks UI, tetapi
+            # Radar Scalper 1-day membutuhkan universe dinamis Scalper Momentum.
+            fallback_used = False
+            if preset != "scalper":
+                try:
+                    alt = ChartServerHandler._screener_preset_cache.get("scalper")
+                    if not force_refresh and alt and (now - alt[0] < 10):
+                        alt_snapshots = alt[1]
+                    else:
+                        alt_snapshots = self._compute_screener_preset_results("scalper")
+                    if alt_snapshots:
+                        ChartServerHandler._screener_preset_cache["scalper"] = (now, alt_snapshots)
+                        candidate_snapshots = alt_snapshots
+                        preset = "scalper"
+                        fallback_used = True
+                except Exception as e:
+                    log.warning(f"Scalper fallback universe gagal: {e}")
+
             from pulse.core.analysis.scalper_radar import TwoStageScalperRadar
-            radar = TwoStageScalperRadar()
+            radar = TwoStageScalperRadar(
+                state_provider=lambda t, df=None, df_15m=None: get_orchestrator().get_orchestrated_ticker_state(
+                    t, "6mo", df=df, df_15m=df_15m, style="scalp", include_thesis=False
+                )
+            )
             payload = run_async(radar.get_radar_report(
                 preset=preset,
                 candidate_snapshots=candidate_snapshots,
             ))
+            payload["requested_preset"] = requested_preset
+            payload["fallback_used"] = fallback_used
+            payload["preset"] = preset
             if payload.get("success"):
-                ChartServerHandler._scalper_radar_cache[preset] = (now, payload)
+                ChartServerHandler._scalper_radar_cache[requested_preset] = (now, payload)
             self._send_json(payload)
         except Exception as e:
             traceback.print_exc()
@@ -1210,6 +1307,43 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         payload["prewarm_started"] = started
         self._send_json(payload)
 
+    def _handle_api_post_screener_verdict_universe(self) -> None:
+        """Tambah kode dari watchlist ke universe verdict (tanpa hitung ulang lama)."""
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            if not content_length:
+                self._send_json({"success": False, "error": "Empty request body"}, 400)
+                return
+
+            body = json.loads(self.rfile.read(content_length).decode("utf-8"))
+            raw = body.get("codes")
+            if raw is None and body.get("code"):
+                raw = [body["code"]]
+
+            from pulse.core.verdict_screener import normalize_tickers
+
+            codes = normalize_tickers(raw, strict=True)
+            if not codes:
+                self._send_json(
+                    {"success": False, "error": "Kode emiten tidak valid"}, 400
+                )
+                return
+            if len(codes) > 50:
+                self._send_json(
+                    {"success": False, "error": "Maksimal 50 kode per permintaan"}, 400
+                )
+                return
+
+            screener = self._verdict_screener()
+            result = screener.add_universe(codes)
+            payload = screener.snapshot()
+            payload["added"] = result["added"]
+            payload["prewarm_started"] = result["started"]
+            self._send_json(payload)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"success": False, "error": str(e)}, 500)
+
     _verdict_screener_singleton = None
 
     @classmethod
@@ -1249,6 +1383,56 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             {"code": "BBNI", "name": "Bank Negara Indonesia"},
             {"code": "ADRO", "name": "Adaro Energy"},
             {"code": "UNTR", "name": "United Tractors"},
+        ],
+        # Perluasan universe verdict: emiten likuid LQ45/IDX30 yang belum masuk
+        # preset lama. Angka analisa tetap dari orchestrator, bukan dari sini.
+        "liquid": [
+            {"code": "AALI", "name": "Astra Agro Lestari"},
+            {"code": "ADRO", "name": "Alamtri Resources Indonesia"},
+            {"code": "AKRA", "name": "AKR Corporindo"},
+            {"code": "AMMN", "name": "Amman Mineral Internasional"},
+            {"code": "AMRT", "name": "Sumber Alfaria Trijaya"},
+            {"code": "ANTM", "name": "Aneka Tambang"},
+            {"code": "ARTO", "name": "Bank Jago"},
+            {"code": "ASII", "name": "Astra International"},
+            {"code": "ASSA", "name": "Adhi Sarana Sejati"},
+            {"code": "BBCA", "name": "Bank Central Asia"},
+            {"code": "BBNI", "name": "Bank Negara Indonesia"},
+            {"code": "BBRI", "name": "Bank Rakyat Indonesia"},
+            {"code": "BDMN", "name": "Bank Danamon"},
+            {"code": "BMRI", "name": "Bank Mandiri"},
+            {"code": "BREN", "name": "Barito Renewables Energy"},
+            {"code": "BRIS", "name": "Bank Syariah Indonesia"},
+            {"code": "BRPT", "name": "Barito Pacific"},
+            {"code": "BTPS", "name": "Bank BTPN Syariah"},
+            {"code": "BUKA", "name": "Bukalapak"},
+            {"code": "CIMB", "name": "CIMB Niaga"},
+            {"code": "CPIN", "name": "Charoen Pokphand Indonesia"},
+            {"code": "ERAA", "name": "Erajaya Swasembada"},
+            {"code": "ERNA", "name": "Evergreen Invesco"},
+            {"code": "EXCL", "name": "XL Axiata"},
+            {"code": "GGRM", "name": "Gudang Garam"},
+            {"code": "GOTO", "name": "GoTo Gojek Tokopedia"},
+            {"code": "ICBP", "name": "Indofood CBP Sukses Makmur"},
+            {"code": "INCO", "name": "Vale Indonesia"},
+            {"code": "INDF", "name": "Indofood Sukses Makmur"},
+            {"code": "INTP", "name": "Indocement Tunggal Prakarsa"},
+            {"code": "ISAT", "name": "Indosat Ooredoo Hutchison"},
+            {"code": "ITMG", "name": "Indo Tambangraya Megah"},
+            {"code": "JSMR", "name": "Jasa Marga"},
+            {"code": "KLBF", "name": "Kalbe Farma"},
+            {"code": "MEDC", "name": "Medco Energi Internasional"},
+            {"code": "MNCN", "name": "Media Nusantara Citra"},
+            {"code": "MTEL", "name": "Dayamitra Telekomunikasi"},
+            {"code": "MYOR", "name": "Mayora Indah"},
+            {"code": "PGAS", "name": "Perusahaan Gas Negara"},
+            {"code": "PTBA", "name": "Bukit Asam"},
+            {"code": "SCMA", "name": "Surya Citra Media"},
+            {"code": "SMGR", "name": "Semen Indonesia"},
+            {"code": "TLKM", "name": "Telkom Indonesia"},
+            {"code": "TOWR", "name": "Sarana Menara Nusantara"},
+            {"code": "UNTR", "name": "United Tractors"},
+            {"code": "UNVR", "name": "Unilever Indonesia"},
         ],
         "banking": [
             {"code": "BBCA", "name": "Bank Central Asia"},
@@ -1322,6 +1506,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         import asyncio
         from datetime import datetime, timezone, timedelta
 
+        from pulse.core.price_math import tick_pct as _pm_tick_pct
+
         wib = timezone(timedelta(hours=7))
         now_wib = datetime.now(wib)
         hour = now_wib.hour
@@ -1368,6 +1554,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 active_stocks = run_async(MarketUniverseScanner.fetch_top_active_liquid_universe(
                     limit=200, min_value=scan_min_val, min_price=55.0
                 ))
+                # Tambahan universe: saham dengan Volume Today > 2x Volume MA20.
+                surge_stocks = run_async(MarketUniverseScanner.fetch_volume_surge_20d(
+                    limit=60, min_ratio=2.0, min_value=scan_min_val, min_price=55.0
+                ))
+                active_stocks = _merge_volume_surge(active_stocks, surge_stocks)
 
                 for item in active_stocks:
                     code = item["code"]
@@ -1394,8 +1585,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     if change_pct >= 15.0 or change_pct <= -7.0:
                         continue
                     # P0 guardrail universal: 1 tick BEI tidak boleh > 1% harga
-                    tick_size = 1.0 if price < 200 else (2.0 if price < 500 else (5.0 if price < 2000 else (10.0 if price < 5000 else 25.0)))
-                    if (tick_size / price * 100.0) > 1.0:
+                    # (sumber tunggal tick BEI: pulse.core.price_math).
+                    if _pm_tick_pct(price) > 1.0:
                         continue
 
                     # Single Source of Truth overlay if live orchestrated ticker exists
@@ -1530,7 +1721,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             "action": act,
                             "action_type": act_type,
                             "notch": notch,
-                            "val": val,
+                            "val": val, "value_traded": val, "volume_ratio_20d": item.get("volume_ratio_20d"), "source": item.get("source"),
                             "_sort": sort_prio
                         })
 
@@ -1559,6 +1750,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             whale_label = None
                             if hasattr(sys, "_pulse_bm_ram_cache"):
                                 for k, (c_date, c_res) in sys._pulse_bm_ram_cache.items():
+                                    # B1: jangan pakai cache hari lalu di snapshot LIVE.
+                                    if c_date != date.today().isoformat():
+                                        continue
                                     if k.startswith(f"{code}_") and c_res:
                                         w = getattr(c_res, "whale", None)
                                         if w:
@@ -1601,7 +1795,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 "action": act,
                                 "action_type": act_type,
                                 "notch": notch,
-                                "val": val,
+                                "val": val, "value_traded": val, "volume_ratio_20d": item.get("volume_ratio_20d"), "source": item.get("source"),
                                 "_score": whale_score,
                                 "_sort": sort_prio
                             })
@@ -1633,7 +1827,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 "action": "OPEN=LOW BUY",
                                 "action_type": "buy",
                                 "notch": "gold",
-                                "val": val,
+                                "val": val, "value_traded": val, "volume_ratio_20d": item.get("volume_ratio_20d"), "source": item.get("source"),
                                 "_sort": 0
                             })
 
@@ -1658,7 +1852,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 "action": "ACCUM BUY",
                                 "action_type": "buy",
                                 "notch": "green",
-                                "val": val,
+                                "val": val, "value_traded": val, "volume_ratio_20d": item.get("volume_ratio_20d"), "source": item.get("source"),
                                 "_sort": 1
                             })
 
@@ -1685,7 +1879,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 "action": "STRONG BUY",
                                 "action_type": "buy",
                                 "notch": "green",
-                                "val": val,
+                                "val": val, "value_traded": val, "volume_ratio_20d": item.get("volume_ratio_20d"), "source": item.get("source"),
                                 "_sort": 1
                             })
 
@@ -1739,7 +1933,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 "action": "TRIPLE BUY",
                                 "action_type": "gold",
                                 "notch": "gold",
-                                "val": val,
+                                "val": val, "value_traded": val, "volume_ratio_20d": item.get("volume_ratio_20d"), "source": item.get("source"),
                                 "_score": conf_score,
                                 "_sort": 0
                             })
@@ -1773,7 +1967,27 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 # Sector & Watchlist presets (Watchlist, Banking, Miners) - Real-time via TradingView Scanner
                 from pulse.core.data.market_scanner import MarketUniverseScanner
                 suspended_tickers = run_async(MarketUniverseScanner.get_idx_suspended_tickers())
-                tickers_map = [t for t in self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"]) if t["code"] not in suspended_tickers]
+                tickers_map = [
+                    dict(t) for t in self.UNIVERSE_PRESETS.get(preset, self.UNIVERSE_PRESETS["watchlist"])
+                    if t["code"] not in suspended_tickers
+                ]
+                # Watchlist/sector bukan lagi satu-satunya sumber: tambahkan saham
+                # dengan Volume Today > 2x Volume MA20 dari pemindai dinamis.
+                surge_stocks = run_async(MarketUniverseScanner.fetch_volume_surge_20d(
+                    limit=12, min_ratio=2.0, min_value=scan_min_val, min_price=55.0
+                ))
+                seen_codes = {t["code"] for t in tickers_map}
+                for s in surge_stocks:
+                    code = str(s.get("code") or "").upper()
+                    if not code or code in seen_codes or code in suspended_tickers:
+                        continue
+                    tickers_map.append({
+                        "code": code,
+                        "name": s.get("description") or code,
+                        "_surge": s,
+                    })
+                    seen_codes.add(code)
+
                 codes = [t["code"] for t in tickers_map]
                 tv_data = run_async(MarketUniverseScanner.fetch_stocks_by_codes(codes))
                 tv_map = {item["code"]: item for item in tv_data}
@@ -1781,6 +1995,20 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 for item in tickers_map:
                     code = item["code"]
                     tv_item = tv_map.get(code)
+                    if not tv_item and item.get("_surge"):
+                        s = item["_surge"]
+                        tv_item = {
+                            "code": code,
+                            "close": s.get("close") or 0.0,
+                            "change_pct": s.get("change_pct") or 0.0,
+                            "high": s.get("high"),
+                            "low": s.get("low"),
+                            "open": s.get("open"),
+                            "prev_high": s.get("prev_high"),
+                            "prev_close": s.get("prev_close"),
+                            "rel_vol": s.get("volume_ratio_20d") or s.get("rel_vol") or 1.0,
+                            "value_traded": s.get("value_traded") or 0.0,
+                        }
                     price = 0
                     change_pct = 0.0
 
@@ -1798,6 +2026,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     act = None
                     act_type = "unknown"
                     notch = ""
+                    orch_data = {}
 
                     if code in ChartServerHandler._orchestrated_cache:
                         _, orch_data = ChartServerHandler._orchestrated_cache[code]
@@ -1826,28 +2055,39 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             act = "WATCH"
                             act_type = "watch"
 
-                    # Dynamic Whale Detector Enrichment (Single Source of Truth)
-                    if hasattr(sys, "_pulse_bm_ram_cache"):
+                    # B2: enrichment whale TIDAK boleh menimpa verdict bearish.
+                    _gate = orch_data.get("decision_gate") or {}
+                    _verdict = orch_data.get("verdict") or {}
+                    _bear_locked = (
+                        str(act).upper() == "AVOID"
+                        or "DIST" in str(phase).upper()
+                        or "MARKDOWN" in str(phase).upper()
+                        or bool(_gate.get("veto"))
+                    )
+                    w_last = None
+                    if hasattr(sys, "_pulse_bm_ram_cache") and not _bear_locked:
                         for k, (c_date, c_res) in sys._pulse_bm_ram_cache.items():
+                            # B1: cache basi tidak boleh masuk snapshot LIVE.
+                            if c_date != date.today().isoformat():
+                                continue
                             if k.startswith(f"{code}_") and c_res:
                                 if getattr(c_res, "cr3", None):
                                     cr3 = round(float(c_res.cr3), 1)
                                 w = getattr(c_res, "whale", None)
-                                short_warning = None
                                 if w:
-                                    short_warning = getattr(w, "short_trading_warning", None)
+                                    w_last = w
                                     if getattr(w, "symmetric_crossing_detected", False):
                                         phase = "Symmetric Crossing"
                                         act = "PINDAH KANTONG"
                                         act_type = "watch"
                                         notch = "white"
-                                    elif getattr(w, "score", 0) >= 80:
+                                    elif getattr(w, "score", 0) >= 80 and getattr(w, "silent_accumulation_allowed", True):
                                         p_str = str(getattr(w, "persona", ""))
                                         phase = "Foreign Mega Whale" if "Foreign" in p_str else "Mega Whale Accum"
                                         act = "WHALE ACCUM"
                                         act_type = "gold"
                                         notch = "gold"
-                                    elif getattr(w, "score", 0) >= 60:
+                                    elif getattr(w, "score", 0) >= 60 and getattr(w, "silent_accumulation_allowed", True):
                                         phase = "Active Whale Inflow"
                                         act = "ACCUM BUY"
                                         act_type = "buy"
@@ -1858,6 +2098,27 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                         act_type = "avoid"
                                         notch = ""
                                 break
+
+                    # A6: arbiter tunggal — vonis bearish selalu menang.
+                    _decision = resolve_action(
+                        dow_phase=str(phase),
+                        verdict_action=_verdict.get("action"),
+                        trade_quality=quality if "quality" in locals() else None,
+                        veto=bool(_gate.get("veto")),
+                        whale_status=getattr(getattr(w_last, "status", None), "value", None),
+                        whale_score=float(getattr(w_last, "score", 0) or 0),
+                        whale_silent_ok=bool(getattr(w_last, "silent_accumulation_allowed", False)),
+                        proxy_mode=(orch_data.get("intraday_whale_proxy") or {}).get("mode"),
+                        proxy_label=(orch_data.get("intraday_whale_proxy") or {}).get("label"),
+                        regime_label=(orch_data.get("regime") or {}).get("label"),
+                    )
+                    if not _decision["is_buy"]:
+                        act = _decision["action_label"]
+                        if act in ("AVOID", "TRAP RISK"):
+                            act_type, notch = "avoid", ""
+                        elif act in ("WATCH", "WATCH (PROXY)", "ALIRAN RUTIN"):
+                            act_type, notch = "watch", "white"
+                        phase = _decision["action_label"]
 
                     prio = 0 if notch == "gold" else (1 if notch == "green" else (2 if notch == "white" else 3))
 
@@ -1871,6 +2132,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         "name": item.get("name", code),
                         "price": price,
                         "change_pct": round(change_pct, 2),
+                        "value_traded": (tv_item or {}).get("value_traded"),
+                        "volume_ratio_20d": (item.get("_surge") or {}).get("volume_ratio_20d"),
+                        "source": "VOLUME_SURGE_20D" if item.get("_surge") else "PRESET",
                         "phase": phase,
                         "cr3": cr3,
                         "action": act,

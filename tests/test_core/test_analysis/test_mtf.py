@@ -65,8 +65,7 @@ def test_daily_bearish_15m_bullish_tidak_veto():
 
 
 def test_operasional_bearish_jadi_warning_bukan_veto():
-    """Regime BEAR TF operasional hanya WARNING: reclaim Kalman tetap
-    mencabut veto struktural dan analisa lanjutan tidak dibatalkan."""
+    """Regime BEAR TF operasional hanya WARNING; veto struktural tetap penuh."""
     ctx = build_mtf_context(_daily_bear(), _m15_down(), style="intraday")
     assert ctx["states"]["15m"]["trend"] == "BEAR"
     assert ctx["decision"]["bear_regime"] is True
@@ -74,7 +73,8 @@ def test_operasional_bearish_jadi_warning_bukan_veto():
     phase, action = apply_kalman_veto_release(
         "DISTRIBUTION", "AVOID / EXIT", True, ctx["decision"]["hard_veto"]
     )
-    assert action == "ACCUMULATE (KALMAN RECLAIM)"
+    # §15: reclaim Kalman tidak boleh mengubah fase/aksi struktural.
+    assert (phase, action) == ("DISTRIBUTION", "AVOID / EXIT")
 
 
 def _gate_state(mtf_decision):
@@ -95,6 +95,10 @@ def test_gate_mengikuti_tren_tf_operasional():
     bull = _gate_state({"tf_operational": "15m", "trend": "BULL",
                         "hard_veto": False, "kalman_release": True,
                         "reason": "Kalman 15m bullish"})
+    # Struktur dibersihkan agar yang diuji murni pengaruh tren TF operasional;
+    # veto struktural tetap berlaku penuh terlepas dari reclaim Kalman.
+    bull["verdict"]["action"] = "RIDE THE TREND"
+    bull["plan"]["confluence_veto"] = "NONE"
     gate = build_decision_gate(bull)
     assert gate["veto"] is False
     assert gate["tf_operational"] == "15m"

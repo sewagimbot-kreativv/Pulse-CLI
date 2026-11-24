@@ -507,7 +507,7 @@ Output includes:
         change = current - prev
         change_pct = (change / prev * 100) if prev else 0
 
-        interactive_url = f"http://localhost:8318/?ticker={ticker}&period={period}"
+        interactive_url = f"http://localhost:8402/?ticker={ticker}&period={period}"
         return f"""{ticker}: Rp {current:,.0f} ({change:+,.0f}, {change_pct:+.2f}%)
 
 Chart saved: {filepath}

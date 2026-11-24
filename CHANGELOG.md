@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Satu port default untuk FIOS (8402).** LaunchAgent (`fios_agent_run.sh`)
+  memakai 8402, tetapi FIOS.app, `run_fios.command`, `start_fios.command` dan
+  fallback `pulse/web/server.py` masih 8318. Akibatnya dua server berjalan
+  bersamaan dan browser yang dibuka otomatis ke 8402 bisa menampilkan 404
+  dari instance lama. Semua launcher dan installer kini memakai 8402, dan
+  health-check memakai `/api/settings` agar halaman statis 404 terdeteksi.
 - **Halaman 8402 sering gagal memuat aset (`ERR_CONNECTION_RESET`) dan tombol
   Sumopod macet di "⏳ Detecting...".** Penyebab: `DualStackServer` memakai
   `request_queue_size` default `socketserver` = **5**, sedangkan halaman arch

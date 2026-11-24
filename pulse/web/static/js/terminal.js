@@ -508,8 +508,15 @@
 
         function clearBotChat() {
             const container = document.getElementById('bot-messages');
-            // Decision Gate berada di luar container ini — sengaja dipertahankan.
-            if (container) container.innerHTML = '';
+            if (container) {
+                // Decision Gate bukan riwayat chat: jangan ikut terhapus saat CLEAR.
+                Array.from(container.children).forEach(function (node) {
+                    if (node.id !== 'ai-decision-gate') node.remove();
+                });
+                if (typeof window.ensureDecisionGate === 'function') {
+                    window.ensureDecisionGate();
+                }
+            }
             // Clear backend session history
             fetch('/api/command', {
                 method: 'POST',

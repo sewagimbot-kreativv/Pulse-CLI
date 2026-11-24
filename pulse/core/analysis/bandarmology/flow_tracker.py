@@ -293,8 +293,14 @@ class FlowTracker:
         is_above_bandar = (bandar_avg > 0 and price >= bandar_avg * 0.985) if (bandar_avg > 0 and price > 0) else False
         is_highly_concentrated = (cr3 >= 65.0)
 
+        # A4: outflow masif TIDAK boleh kalah oleh is_breakout. Sebelumnya
+        # MARKUP dicek lebih dulu sehingga pill "MARKUP" muncul bersamaan
+        # dengan Flow Score 0/100 dan net seller dominan.
+        if has_massive_outflow and not (smart_money_positive or foreign_positive):
+            return AccumulationPhase.MARKDOWN
+
         # 1. Markup Phase (Fase 2: Public Participation / Markup)
-        if is_breakout or (is_above_bandar and is_highly_concentrated) or (is_above_bandar and foreign_positive):
+        if (is_breakout and not has_massive_outflow) or (is_above_bandar and is_highly_concentrated) or (is_above_bandar and foreign_positive):
             return AccumulationPhase.MARKUP
         if streak >= min_streak_mid and has_massive_inflow and (smart_money_positive or foreign_positive):
             return AccumulationPhase.MARKUP

@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from numpy.lib.stride_tricks import sliding_window_view
 
 from pulse.utils.logger import get_logger
 
@@ -76,49 +77,53 @@ class SaptaLabeler:
 
         df = df.copy()
         closes = df['close'].values
+        # C7 (audit 2026-11): label membaca high/low, bukan hanya close.
+        # max(close) melewatkan puncak intrabar; low dipakai untuk adverse.
+        highs = df['high'].values if 'high' in df.columns else closes
+        lows = df['low'].values if 'low' in df.columns else closes
         n = len(closes)
 
         # Calculate forward returns
         forward_returns = np.zeros(n)
         max_forward_returns = np.zeros(n)
+        max_adverse_returns = np.zeros(n)
         days_to_target = np.full(n, np.nan)
         hit_target = np.zeros(n, dtype=int)
 
         target_ratio = 1.0 + (self.target_gain_pct / 100.0)
+        width = max(1, int(self.target_days))
 
-        for i in range(n):
-            entry_price = closes[i]
-            end_idx = min(i + self.target_days, n - 1)
+        # E5/E10: semua jendela forward dihitung sekaligus (view, bukan copy).
+        # Padding menjaga panjang matriks tetap n bar tanpa loop Python.
+        pad_high = np.concatenate([highs, np.full(width, -np.inf)])
+        pad_low = np.concatenate([lows, np.full(width, np.inf)])
+        high_win = sliding_window_view(pad_high, width)[1:n + 1]
+        low_win = sliding_window_view(pad_low, width)[1:n + 1]
 
-            if i >= n - 1:
-                continue
+        valid = np.arange(n) < (n - 1)
+        entry = np.where(closes > 0, closes, np.nan)
+        end_idx = np.minimum(np.arange(n) + width, n - 1)
 
-            # Get forward window
-            window = closes[i + 1:end_idx + 1]
+        forward_returns = np.where(
+            valid, (closes[end_idx] - entry) / entry * 100.0, 0.0
+        )
+        max_forward_returns = np.where(
+            valid, (np.max(high_win, axis=1) - entry) / entry * 100.0, 0.0
+        )
+        max_adverse_returns = np.where(
+            valid, (np.min(low_win, axis=1) - entry) / entry * 100.0, 0.0
+        )
+        hit_target = (valid & (max_forward_returns >= self.target_gain_pct)).astype(int)
 
-            if len(window) == 0:
-                continue
-
-            # Calculate returns
-            exit_price = closes[end_idx] if end_idx < n else closes[-1]
-            forward_returns[i] = (exit_price - entry_price) / entry_price * 100
-
-            # Max return in window
-            max_price = np.max(window) if len(window) > 0 else entry_price
-            max_forward_returns[i] = (max_price - entry_price) / entry_price * 100
-
-            # Check if hit target
-            if max_forward_returns[i] >= self.target_gain_pct:
-                hit_target[i] = 1
-
-                # Find first day that hit target
-                for j, price in enumerate(window):
-                    if price >= entry_price * target_ratio:
-                        days_to_target[i] = j + 1
-                        break
+        hit_mask = high_win >= (closes[:, None] * target_ratio)
+        first_hit = np.argmax(hit_mask, axis=1) + 1
+        days_to_target = np.where(
+            hit_target.astype(bool) & hit_mask.any(axis=1), first_hit, np.nan
+        )
 
         df['forward_return'] = forward_returns
         df['max_forward_return'] = max_forward_returns
+        df['max_adverse_return'] = max_adverse_returns
         df['hit_target'] = hit_target
         df['days_to_target'] = days_to_target
 

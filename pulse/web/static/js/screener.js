@@ -236,8 +236,9 @@ async function showFunnelJournal() {
         function volIndicator(r) {
             const state = String((r && r.volume_state) || 'NETRAL').toUpperCase();
             if (state !== 'CONFIRMED' && state !== 'UNCONFIRMED') return '';
-            const ratio = (r.volume_ratio !== null && r.volume_ratio !== undefined)
-                ? Number(r.volume_ratio) : null;
+            const rawRatio = (r.volume_ratio_20d !== null && r.volume_ratio_20d !== undefined)
+                ? r.volume_ratio_20d : r.volume_ratio;
+            const ratio = (rawRatio !== null && rawRatio !== undefined) ? Number(rawRatio) : null;
             const ratioText = (ratio !== null && isFinite(ratio)) ? ratio.toFixed(2) + 'x' : '';
             const isOk = state === 'CONFIRMED';
             const dot = isOk ? '🟢' : '🟡';
@@ -697,7 +698,7 @@ async function showFunnelJournal() {
 
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 15000);
+                const timeoutId = setTimeout(() => controller.abort(), 60000);
                 const res = await fetch(`/api/screener/scalper-radar?preset=${encodeURIComponent(preset)}&refresh=true`, { signal: controller.signal });
                 clearTimeout(timeoutId);
                 const data = await res.json();
@@ -717,6 +718,7 @@ async function showFunnelJournal() {
                     return;
                 }
 
+                const f = data.funnel || {};
                 let html = `
                     <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(227, 179, 65, 0.08); border: 1px solid rgba(227, 179, 65, 0.25); border-radius: 8px; padding: 10px 14px; margin-bottom: 8px;">
                         <span style="font-size: 0.8rem; color: #e6edf3;">
@@ -727,6 +729,12 @@ async function showFunnelJournal() {
                             ${new Date().toLocaleTimeString('id-ID')} WIB
                         </span>
                     </div>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-bottom: 8px; font-family: 'JetBrains Mono', monospace;">
+                        SETUP 1-DAY: ${(data.setup_rules || []).join(' · ')}
+                        ${f.math_candidates !== undefined ? ` · Funnel: ${f.math_candidates} matematika → ${f.engine_pass || 0} lolos engine` : ''}
+                        ${(data.fallback_used || data.universe_fallback) ? ' · ⚠️ Universe awal tanpa setup, fallback Scalper Momentum' : ''}
+                    </div>
+                    ${data.regime_warning ? `<div style="font-size: 0.74rem; color: #e3b341; background: rgba(227,179,65,0.10); border: 1px solid rgba(227,179,65,0.3); border-radius: 6px; padding: 7px 10px; margin-bottom: 8px;">${data.regime_warning}</div>` : ''}
                 `;
 
                 data.candidates.forEach(c => {
@@ -739,6 +747,8 @@ async function showFunnelJournal() {
                     const cutLoss = c.cut_loss || '-1.8% dari entry';
                     const targetQuick = c.target_quick || '+2.0% s/d +3.5%';
                     const anomalyNote = c.anomaly_note || c.setup_name || 'Scalping momentum cepat memanfaatkan dominasi serapan buyer.';
+                    const setupType = c.signal_type || '-';
+                    const engineVol = c.engine && c.engine.volume_ratio ? c.engine.volume_ratio.toFixed(2) : '-';
 
                     html += `
                         <div class="scalper-candidate-card">
@@ -757,7 +767,7 @@ async function showFunnelJournal() {
                                             </span>
                                         </div>
                                         <div style="font-size: 0.72rem; color: var(--text-muted);">
-                                            Top Buyer: <b style="color: var(--accent, #e3b341);">${topBuyer}</b> · Surge: <b>${relVol}x</b> · CR3: <b>${cr3}%</b> · Asimetri: <b>${asym}x</b>
+                                            Setup: <b style="color: #3fb950;">${setupType}</b> · Vol/MA20: <b>${engineVol}x</b> · Top Buyer: <b style="color: var(--accent, #e3b341);">${topBuyer}</b> · Surge: <b>${relVol}x</b> · CR3: <b>${cr3}%</b> · Asimetri: <b>${asym}x</b>
                                         </div>
                                     </div>
                                 </div>

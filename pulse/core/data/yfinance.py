@@ -2,6 +2,7 @@
 
 
 import time
+from typing import Any
 
 import pandas as pd
 import yfinance as yf
@@ -32,6 +33,25 @@ class YFinanceFetcher:
             suffix: Ticker suffix for IDX (default: .JK)
         """
         self.suffix = suffix
+        # E2: memo TTL di instance. Fetcher sudah dibagikan (E11), jadi cache
+        # ini otomatis dipakai ulang lintas kandidat tanpa diskcache/dependensi.
+        self._memo: dict[str, tuple[float, Any]] = {}
+        self._MISS = object()
+
+    def _memo_get(self, key: str, ttl: float) -> Any:
+        hit = self._memo.get(key)
+        if hit is None:
+            return self._MISS
+        ts, value = hit
+        if time.monotonic() - ts < ttl:
+            return value
+        return self._MISS
+
+    def _memo_set(self, key: str, value: Any) -> Any:
+        if len(self._memo) > 200:
+            self._memo.clear()
+        self._memo[key] = (time.monotonic(), value)
+        return value
 
     def _format_ticker(self, ticker: str) -> str:
         """Format ticker with IDX suffix."""
@@ -145,14 +165,19 @@ class YFinanceFetcher:
         """
         formatted_ticker = self._format_ticker(ticker)
         clean_ticker = self._clean_ticker(ticker)
+        cache_key = f"stock:{formatted_ticker}:{period}"
+        cached = self._memo_get(cache_key, 60.0)
+        if cached is not self._MISS:
+            return cached
 
         try:
             log.debug(f"Fetching {formatted_ticker} from yfinance...")
 
             stock = yf.Ticker(formatted_ticker)
 
-            # Get historical data
-            hist = stock.history(period=period)
+            # Get historical data — eksplisit auto_adjust agar konsisten dengan
+            # jalur 15m dan fetch_index (C5, audit 2026-11).
+            hist = stock.history(period=period, auto_adjust=True)
 
             if hist.empty:
                 log.warning(f"No data found for {ticker}")
@@ -187,7 +212,7 @@ class YFinanceFetcher:
             week_52_high = float(week_52_data["High"].max()) if not week_52_data.empty else 0.0
             week_52_low = float(week_52_data["Low"].min()) if not week_52_data.empty else 0.0
 
-            return StockData(
+            result = StockData(
                 ticker=clean_ticker,
                 name=info.get("longName") or info.get("shortName"),
                 sector=info.get("sector"),
@@ -206,6 +231,7 @@ class YFinanceFetcher:
                 shares_outstanding=info.get("sharesOutstanding"),
                 history=history,
             )
+            return self._memo_set(cache_key, result)
 
         except Exception as e:
             log.error(f"Error fetching {ticker}: {e}")
@@ -310,20 +336,25 @@ class YFinanceFetcher:
         Kolom diturunkan ke lowercase agar konsisten dengan get_history_df.
         """
         formatted_ticker = self._format_ticker(ticker)
+        cache_key = f"intra:{formatted_ticker}:{period}:{interval}"
+        cached = self._memo_get(cache_key, 300.0)
+        if cached is not self._MISS:
+            return cached
         try:
             hist = yf.download(
                 tickers=formatted_ticker,
                 period=period,
                 interval=interval,
                 progress=False,
-                auto_adjust=False,
+                # Sama dengan jalur harian: harga disesuaikan corporate action.
+                auto_adjust=True,
             )
             if hist is None or hist.empty:
                 return None
             if isinstance(hist.columns, pd.MultiIndex):
                 hist.columns = [c[0] for c in hist.columns]
             hist.columns = [str(c).lower() for c in hist.columns]
-            return hist
+            return self._memo_set(cache_key, hist)
         except Exception as e:
             log.debug(f"Error fetching intraday {interval} for {ticker}: {e}")
             return None
@@ -340,10 +371,14 @@ class YFinanceFetcher:
             DataFrame with OHLCV data
         """
         formatted_ticker = self._format_ticker(ticker)
+        cache_key = f"hist:{formatted_ticker}:{period}"
+        cached = self._memo_get(cache_key, 300.0)
+        if cached is not self._MISS:
+            return cached
 
         try:
             stock = yf.Ticker(formatted_ticker)
-            hist = stock.history(period=period)
+            hist = stock.history(period=period, auto_adjust=True)
 
             if hist.empty:
                 return None
@@ -351,7 +386,7 @@ class YFinanceFetcher:
             # Ensure column names are lowercase for ta library
             hist.columns = hist.columns.str.lower()
 
-            return hist
+            return self._memo_set(cache_key, hist)
 
         except Exception as e:
             log.error(f"Error fetching history for {ticker}: {e}")
@@ -389,8 +424,8 @@ class YFinanceFetcher:
 
             stock = yf.Ticker(yf_ticker)
 
-            # Get historical data
-            hist = stock.history(period=period)
+            # Get historical data (auto_adjust eksplisit, sama dengan saham)
+            hist = stock.history(period=period, auto_adjust=True)
 
             if hist.empty:
                 log.warning(f"No data found for index {index_name}")

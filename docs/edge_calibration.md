@@ -80,3 +80,30 @@ TP/SL → hitung `net = p·TP − (1−p)·SL − fee`.
 **Ini bukan jaminan kinerja masa depan.** Sampel terbatas pada 2 tahun dan
 20 ticker likuid; rezim pasar berubah. Angka ini dipakai untuk memilih default
 yang *tidak* secara sistematis dirugikan oleh fee — bukan untuk menjanjikan profit.
+
+## 5. Riset H+1 (Run 6 — belum dikalibrasi, bukan klaim edge)
+
+Riset di atas menjawab horizon 5–10 hari (swing) dan 1 hari intraday. Produk juga
+ditanya soal "naik hari ini atau besok", karena itu perlu label **H+1** eksplisit:
+
+```
+y_H+1      = 1 bila high[H+1] / close[H] − 1 ≥ k setelah fee 0,4% + slippage
+return_H+1 = close[H+1] / close[H] − 1
+```
+
+Aturan pengukuran (point-in-time, tanpa look-ahead):
+- fitur hanya memakai bar sampai `H`; label diambil dari bar `H+1`;
+- `k` minimal 1,5% agar net after fee masih positif untuk TP 2% / SL 1%;
+- dipisah per `regime_label` (BEAR/RANGE/BULL), `setup_id`, dan gaya;
+- subsampel kritis: `ihsg_change < −0,5%` — di sinilah "jeli di regime bearish"
+  diuji, bukan di rata-rata seluruh sampel.
+
+Status saat ini: **belum ada angka H+1 yang terukur**. `expected_net` dan
+`p_hit` di funnel masih memakai prior konservatif (0,35) yang digeser oleh
+`flow_score`/`rs_z`. Jurnal Run 6 sekarang merekam `regime_label`, `setup_id`,
+`flow_score`, `vpd_state`, `rs_z`, `below_kalman`, dan `ihsg_change_pct` supaya
+kalibrasi H+1 bisa dilakukan setelah sampel memadai (n ≥ 100, OOS).
+
+Kriteria terima: `expected_net > 0` pada subsampel bearish dengan n ≥ 100 dan
+`precision@3` stabil di dua periode OOS. Bila tidak terpenuhi, engine harus
+menampilkan "tidak ada setup layak" — bukan memaksa tiga rekomendasi.

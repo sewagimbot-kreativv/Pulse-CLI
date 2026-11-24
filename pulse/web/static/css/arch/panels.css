@@ -96,24 +96,42 @@
 }
 
 /* ------------------------------------------------------- ASSET HEADER --- */
-.arch-asset {
+/* Header + kontrol tampilan berada dalam SATU baris mengikuti desain terminal. */
+.arch-header-row {
     flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
     padding: 8px 10px;
     background: var(--panel);
     border-bottom: 1px solid var(--grid-line);
 }
 
+.arch-header-row .arch-asset,
+.arch-header-row .arch-display {
+    padding: 0;
+    background: transparent;
+    border: 0;
+}
+
 /* Node .chart-header hasil relokasi (symbol / name / sector / price / chg). */
 .arch-asset .chart-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 10px;
+    display: block;
     margin: 0;
     padding: 0;
     border: 0;
     background: transparent;
+}
+
+.arch-asset .chart-identity {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.arch-asset .price-metrics {
+    margin-top: 4px;
 }
 
 .arch-asset .chart-title-symbol {
@@ -161,6 +179,13 @@
     font-weight: 700;
     line-height: 1;
     color: var(--tx-primary);
+}
+
+.arch-asset .price-unit {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--tx-muted);
 }
 
 .arch-asset .price-change {

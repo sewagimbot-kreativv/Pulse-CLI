@@ -73,6 +73,7 @@
         var tq = QP() ? QP().tableQuotes() : {};
         var symEl = byId('symbol-display');
         var active = ((symEl && symEl.textContent) || '').trim().toUpperCase();
+        syncHeaderAdd();
 
         var countEl = byId('arch-wl-count');
         if (countEl) {
@@ -157,6 +158,51 @@
         }
     }
 
+    // ------------------------------------------------- HEADER QUICK ADD -----
+    // Tombol "+" satu klik di samping ticker pada header chart: menambahkan
+    // emiten AKTIF ke watchlist tanpa mengetik kode. Saat sudah tersimpan,
+    // tombol berubah menjadi "✓" dan klik berikutnya menghapus (manual).
+    function activeTicker() {
+        var symEl = byId('symbol-display');
+        return normalize((symEl && symEl.textContent) || '');
+    }
+
+    function ensureHeaderButton() {
+        var symEl = byId('symbol-display');
+        if (!symEl || !symEl.parentNode) return null;
+        var btn = byId('arch-header-add');
+        if (!btn) {
+            btn = document.createElement('button');
+            btn.type = 'button';
+            btn.id = 'arch-header-add';
+            btn.className = 'arch-header-add';
+            btn.addEventListener('click', function () {
+                var t = activeTicker();
+                if (!isCode(t)) { toast('Ticker aktif belum valid untuk watchlist'); return; }
+                if (currentList().indexOf(t) !== -1) removeTicker(t);
+                else addTicker(t);
+            });
+            symEl.parentNode.insertBefore(btn, symEl.nextSibling);
+        }
+        return btn;
+    }
+
+    function syncHeaderAdd() {
+        // Hanya aktif pada layout arch (rail watchlist ada).
+        if (!byId('arch-rail-list')) return;
+        var btn = ensureHeaderButton();
+        if (!btn) return;
+        var t = activeTicker();
+        var saved = isCode(t) && currentList().indexOf(t) !== -1;
+        btn.textContent = saved ? '\u2713' : '\uFF0B';
+        btn.classList.toggle('is-saved', saved);
+        btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
+        btn.title = saved
+            ? 'Hapus ' + t + ' dari watchlist (sudah tersimpan)'
+            : 'Tambah ' + (t || 'emiten aktif') + ' ke watchlist';
+        btn.setAttribute('aria-label', btn.title);
+    }
+
     // ---------------------------------------------------------------- INIT --
     // Ambil daftar default dari server, lalu bangun ulang & lengkapi harga.
     function loadServerThenBuild() {
@@ -223,6 +269,7 @@
         if (saveBtn) saveBtn.addEventListener('click', submit);
 
         build();
+        if (host) syncHeaderAdd();
 
         // Tabel screener & simbol aktif diisi produksi secara asinkron.
         var tbody = byId('screener-matrix-tbody');

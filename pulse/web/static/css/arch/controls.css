@@ -149,6 +149,43 @@
     color: var(--tx-muted);
 }
 
+/* Header ringkas: caption dan swatch disembunyikan, tombol saja yang tampil. */
+.arch-display > .legend-caption,
+.arch-display .legend-candle,
+.arch-display .chart-switch-label {
+    display: none;
+}
+
+.arch-quick-toggles {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.arch-quick-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.arch-quick-toggle strong { color: var(--chartreuse); font-weight: 700; }
+.arch-quick-toggle.is-on { background: var(--elevated); color: var(--tx-primary); }
+
+.arch-display .chart-mode-btn.active {
+    background: var(--chartreuse);
+    color: var(--canvas);
+    font-weight: 700;
+}
+
 /* Caption duplikatif (dipindahkan, tidak dihapus) disembunyikan di layout arch. */
 .arch-caption-hidden { display: none !important; }
 

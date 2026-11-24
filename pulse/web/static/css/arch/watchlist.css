@@ -137,3 +137,36 @@
 @media (hover: none) {
     .arch-rail-del { opacity: 1; }
 }
+/* ------------------------------------------------- HEADER QUICK ADD -----
+   Tombol "+" satu klik di header chart (samping ticker): menambahkan
+   emiten aktif tanpa mengetik kode. State tersimpan = ✓ chartreuse. */
+.arch-header-add {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    margin-left: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--elevated);
+    color: var(--tx-primary);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
+}
+
+.arch-header-add:hover {
+    border-color: var(--chartreuse);
+    color: var(--chartreuse);
+}
+
+.arch-header-add.is-saved {
+    border-color: var(--chartreuse);
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+}

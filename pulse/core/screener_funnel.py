@@ -23,6 +23,7 @@ from pulse.core.analysis.scalper_radar import idx_tick_size, tick_down, tick_nea
 from pulse.core.analysis.smc import evaluate_smc_gate
 from pulse.core.data.yfinance import YFinanceFetcher
 from pulse.core.orchestrator import PulseCoreOrchestrator
+from pulse.core.price_math import ROUNDTRIP_FEE_PCT
 from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -105,12 +106,23 @@ VERIFY_BUDGET_S = 22.0   # Anggaran waktu verifikasi: kecepatan tetap terjaga
 
 
 
+# E11: instance bersama — server.py membuat ScreenerFunnel per request, jadi
+# tanpa ini AIClient/fetcher/orchestrator dibuat ulang tiap scan.
+_SHARED_FETCHER = None
+_SHARED_ORCHESTRATOR = None
+
+
 class ScreenerFunnel:
     """Funnel 4 tahap: vote preset -> orkestrasi engine -> SAPTA -> grade & plan."""
 
     def __init__(self):
-        self.fetcher = YFinanceFetcher()
-        self.orchestrator = PulseCoreOrchestrator()
+        global _SHARED_FETCHER, _SHARED_ORCHESTRATOR
+        if _SHARED_FETCHER is None:
+            _SHARED_FETCHER = YFinanceFetcher()
+        if _SHARED_ORCHESTRATOR is None:
+            _SHARED_ORCHESTRATOR = PulseCoreOrchestrator()
+        self.fetcher = _SHARED_FETCHER
+        self.orchestrator = _SHARED_ORCHESTRATOR
         self._sapta_engine = None
 
     def _get_sapta_engine(self):
@@ -216,7 +228,7 @@ class ScreenerFunnel:
                     if result:
                         item["sapta"] = {
                             "status": result.status.value if hasattr(result.status, "value") else str(result.status),
-                            "total_score": round(float(result.total_score or 0.0), 1),
+                            "final_score": round(float(result.final_score or 0.0), 1),
                             "ml_probability": result.ml_probability,
                             "breakout_window": result.projected_breakout_window,
                             "days_to_window": result.days_to_window,
@@ -233,7 +245,7 @@ class ScreenerFunnel:
                 return None
 
     # ------------------------------------------------------------------ TAHAP 4
-    def grade(self, item: Dict[str, Any]) -> Dict[str, Any]:
+    def grade(self, item: Dict[str, Any], gaya: str = "intraday") -> Dict[str, Any]:
         """Skor akhir terukur (margin kualitas + konfirmasi engine), bukan angka jenuh."""
         orch = item.get("orch") or {}
         sapta = item.get("sapta") or {}
@@ -242,9 +254,9 @@ class ScreenerFunnel:
         score += QUALITY_WEIGHT.get(str(orch.get("quality", "")).upper(), 0.0)
         score += float(orch.get("rr_ratio") or 0.0) * 6.0
         score += SAPTA_STATUS_WEIGHT.get(sapta.get("status", ""), 0.0)
-        # Skor mentah SAPTA juga informasi berharga: 0-100 dipetakan ke maksimal 12 poin.
-        if sapta.get("total_score") is not None:
-            score += min(12.0, float(sapta["total_score"]) * 0.12)
+        # Skor akhir SAPTA (final, sudah dipenalti, skala 0-100) -> maks 12 poin.
+        if sapta.get("final_score") is not None:
+            score += min(12.0, float(sapta["final_score"]) * 0.12)
         if sapta.get("ml_probability") is not None:
             score += float(sapta["ml_probability"]) * 8.0
         if item.get("rel_vol", 1.0) >= 1.5:
@@ -299,13 +311,24 @@ class ScreenerFunnel:
 
         # R:R diambil dari rencana eksekusi (selalu ada, dijamin >= MIN_RR),
         # karena rr_ratio dari plan trading sering None.
-        plan = self.build_execution_plan({**item, "atr": orch.get("atr"), "vwap": orch.get("vwap")}, gaya="intraday")
+        plan = self.build_execution_plan({**item, "atr": orch.get("atr"), "vwap": orch.get("vwap")}, gaya=gaya)
         if plan.get("rr_ok"):
             score += 4.0
 
         # Terapkan penalti rejection SETELAH semua reward, lalu clamp akhir.
         score -= rejection_penalty
         score = max(0.0, min(100.0, score))
+
+        # Run 5: expected_net — satu-satunya gerbang akhir. flow_score & rs_z
+        # menggeser p_hit, BUKAN menambah bobot aditif grade (E15).
+        fee_pct = float(ROUNDTRIP_FEE_PCT) * 100.0
+        tp_net = max(0.0, float(plan.get("tp_pct") or 0.0) - fee_pct)
+        sl_net = max(0.0, float(plan.get("sl_pct") or 0.0) + fee_pct)
+        flow_score = float(orch.get("flow_score") or 0.0)
+        rs_z = float(orch.get("rs_z") or 0.0)
+        p_hit = 0.35 + 0.10 * max(-1.0, min(1.0, flow_score)) + 0.05 * max(-2.0, min(2.0, rs_z)) / 2.0
+        p_hit = max(0.05, min(0.85, p_hit))
+        expected_net = round(p_hit * tp_net - (1.0 - p_hit) * sl_net, 4)
 
         return {
             "ticker": item["ticker"],
@@ -316,6 +339,8 @@ class ScreenerFunnel:
             "vote_count": item.get("vote_count", 0),
             "votes": item.get("votes", []),
             "signal_score": round(score, 1),
+            "expected_net": expected_net,
+            "p_hit": round(p_hit, 3),
             # Ambang grade: A >= 75 (setup terkuat), B >= 50 (layak ditradingkan),
             # C < 50 (lemah, tetap ditampilkan sebagai konteks).
             "grade": "A" if score >= 75 else ("B" if score >= 50 else "C"),
@@ -332,7 +357,7 @@ class ScreenerFunnel:
             "vwap": orch.get("vwap"),
             "volume_ratio": orch.get("volume_ratio"),
             "sapta_status": sapta.get("status"),
-            "sapta_score": sapta.get("total_score"),
+            "sapta_score": sapta.get("final_score"),
             "breakout_window": sapta.get("breakout_window"),
             "sapta_data_availability": sapta.get("data_availability"),
             "sapta_foreign_flow": sapta.get("foreign_flow_status"),
@@ -395,10 +420,22 @@ class ScreenerFunnel:
         # (swing 4%) memakai plafonnya sendiri.
         floor_risk = entry * (float(conf.get("sl_pct", 1.5)) / 100.0)
         ceil_risk = max(entry * 0.030, floor_risk)
+        # C2 (audit 2026-11): gaya dengan floor > 3% (swing 4%) tidak boleh
+        # memaksa ATR menjadi tepat floor. Beri ruang sampai 6% agar stop
+        # mengikuti volatilitas nyata, bukan angka hardcode.
+        if floor_risk > entry * 0.030:
+            ceil_risk = max(ceil_risk, entry * 0.060)
         atr_risk = (1.0 * atr) if atr > 0 else 0.0
         risk_px = min(max(atr_risk, floor_risk), ceil_risk)
         if risk_px <= 0:
             risk_px = entry * 0.02
+
+        # BTST: stop-loss TIDAK bisa terisi saat bursa tutup. Risiko efektif
+        # memakai gap historis (persentil 90) bila caller menyediakannya.
+        gap_pct = 0.0
+        if gaya == "btst":
+            gap_pct = float(item.get("gap_pct") or 1.8)
+            risk_px = max(risk_px, entry * gap_pct / 100.0)
 
         # SL wajib minimal 3 tick di bawah entry (bukan menempel pasar).
         sl = tick_down(entry - risk_px)
@@ -446,6 +483,7 @@ class ScreenerFunnel:
             "rr_ok": valid and rr >= min_rr - 0.05,
             "tick_pct": round(idx_tick_size(entry) / entry * 100.0, 2) if entry else 0.0,
             "atr_used": round(atr, 1),
+            "gap_pct": round(gap_pct, 2),
             "hold_days": conf.get("hold_days", 0),
             "net_edge": conf.get("net_edge"),
             "note": conf["note"],
@@ -457,7 +495,7 @@ class ScreenerFunnel:
     async def run(
         self,
         preset_results: Dict[str, List[Dict[str, Any]]],
-        gaya: str = "intraday",
+        gaya: str = "swing",
         max_output: int = 3,
     ) -> Dict[str, Any]:
         """Jalankan funnel lengkap dan kembalikan kandidat terbaik untuk gaya terpilih."""
@@ -507,23 +545,26 @@ class ScreenerFunnel:
                 ),
             }
 
-        scored = [self.grade(r) for r in results]
+        scored = [self.grade(r, gaya=gaya) for r in results]
         scored.sort(key=lambda x: -x["signal_score"])
 
         # === FILTER KERAS rejection/puncak untuk intraday & BTST ===
         # Saham yang sudah di puncak + kena profit taking JANGAN ditampilkan
         # sebagai rekomendasi beli (sudah pasti tidak cocok diinapkan).
         def _is_rejected(s: Dict[str, Any]) -> bool:
-            rsi_v = s.get("rsi")
+            # Run 5: RSI>=75 TIDAK lagi veto blanket — itu membuang grup
+            # momentum yang justru net-positif di riset internal. Yang ditolak
+            # hanya struktur distribusi/peak yang terbukti + edge non-positif.
             if s.get("grade") == "A" and s.get("is_heavy_dump"):
                 return True
             if s.get("is_extended_peak"):
                 return True
-            if rsi_v is not None and rsi_v >= 75:
-                return True
             return False
 
-        clean = [s for s in scored if not _is_rejected(s)]
+        clean = [
+            s for s in scored
+            if not _is_rejected(s) and float(s.get("expected_net") or 0.0) > 0.0
+        ]
         # JANGAN fallback ke saham peak/rejection (itu justru salah). Bila semua
         # tersaring, kembalikan kosong dengan alasan jelas agar user tidak diberi
         # rekomendasi beli di puncak yang sudah kena profit taking.

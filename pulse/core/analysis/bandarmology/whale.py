@@ -98,6 +98,10 @@ class WhaleActivity(BaseModel):
     consecutive_days_count: int = 0
     consecutive_whale_val: float = 0.0
 
+    # Guard "Akumulasi Senyap" — harus net buy asing 10D ATAU streak >= 3.
+    silent_accumulation_allowed: bool = False
+    silent_accumulation_reason: Optional[str] = None
+
     # Symmetric Lot Crossing Analysis (Wash Trade / Pindah Kantong)
     symmetric_crossing_detected: bool = False
     symmetric_crossing_details: Optional[str] = None
@@ -110,6 +114,37 @@ class WhaleActivity(BaseModel):
 
     class Config:
         arbitrary_types_allowed = True
+
+
+def silent_accumulation_allowed(
+    summaries: List[BrokerSummary],
+    cumulative_flow: Optional[Any] = None,
+    consecutive_days_count: int = 0,
+) -> Tuple[bool, str]:
+    """Syarat WAJIB sebelum melabel 'Akumulasi Senyap'.
+
+    Salah satu harus terpenuhi:
+      1. rekap 10 hari masih NET BUY asing; ATAU
+      2. 3 hari terakhir akumulasi berturut-turut (streak >= 3).
+    """
+    net_foreign = (
+        float(getattr(cumulative_flow, "total_foreign_net", 0.0) or 0.0)
+        if cumulative_flow is not None
+        else float(sum(float(getattr(s, "foreign_net_buy", 0.0) or 0.0) for s in summaries[-10:]))
+    )
+    if net_foreign > 0:
+        return True, f"10D net foreign buy +Rp {net_foreign / 1e9:.1f}B"
+
+    streak = max(
+        int(getattr(cumulative_flow, "current_streak", 0) or 0),
+        int(consecutive_days_count or 0),
+    )
+    if streak >= 3:
+        return True, f"3D akumulasi berturut-turut (streak {streak})"
+
+    return False, (
+        f"Gagal guard: 10D foreign {net_foreign / 1e9:+.1f}B, streak {streak} (<3)"
+    )
 
 
 class WhaleDetector:
@@ -505,6 +540,11 @@ class WhaleDetector:
         if is_short_trap:
             score -= 25
 
+        # Guard akumulasi senyap (net buy asing 10D ATAU streak>=3).
+        silent_ok, silent_reason = silent_accumulation_allowed(
+            summaries, cumulative_flow, consecutive_days_count
+        )
+
         # 7. Status Classification & Behavior Label (Concise & Non-Insti)
         if symmetric_detected:
             status = WhaleStatus.SYMMETRIC_CROSSING
@@ -525,17 +565,23 @@ class WhaleDetector:
             status = WhaleStatus.BALIK_ARAH_NYATA
             behavior = "BALIK ARAH NYATA (Pembalikan Tren Terkonfirmasi)"
         elif score >= 70 and inflow_share >= 35.0 and whale_net_val > 0:
-            # Jika harga dekat ekuilibrium dan volatilitas rendah -> Akumulasi Senyap
-            if abs(price_diff) <= 3.0:
+            # Hanya boleh disebut AKUMULASI SENYAP bila guard terpenuhi.
+            if abs(price_diff) <= 3.0 and silent_ok:
                 status = WhaleStatus.AKUMULASI_SENYAP
-                behavior = "AKUMULASI SENYAP (Serap Tenang di Bawah)"
+                behavior = f"AKUMULASI SENYAP ({silent_reason})"
+            elif abs(price_diff) <= 3.0:
+                status = WhaleStatus.ALIRAN_RUTIN
+                behavior = f"ALIRAN RUTIN ({silent_reason})"
             else:
                 status = WhaleStatus.BALIK_ARAH_NYATA
                 behavior = "BALIK ARAH NYATA (Akumulasi Masif)"
         elif score >= 55 and len(whale_brokers) > 0 and whale_net_val > 0:
-            if inflow_share >= 25.0:
+            if inflow_share >= 25.0 and silent_ok:
                 status = WhaleStatus.AKUMULASI_SENYAP
-                behavior = "AKUMULASI SENYAP (Serap Bertahap)"
+                behavior = f"AKUMULASI SENYAP (Serap Bertahap · {silent_reason})"
+            elif inflow_share >= 25.0:
+                status = WhaleStatus.ALIRAN_RUTIN
+                behavior = f"ALIRAN RUTIN ({silent_reason})"
             else:
                 status = WhaleStatus.ALIRAN_RUTIN
                 behavior = "ALIRAN RUTIN (Rebalance Pasif / Tanpa Arah)"
@@ -545,6 +591,21 @@ class WhaleDetector:
         else:
             status = WhaleStatus.NEUTRAL
             behavior = "NETRAL / OBSERVASI"
+
+        # Score TIDAK boleh membohongi status. Status bearish wajib <= 45,
+        # dan bila guard akumulasi senyap gagal, plafon 60 (tidak gold).
+        if status in (
+            WhaleStatus.WHALE_DUMPING,
+            WhaleStatus.PANCINGAN_BELI,
+            WhaleStatus.SYMMETRIC_CROSSING,
+            WhaleStatus.SHORT_TRADING_TRAP,
+        ):
+            score = min(score, 45)
+        elif not silent_ok and status in (
+            WhaleStatus.AKUMULASI_SENYAP,
+            WhaleStatus.ALIRAN_RUTIN,
+        ):
+            score = min(score, 60)
 
         score = max(5, min(98, score))
 
@@ -612,6 +673,8 @@ class WhaleDetector:
             consecutive_whale_code=consecutive_whale_code,
             consecutive_days_count=consecutive_days_count,
             consecutive_whale_val=consecutive_whale_val,
+            silent_accumulation_allowed=bool(silent_ok),
+            silent_accumulation_reason=silent_reason,
             symmetric_crossing_detected=symmetric_detected,
             symmetric_crossing_details=crossing_details,
             symmetric_lots_matched=symmetric_lots,

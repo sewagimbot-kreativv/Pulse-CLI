@@ -134,7 +134,11 @@ def main():
 
     # Initialize components
     config = SaptaConfig()
-    loader = SaptaDataLoader(args.db)
+    # C7 (audit 2026-11): argumen --db dulu salah masuk ke parameter
+    # `tickers_path`. Sumber data historis adalah yfinance lewat loader.
+    loader = SaptaDataLoader()
+    if args.db:
+        print(f"Catatan: --db={args.db} diabaikan; historis diambil dari yfinance.")
     labeler = SaptaLabeler(
         target_gain_pct=config.target_gain_pct,
         target_days=config.target_days,

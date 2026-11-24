@@ -126,7 +126,10 @@
 
                 if (scoreBadge) {
                     scoreBadge.style.display = 'inline-flex';
-                    scoreBadge.innerHTML = `Flow Score: <b>${data.flow_momentum_score || 0}/100</b>`;
+                    const flowScore = data.flow_momentum_score ?? null;
+                    scoreBadge.innerHTML = flowScore === null
+                        ? 'Flow Score: <b>—</b>'
+                        : `Flow Score: <b>${flowScore}/100</b>`;
                 }
 
                 if (phaseBadge) {

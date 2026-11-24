@@ -82,6 +82,7 @@ class ScreenResult:
     bb_upper: float | None = None
     bb_lower: float | None = None
     bb_middle: float | None = None
+    bb_width: float | None = None  # sort_by preset SQUEEZE (C4)
     stoch_k: float | None = None
     stoch_d: float | None = None
 
@@ -292,8 +293,9 @@ class StockScreener:
     # For ALL stocks, use StockUniverse.ALL explicitly
     @property
     def default_universe(self) -> list[str]:
-        """Get default universe (POPULAR = ~113 stocks)."""
-        return self.LQ45 + self.IDX80_EXTRA + self.POPULAR_EXTRA
+        """Get default universe (POPULAR = ~113 stocks), tanpa duplikat."""
+        # C4: BUKA duluan duplikat ⇒ fetch 2× & vote_count bias.
+        return list(dict.fromkeys(self.LQ45 + self.IDX80_EXTRA + self.POPULAR_EXTRA))
 
     # Preset criteria definitions
     PRESETS = {
@@ -378,7 +380,7 @@ class StockScreener:
         elif universe_type == StockUniverse.IDX80:
             return self.LQ45 + self.IDX80_EXTRA
         elif universe_type == StockUniverse.POPULAR:
-            return self.LQ45 + self.IDX80_EXTRA + self.POPULAR_EXTRA
+            return list(dict.fromkeys(self.LQ45 + self.IDX80_EXTRA + self.POPULAR_EXTRA))
         elif universe_type == StockUniverse.ALL:
             return load_all_tickers() or self.default_universe
         return self.default_universe
@@ -396,9 +398,16 @@ class StockScreener:
             if not stock:
                 return None
 
-            # Fetch technical indicators
+            # C4/E4: satu history_df untuk technical + bb_width; tidak ada
+            # fetch kedua di dalam TechnicalAnalyzer.
+            df = await asyncio.to_thread(fetcher.get_history_df, ticker, "1y")
+            if df is None or df.empty:
+                return None
+
             analyzer = TechnicalAnalyzer()
-            technical = await analyzer.analyze(ticker)
+            technical = await analyzer.analyze(ticker, df=df)
+            if technical is None:
+                return None
 
             result = ScreenResult(
                 ticker=ticker,
@@ -412,6 +421,9 @@ class StockScreener:
             )
 
             if technical:
+                result.bb_width = (
+                    float(technical.bb_width) if technical.bb_width is not None else None
+                )
                 result.rsi_14 = technical.rsi_14
                 result.macd = technical.macd
                 result.macd_signal = technical.macd_signal
@@ -459,7 +471,23 @@ class StockScreener:
         """
         signals = []
 
+        # C4: kriteria yang datanya TIDAK ADA harus GAGAL. Sebelumnya data None
+        # membuat saham lolos semua preset bullish ⇒ union tercemar.
+        _required = {
+            "macd_above_signal": ("macd", "macd_signal"),
+            "macd_below_signal": ("macd", "macd_signal"),
+            "price_above_sma20": ("sma_20",),
+            "price_below_sma20": ("sma_20",),
+            "bb_squeeze": ("bb_upper", "bb_lower", "bb_middle"),
+            "near_resistance": ("resistance",),
+        }
+
         for key, condition in criteria.items():
+            if condition:
+                for field in _required.get(key, ()):
+                    if getattr(result, field, None) is None:
+                        return False, []
+
             # Handle special conditions
             if key == "macd_above_signal":
                 if condition and result.macd is not None and result.macd_signal is not None:
@@ -567,7 +595,7 @@ class StockScreener:
             # Handle numeric comparisons
             value = getattr(result, key, None)
             if value is None:
-                continue  # Skip if no data
+                return False, []  # C4: tidak ada data ⇒ tidak memenuhi kriteria
 
             if isinstance(condition, tuple):
                 operator, threshold = condition

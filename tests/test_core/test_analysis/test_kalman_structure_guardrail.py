@@ -120,14 +120,15 @@ def test_effective_veto_turun_ke_warning():
 
 
 
-def test_orchestrator_melepas_veto_absolut():
+def test_orchestrator_tidak_melepas_veto_struktural():
+    """Koreksi §15: reclaim Kalman hanya mencabut warning regime."""
     ph, ac = apply_kalman_veto_release("DISTRIBUTION", "AVOID / EXIT", True)
-    assert "AVOID" not in ac and "EXIT" not in ac
+    assert (ph, ac) == ("DISTRIBUTION", "AVOID / EXIT")
     ph2, ac2 = apply_kalman_veto_release("DISTRIBUTION", "AVOID / EXIT", False)
-    assert ac2 == "AVOID / EXIT"
+    assert (ph2, ac2) == ("DISTRIBUTION", "AVOID / EXIT")
 
 
-def test_decision_gate_tidak_veto_saat_kalman_release():
+def test_decision_gate_veto_struktural_tetap_saat_kalman_release():
     state = dict(
         verdict=dict(action="AVOID / EXIT", confidence=75, kalman_release=True),
         plan=dict(confluence_veto="AVOID", volume_ratio=0.9, entry_note="Reversal"),
@@ -136,6 +137,7 @@ def test_decision_gate_tidak_veto_saat_kalman_release():
         kalman_atr=dict(), whale=dict(), bandarmology=dict(), data_verified=True,
     )
     g = build_decision_gate(state)
-    assert g["veto"] is False
-    assert g["status"] != "VETO"
-    assert g["kalman_release"] is True
+    # Veto struktural (AVOID / EXIT) tidak dilonggarkan oleh reclaim Kalman.
+    assert g["veto"] is True
+    assert g["status"] == "VETO"
+    assert g["kalman_release"] is True  # tetap dibawa sebagai konteks UI

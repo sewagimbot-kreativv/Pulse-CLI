@@ -10,7 +10,7 @@ Features:
 - Lunar phase analysis
 """
 
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 
 import numpy as np
@@ -42,8 +42,10 @@ class TimeProjectionModule(BaseModule):
     def analyze(
         self,
         df: pd.DataFrame,
-        include_planetary: bool = True,
-        include_lunar: bool = True,
+        # C3 (audit 2026-11): astrologi tidak punya mekanisme kausal dan
+        # nilainya identik untuk semua ticker pada tanggal yang sama.
+        include_planetary: bool = False,
+        include_lunar: bool = False,
     ) -> ModuleScore:
         """
         Analyze time projections.
@@ -139,8 +141,9 @@ class TimeProjectionModule(BaseModule):
         if isinstance(current_date, pd.Timestamp):
             current_date = current_date.to_pydatetime().date()
 
-        # Calculate trading days since low (approximate)
-        days_since_low = (current_date - low_date).days
+        # C3: FIB_WINDOWS dinyatakan dalam HARI BURSA, bukan hari kalender.
+        # np.busday_count menghitung Senin–Jumat di rentang [low, current).
+        days_since_low = int(np.busday_count(low_date, current_date))
         features['days_since_significant_low'] = int(days_since_low)
         features['significant_low_date'] = str(low_date)
 
@@ -164,8 +167,11 @@ class TimeProjectionModule(BaseModule):
         for fib_day in self.FIB_WINDOWS:
             if fib_day > days_since_low:
                 days_to_window = fib_day - days_since_low
-                window_start = current_date + timedelta(days=days_to_window - self.FIB_TOLERANCE)
-                window_end = current_date + timedelta(days=days_to_window + self.FIB_TOLERANCE)
+                # Proyeksi juga memakai hari bursa (konsisten dengan FIB_WINDOWS).
+                window_start = (pd.Timestamp(current_date) + pd.offsets.BDay(days_to_window - self.FIB_TOLERANCE)).date()
+                window_end = (pd.Timestamp(current_date) + pd.offsets.BDay(days_to_window + self.FIB_TOLERANCE)).date()
+                features["window_start"] = window_start.isoformat()
+                features["window_end"] = window_end.isoformat()
 
                 projected_window = f"{window_start.strftime('%d %b')} - {window_end.strftime('%d %b %Y')}"
                 features['days_to_next_window'] = int(days_to_window)

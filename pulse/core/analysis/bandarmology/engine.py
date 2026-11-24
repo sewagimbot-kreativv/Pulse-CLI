@@ -64,7 +64,11 @@ class BandarmologyEngine:
         ticker: str,
         days: int = 10,
         end_date: Optional[str] = None,
+        stock: Any | None = None,
+        technical: Any | None = None,
     ) -> Optional[BandarmologyResult]:
+        # `stock` dan `technical` disuntik caller (orchestrator) agar tidak
+        # melakukan fetch I/O kedua/ketiga untuk ticker yang sama (E1).
         """
         Perform comprehensive bandarmology analysis.
 
@@ -108,35 +112,39 @@ class BandarmologyEngine:
         curr_price = 0.0
         is_breakout = False
         is_breakdown = False
-        try:
-            from pulse.core.data.yfinance import YFinanceFetcher as StockFetcher
-            stock_obj = await StockFetcher().fetch_stock(ticker)
-            if stock_obj:
-                curr_price = stock_obj.current_price or 0.0
-                if stock_obj.market_cap:
-                    market_cap_val = float(stock_obj.market_cap)
-        except Exception:
-            pass
+        stock_obj = stock
+        if stock_obj is None:
+            try:
+                from pulse.core.data.yfinance import YFinanceFetcher as StockFetcher
+                stock_obj = await StockFetcher().fetch_stock(ticker)
+            except Exception:
+                stock_obj = None
+        if stock_obj:
+            curr_price = stock_obj.current_price or 0.0
+            if stock_obj.market_cap:
+                market_cap_val = float(stock_obj.market_cap)
 
         kalman_fv = None
         kalman_stretch = None
         kalman_bandar_diff = None
-        try:
-            from pulse.core.analysis.technical import TechnicalAnalyzer
-            tech_res = await TechnicalAnalyzer().analyze(ticker)
-            if tech_res:
-                cmf_val = tech_res.cmf_20
-                if tech_res.trend and tech_res.trend.value == "Bullish" and tech_res.rsi_14 and tech_res.rsi_14 > 50:
-                    is_breakout = True
-                elif tech_res.trend and tech_res.trend.value == "Bearish" and tech_res.rsi_14 and tech_res.rsi_14 < 45:
-                    is_breakdown = True
-                kalman_fv = getattr(tech_res, "kalman_estimate", None)
-                if not curr_price and getattr(tech_res, "close", None):
-                    curr_price = float(tech_res.close)
-                if kalman_fv and curr_price > 0:
-                    kalman_stretch = ((curr_price - kalman_fv) / kalman_fv) * 100.0
-        except Exception as e:
-            log.debug(f"Technical CMF/Trend fetch skipped in bandarmology engine for {ticker}: {e}")
+        tech_res = technical
+        if tech_res is None:
+            try:
+                from pulse.core.analysis.technical import TechnicalAnalyzer
+                tech_res = await TechnicalAnalyzer().analyze(ticker)
+            except Exception as e:
+                log.debug(f"Technical CMF/Trend fetch skipped in bandarmology engine for {ticker}: {e}")
+        if tech_res:
+            cmf_val = tech_res.cmf_20
+            if tech_res.trend and tech_res.trend.value == "Bullish" and tech_res.rsi_14 and tech_res.rsi_14 > 50:
+                is_breakout = True
+            elif tech_res.trend and tech_res.trend.value == "Bearish" and tech_res.rsi_14 and tech_res.rsi_14 < 45:
+                is_breakdown = True
+            kalman_fv = getattr(tech_res, "kalman_estimate", None)
+            if not curr_price and getattr(tech_res, "close", None):
+                curr_price = float(tech_res.close)
+            if kalman_fv and curr_price > 0:
+                kalman_stretch = ((curr_price - kalman_fv) / kalman_fv) * 100.0
 
         # Pre-calculate Bandar Avg & CR3 for unified phase detection
         bandar_avg_val = None
@@ -146,7 +154,7 @@ class BandarmologyEngine:
         try:
             latest_summary = summaries[-1] if summaries else None
             if latest_summary:
-                trade_data = TradeData.from_broker_summary(latest_summary, stock_info=stock_obj if 'stock_obj' in locals() else None, streak=max(1, cumulative_flow.current_streak))
+                trade_data = TradeData.from_broker_summary(latest_summary, stock_info=stock_obj, streak=max(1, cumulative_flow.current_streak))
                 bandar_avg_val = self.bandar_analyzer.calculate_bandar_avg_cost(trade_data)
                 cr3_val = self.bandar_analyzer.calculate_concentration_ratio(trade_data)
                 eval_metrics = self.bandar_analyzer.evaluate_phase_and_signals(trade_data, cr3_val, bandar_avg_val)

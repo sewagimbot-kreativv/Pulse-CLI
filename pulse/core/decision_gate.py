@@ -173,6 +173,14 @@ def build_decision_gate(state: dict) -> dict:
     whale = state.get("whale") or {}
     bandarmology = state.get("bandarmology") or {}
     mtf_dec = (state.get("mtf") or {}).get("decision") or {}
+    # Run 4: regime adalah KONTEKS (Jalur A), bukan gate/veto. Diteruskan apa
+    # adanya ke UI agar disclaimer bearish tidak bisa hilang di render.
+    regime = state.get("regime") or {}
+    regime_disclaimer = state.get("regime_disclaimer") or {}
+    regime_label = str(
+        regime.get("label")
+        or ("BEAR" if mtf_dec.get("bear_regime") else "UNKNOWN")
+    )
     # BEAR regime TF operasional bukan lagi veto keras: hanya WARNING -
     # analisa lainnya tetap berjalan, tidak langsung dibatalkan.
     mtf_bear_regime = bool(mtf_dec.get("hard_veto") or mtf_dec.get("bear_regime"))
@@ -182,14 +190,15 @@ def build_decision_gate(state: dict) -> dict:
         verdict.get("kalman_release") or plan.get("kalman_release") or pullback.get("kalman_release")
         or mtf_dec.get("kalman_release")
     )
-    # Reclaim Kalman mencabut veto struktural lama; regime BEAR hanya warning.
-    if kalman_release:
-        veto = False
+    # C2 (audit 2026-11): reclaim Kalman TIDAK boleh mencabut veto struktural.
+    # Regime BEAR sudah ditandai WARNING lewat `mtf_bear_regime`; structural
+    # veto (AVOID / EXIT / distribusi / peak rejection) tetap berlaku penuh.
+    # `kalman_release` tetap dikirim sebagai konteks UI, bukan penentu veto.
 
     structure_ok = bool(
         pullback.get("is_healthy_pullback") or pullback.get("is_healthy")
         or pullback.get("confirmed_new_high")
-    ) and (_veto_level(plan.get("confluence_veto")) == "NONE" or kalman_release)
+    ) and _veto_level(plan.get("confluence_veto")) == "NONE"
 
     smart_net = _num(dow.get("smart_money_net"))
     foreign_net = _num(dow.get("foreign_net"))
@@ -296,6 +305,8 @@ def build_decision_gate(state: dict) -> dict:
         "veto": bool(veto),
         "bear_regime": mtf_bear_regime,
         "regime_warning": "WARNING: BEAR REGIME" if mtf_bear_regime else None,
+        "regime_label": regime_label,
+        "regime_disclaimer": regime_disclaimer,
         "kalman_release": kalman_release,
         "tf_operational": mtf_dec.get("tf_operational"),
         "mtf_trend": mtf_dec.get("trend"),

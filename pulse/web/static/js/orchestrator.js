@@ -258,8 +258,44 @@
             });
         }
 
+        // Decision Gate bukan riwayat chat. Pastikan node-nya selalu ada walau
+        // CLEAR / relokasi DOM arch menghapusnya, sebelum renderer dipanggil.
+        function ensureDecisionGate() {
+            const existing = document.getElementById('ai-decision-gate');
+            if (existing) return existing;
+
+            const container = document.getElementById('bot-messages');
+            if (!container) return null;
+
+            const root = document.createElement('div');
+            root.className = 'decision-gate is-wait';
+            root.id = 'ai-decision-gate';
+            root.setAttribute('aria-live', 'polite');
+            root.innerHTML = '' +
+                '<div class="dg-head">' +
+                '<span class="dg-ticker" id="dg-ticker">—</span>' +
+                '<span class="dg-status" id="dg-status">MENUNGGU</span>' +
+                '<span class="dg-count" id="dg-count">— / 3</span>' +
+                '</div>' +
+                '<div class="dg-body" id="dg-body"><p class="dg-line">Menunggu payload orchestrator…</p></div>' +
+                '<div class="dg-meta">' +
+                '<span id="dg-veto">Veto —</span>' +
+                '<span id="dg-regime"></span>' +
+                '<span id="dg-volconf" class="dg-volconf"></span>' +
+                '<span id="dg-mtf">TF —</span>' +
+                '<span id="dg-prov">Data —</span>' +
+                '<button type="button" id="dg-reasons-btn" class="dg-btn" ' +
+                'aria-expanded="false" aria-controls="dg-reasons" ' +
+                'onclick="toggleDecisionGateReasons()">Alasan</button>' +
+                '</div>' +
+                '<ul class="dg-reasons hidden" id="dg-reasons"></ul>';
+            container.insertBefore(root, container.firstChild);
+            return root;
+        }
+        window.ensureDecisionGate = ensureDecisionGate;
+
         function renderDecisionGate(gate, ticker) {
-            const root = document.getElementById('ai-decision-gate');
+            const root = ensureDecisionGate();
             if (!root) return;
             const g = gate || {};
             const status = String(g.status || 'WAIT').toUpperCase();
@@ -281,9 +317,15 @@
                 : [g.missing || 'Gate belum tersedia'];
             const trigger = String(g.trigger || '').trim();
             const bodyLines = trigger ? conclusions.concat(`Pemicu: ${trigger}`) : conclusions.slice();
-            setGateLines('dg-body', bodyLines);
+            // Run 4: disclaimer regime bearish WAJIB terlihat (headline + isi penuh).
+            const rd = g.regime_disclaimer || {};
+            const shownLines = (rd.must_show && rd.body) ? [rd.body].concat(bodyLines) : bodyLines;
+            setGateLines('dg-body', shownLines);
             setGateText('dg-veto', `Veto ${g.veto ? 'AKTIF' : 'OFF'}`);
-            setGateText('dg-regime', g.regime_warning ? 'WARNING: BEAR REGIME' : '');
+            const regimeText = (rd.must_show && rd.headline) ? rd.headline
+                : (g.regime_warning ? 'WARNING: BEAR REGIME'
+                    : (g.regime_label ? `REGIME ${g.regime_label}` : ''));
+            setGateText('dg-regime', regimeText);
             renderVolumeChip(g.volume_confirmation);
             const mtfTrend = g.mtf_trend && g.mtf_trend !== 'UNKNOWN' ? ` · ${g.mtf_trend}` : '';
             setGateText('dg-mtf', g.tf_operational ? `TF ${g.tf_operational}${mtfTrend}` : 'TF —');
@@ -332,7 +374,10 @@
         async function loadUnifiedOrchestrator(ticker, currentPrice) {
             const tUpper = (ticker || 'IHSG').toUpperCase();
 
-            // 1. Ticker attribution & pending state untuk Decision Gate Strip
+            // 1. Ticker attribution & pending state untuk Decision Gate Strip.
+            // Re-create gate bila sempat hilang (misalnya setelah CLEAR), supaya
+            // ganti saham selalu memunculkan analisa decision gate kembali.
+            ensureDecisionGate();
             setGateText('dg-ticker', tUpper);
             setGateText('dg-status', 'MENUNGGU');
             setGateLines('dg-body', ['Menghitung gate keputusan…']);

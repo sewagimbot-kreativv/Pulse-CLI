@@ -76,3 +76,27 @@ def test_smc_scoring_only_when_evaluated(funnel):
     assert unavail["smc_evaluated"] is False
     assert failed["smc_reason"] == "Harga belum retest zona"
 
+
+def test_expected_net_mengikuti_flow_score_dan_rs_z(funnel):
+    """Run 5: p_hit digeser konfirmasi volume & relative strength."""
+    base = {
+        "ticker": "X", "name": "X", "price": 1000, "change_pct": 1.0,
+        "rel_vol": 1.0, "vote_count": 2, "votes": ["a", "b"],
+        "orch": {
+            "verified": True, "quality": "GOOD", "rr_ratio": 2.0,
+            "dow_phase": "MARKUP", "net_smart_money": 0, "rsi": 55,
+            "atr": 10, "vwap": 990,
+        },
+        "sapta": {"status": "SIAP", "final_score": 50},
+    }
+    weak = funnel.grade(
+        {**base, "orch": {**base["orch"], "flow_score": -1.0, "rs_z": -2.0}},
+        gaya="swing",
+    )
+    strong = funnel.grade(
+        {**base, "orch": {**base["orch"], "flow_score": 1.0, "rs_z": 2.0}},
+        gaya="swing",
+    )
+    assert strong["p_hit"] > weak["p_hit"]
+    assert strong["expected_net"] > weak["expected_net"]
+

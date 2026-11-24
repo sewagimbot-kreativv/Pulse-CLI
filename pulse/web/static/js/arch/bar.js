@@ -120,6 +120,34 @@
         if (el) el.textContent = (ticker || '--').toUpperCase();
     }
 
+    // -------------------------------------------------------- VOL / GRID ---
+    function toggleVolume() {
+        var btn = byId('arch-vol-toggle');
+        if (!btn) return;
+        var on = !btn.classList.contains('is-on');
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.innerHTML = on ? 'VOL <strong>ON</strong>' : 'VOL <strong>OFF</strong>';
+        if (window.volumeSeries && typeof window.volumeSeries.applyOptions === 'function') {
+            window.volumeSeries.applyOptions({ visible: on });
+        }
+        return on;
+    }
+
+    function toggleGrid() {
+        var btn = byId('arch-grid-toggle');
+        if (!btn) return;
+        var on = !btn.classList.contains('is-on');
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        if (window.chart && typeof window.chart.applyOptions === 'function') {
+            window.chart.applyOptions({
+                grid: { vertLines: { visible: on }, horzLines: { visible: on } }
+            });
+        }
+        return on;
+    }
+
     // --------------------------------------------------------------- INIT ---
     function init() {
         document.querySelectorAll('#arch-tabs .arch-tab').forEach(function (tab) {
@@ -155,6 +183,11 @@
         if (cmdBtn) cmdBtn.addEventListener('click', function () {
             if (typeof window.toggleCommandPalette === 'function') window.toggleCommandPalette(true);
         });
+
+        var volBtn = byId('arch-vol-toggle');
+        if (volBtn) volBtn.addEventListener('click', toggleVolume);
+        var gridBtn = byId('arch-grid-toggle');
+        if (gridBtn) gridBtn.addEventListener('click', toggleGrid);
 
         var qOpen = byId('arch-q-open');
         if (qOpen) qOpen.addEventListener('click', focusTicker);

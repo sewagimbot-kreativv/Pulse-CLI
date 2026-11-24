@@ -17,8 +17,8 @@ fi
 
 source .venv/bin/activate
 
-# Clean up any orphan process running on port 8318 before starting
-EXISTING_PID=$(lsof -ti :8318 2>/dev/null)
+# Clean up any orphan process running on port 8402 before starting
+EXISTING_PID=$(lsof -ti :8402 2>/dev/null)
 if [ -n "$EXISTING_PID" ]; then
     echo "Cleaning up previous server instance (PID: $EXISTING_PID)..."
     kill -9 $EXISTING_PID 2>/dev/null
@@ -26,7 +26,7 @@ if [ -n "$EXISTING_PID" ]; then
 fi
 
 # Start the interactive chart web server in the background
-echo "Starting local chart host on http://localhost:8318..."
+echo "Starting local chart host on http://localhost:8402..."
 python3 pulse/web/server.py > /dev/null 2>&1 &
 SERVER_PID=$!
 
@@ -42,7 +42,7 @@ trap cleanup EXIT INT TERM
 # Wait for server to spin up, then open browser
 sleep 1.5
 echo "Opening browser to Interactive Charts..."
-open "http://localhost:8318/?ticker=IHSG"
+open "http://localhost:8402/?ticker=IHSG"
 
 # Launch the terminal bot TUI
 echo "Launching Pulse CLI Terminal Bot..."

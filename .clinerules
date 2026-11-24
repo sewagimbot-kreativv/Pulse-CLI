@@ -6,6 +6,7 @@
 > 2. **No Jumbo Files** (Strictly enforce modular architecture; split large files).
 > 3. **Zero-Error Execution** (Every script must run cleanly and pass verification without errors).
 > 4. **Preserve `pulse.cli`** (Never alter, replace, or remove the original `pulse.cli` library/interface).
+> 5. **Single Main Application:** The ONLY app to develop & verify against is `pulse.web.server` (`python -m pulse.web.server`) at `http://localhost:8402` (arch layout: `?layout=arch`). NEVER edit `fios-architectural-grid.html` / `~/Desktop/FIOS System` unless the USER explicitly requests it.
 
 ---
 
@@ -49,6 +50,14 @@
 - **Diagnose Before Retrying:** If a command or test fails, do not blindly repeat the exact same command. Inspect the error trace, pinpoint the root cause, fix it, and re-run in safe dry-run/test mode.
 - **Non-Interactive Commands:** Always pass non-interactive flags (such as `-y`, `--yes`, or `--no-input`) on CLI commands so execution never hangs.
 - **Concise Completion with Mandatory Verification:** On `attempt_completion`, keep prose brief and bulleted without unnecessary recaps, while always explicitly reporting the 4 mandatory verification checks below.
+
+---
+
+## 6. MAIN WORKING APPLICATION (SOURCE OF TRUTH)
+
+- **Entry Point:** `python -m pulse.web.server` → `http://localhost:8402`. Front-end source: `pulse/web/static/` (incl. `js/arch/` & `css/arch/`); arch layout diaktifkan via `?layout=arch`.
+- **Out of Scope:** `fios-architectural-grid.html` dan apapun di bawah `~/Desktop/FIOS System` tidak boleh disunting kecuali USER memintanya secara eksplisit pada request yang sedang berjalan.
+- **Verification Target:** Validasi setiap perubahan UI terhadap server yang berjalan di port 8402 — bukan file HTML standalone atau port lain.
 
 ---
 

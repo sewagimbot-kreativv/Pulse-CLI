@@ -12,6 +12,7 @@ Signals to avoid:
 
 import pandas as pd
 
+from pulse.core.analysis.volume_flow import analyze_volume_flow, compute_obv
 from pulse.core.sapta.models import ModuleScore
 from pulse.core.sapta.modules.base import BaseModule
 
@@ -93,7 +94,12 @@ class AntiDistributionModule(BaseModule):
 
         # === Check 2: False breakout ===
         # Price breaks resistance but fails to hold
-        resistance = recent.iloc[:-false_break_candles]['high'].max()
+        # Resistance HARUS dihitung dari bar SEBELUM jendela kandidat.
+        # Bug lama: `recent.iloc[:-false_break_candles]` masih mencakup bar
+        # yang diuji, sehingga high[i] > max(superset) mustahil True dan
+        # seluruh penalti false breakout menjadi dead code (C2, audit 2026-11).
+        _candidate_start = -false_break_candles - 5
+        resistance = recent.iloc[:_candidate_start]['high'].max()
 
         false_breakout = False
         for i in range(-false_break_candles - 5, -false_break_candles):
@@ -133,6 +139,12 @@ class AntiDistributionModule(BaseModule):
         else:
             features['obv_divergence'] = 'none'
 
+        # Run 3: raw feature numerik agar tidak hilang di extractor ML.
+        features['obv_z'] = float(analyze_volume_flow(df)['obv_z'])
+        features['obv_divergence_code'] = {
+            'bullish': 1.0, 'bearish': -1.0, 'none': 0.0,
+        }[str(features['obv_divergence'])]
+
         # === Check 4: Selling climax pattern ===
         # Very high volume with large down bar - could be capitulation (positive)
         last_5 = df.tail(5)
@@ -166,15 +178,5 @@ class AntiDistributionModule(BaseModule):
         return self._create_score(max(0, score), status, details, signals, features)
 
     def _calculate_obv(self, df: pd.DataFrame) -> pd.Series:
-        """Calculate On-Balance Volume."""
-        obv = [0]
-
-        for i in range(1, len(df)):
-            if df['close'].iloc[i] > df['close'].iloc[i-1]:
-                obv.append(obv[-1] + df['volume'].iloc[i])
-            elif df['close'].iloc[i] < df['close'].iloc[i-1]:
-                obv.append(obv[-1] - df['volume'].iloc[i])
-            else:
-                obv.append(obv[-1])
-
-        return pd.Series(obv, index=df.index)
+        """OBV klasik — delegasi ke modul kanonik (flat bar = 0)."""
+        return compute_obv(df)

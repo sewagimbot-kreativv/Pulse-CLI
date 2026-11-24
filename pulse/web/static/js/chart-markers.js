@@ -35,24 +35,35 @@
         }
         window.dateKeyOf = dateKeyOf;
 
-        function detectEmaCrosses(candles, fast = 21, slow = 50) {
+        // Cross Kalman (fair-value dari /api/history) vs EMA21.
+        // Tidak ada indikator baru: EMA21 memakai calculateEMA(), Kalman memakai
+        // deret yang sudah dihitung backend dan diekspos window.lastFetchedKalman.
+        function detectKalmanEmaCrosses(candles, kalmanPoints) {
             const crosses = [];
-            if (!candles || candles.length < slow + 2) return crosses;
+            if (!candles || candles.length < 23) return crosses;
+            if (!Array.isArray(kalmanPoints) || !kalmanPoints.length) return crosses;
 
-            const emaFast = calculateEMA(candles, fast);
-            const emaSlow = calculateEMA(candles, slow);
-            if (emaFast.length < 2 || emaSlow.length < 2) return crosses;
+            const ema21 = calculateEMA(candles, 21);
+            if (!ema21 || ema21.length < 2) return crosses;
 
-            // Map berdasarkan time agar sinkron meski panjang series berbeda
-            const slowMap = new Map(emaSlow.map(p => [p.time, p.value]));
+            const kalmanMap = new Map();
+            kalmanPoints.forEach(function (p) {
+                if (!p) return;
+                const t = (p.time !== undefined) ? p.time : p.date;
+                const cell = timeToCell(t);
+                const value = Number(p.value);
+                if (isFinite(cell) && isFinite(value)) kalmanMap.set(cell, value);
+            });
+
             let prevDiff = null;
-            for (const p of emaFast) {
-                const s = slowMap.get(p.time);
-                if (s === undefined) continue;
-                const diff = p.value - s;
+            for (const p of ema21) {
+                const k = kalmanMap.get(timeToCell(p.time));
+                if (k === undefined) continue;
+                const diff = k - p.value; // >0 = Kalman di atas EMA21
                 if (prevDiff !== null) {
-                    if (prevDiff <= 0 && diff > 0) crosses.push({ time: p.time, type: 'golden' });
-                    else if (prevDiff >= 0 && diff < 0) crosses.push({ time: p.time, type: 'death' });
+                    const epsilon = Math.max(0.01, Math.abs(p.value) * 0.0005);
+                    if (prevDiff <= 0 && diff > epsilon) crosses.push({ time: p.time, type: 'golden' });
+                    else if (prevDiff >= 0 && diff < -epsilon) crosses.push({ time: p.time, type: 'death' });
                 }
                 prevDiff = diff;
             }
@@ -95,21 +106,21 @@
                 if (key && !dateToRawTime.has(key)) dateToRawTime.set(key, c.time);
             }
 
-            // --- Cross EMA (golden / death) ---
+            // --- Cross Kalman vs EMA21 (GC / DC) — simbol kecil, tanpa teks ---
             if (markersEnabled.cross) {
-                const crosses = detectEmaCrosses(candles, 21, 50);
+                const crosses = detectKalmanEmaCrosses(candles, window.lastFetchedKalman || []);
                 for (const c of crosses) {
                     const raw = cellToRawTime.get(timeToCell(c.time));
                     if (raw === undefined) continue;
                     if (c.type === 'golden') {
                         markers.push({
-                            time: raw, position: 'belowBar', color: '#3fb950',
-                            shape: 'arrowUp', text: 'GC', size: 1
+                            time: raw, position: 'belowBar', color: '#c8f526',
+                            shape: 'arrowUp', text: '', size: 1
                         });
                     } else {
                         markers.push({
                             time: raw, position: 'aboveBar', color: '#f85149',
-                            shape: 'arrowDown', text: 'DC', size: 1
+                            shape: 'arrowDown', text: '', size: 1
                         });
                     }
                 }
@@ -145,12 +156,8 @@
                             text: `✖ ${s.R !== null && s.R !== undefined ? Number(s.R).toFixed(1) + 'R' : 'LOSS'}`,
                             size: 1
                         };
-                    } else if (s.status === 'open') {
-                        marker = {
-                            time: raw, position: 'aboveBar', color: '#e3b341',
-                            shape: 'square', text: '⏳ OPEN', size: 1
-                        };
                     }
+                    // Sinyal "open" sengaja tidak ditandai: labelnya menutup candle.
                     if (!marker) continue;
 
                     const groupKey = `${marker.time}|${marker.text}`;

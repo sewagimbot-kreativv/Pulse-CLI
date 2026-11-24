@@ -98,6 +98,10 @@ class SaptaConfig(BaseModel):
     max_anti_distribution: float = 15.0
     max_broker_flow: float = 15.0  # Module 7: Broker Flow
 
+    # E12: model lama tidak kompatibel dengan toolchain (pickle `_loss`).
+    # Nonaktif sampai model baru lolos OOS — tidak ada file yang dipindahkan.
+    ml_enabled: bool = False
+
     # Target for ML labeling
     target_gain_pct: float = 10.0  # 10% gain
     target_days: int = 20  # within 20 trading days

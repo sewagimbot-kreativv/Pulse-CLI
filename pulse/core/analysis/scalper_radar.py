@@ -6,13 +6,15 @@ Supports Context-Aware Screening from active screener presets (Whale, Pullback, 
 """
 
 import asyncio
+import inspect
 import json
-import math
 from typing import Any, Dict, List, Optional, Tuple
 
+from pulse.core import price_math as _pm
 from pulse.core.data.yfinance import YFinanceFetcher
 from pulse.core.analysis.technical import TechnicalAnalyzer
-from pulse.core.analysis.kalman import calculate_kalman_atr_corridor
+from pulse.core.analysis.kalman import KalmanFilter1D, calculate_kalman_atr_corridor
+from pulse.core.analysis.mtf import build_mtf_context
 from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
 from pulse.ai.client import AIClient
 from pulse.utils.logger import get_logger
@@ -87,36 +89,39 @@ MAX_CHANGE_PCT = 15.0   # Di atas ini dianggap sudah lari / mendekati ARA (dilar
 MIN_CHANGE_PCT = -7.0   # Di bawah ini dianggap mendekati ARB / tekanan jual ekstrem
 MAX_TICK_PCT = 1.0      # 1 tick fraksi BEI tidak boleh > 1% harga (SL 1.8% harus muat beberapa tick)
 
+# Setup awal wajib scalping 1-day (lihat docs/RADAR_SCALPER_SETUP_2026-11.md)
+MIN_SETUP_VOLUME_RATIO = 2.0   # Volume hari ini > 2x Volume MA20 (engine TechnicalAnalyzer)
+MIN_RELATIVE_CHANGE_PCT = 1.0  # Syarat saham tetap kuat saat IHSG di bawah Kalman
+MIN_VALUE_IDR = 100_000_000.0  # Value Today >= 100M (hard floor absolut)
+GC_LOOKBACK_BARS = 3           # Golden cross 15m: EMA21 vs Kalman pada 3 bar terakhir
+NO_PROGRESS_BARS = 6           # Deteksi churning: volume tinggi tapi harga datar
+NO_PROGRESS_PCT = 0.3
+SETUP_RULES = [
+    "IHSG>MA; fallback warning",
+    "Vol>2xMA20",
+    "Value>=100M",
+    "Price>VWAP",
+]
+
 
 def idx_tick_size(price: float) -> float:
     """Fraksi harga BEI (tick size) berdasarkan rentang harga saham."""
-    if price < 200:
-        return 1.0
-    if price < 500:
-        return 2.0
-    if price < 2000:
-        return 5.0
-    if price < 5000:
-        return 10.0
-    return 25.0
+    return _pm.idx_tick_size(price)
 
 
 def tick_up(value: float) -> int:
     """Bulatkan ke atas mengikuti fraksi BEI (untuk trigger beli)."""
-    tick = idx_tick_size(value)
-    return int(math.ceil(value / tick) * tick)
+    return _pm.tick_up(value)
 
 
 def tick_down(value: float) -> int:
     """Bulatkan ke bawah mengikuti fraksi BEI (untuk cut loss)."""
-    tick = idx_tick_size(value)
-    return int(math.floor(value / tick) * tick)
+    return _pm.tick_down(value)
 
 
 def tick_nearest(value: float) -> int:
     """Bulatkan ke fraksi BEI terdekat (untuk target)."""
-    tick = idx_tick_size(value)
-    return int(round(value / tick) * tick)
+    return _pm.tick_nearest(value)
 
 
 # Default radar universe focused on high beta, active liquidity, and momentum candidates (bebas saham gajah)
@@ -135,11 +140,144 @@ class TwoStageScalperRadar:
     - Stage 2: AI micro-synthesis for precise execution triggers based on parent preset context.
     """
 
-    def __init__(self):
+    def __init__(self, state_provider=None):
+        """
+        ``state_provider`` opsional: callable async
+        ``(ticker, df=..., df_15m=...) -> orchestrator state``.
+
+        Server menyuntik ``get_orchestrator().get_orchestrated_ticker_state``
+        agar radar tidak menghitung ulang indikator/bandarmology.
+        """
         self.fetcher = YFinanceFetcher()
         self.tech_analyzer = TechnicalAnalyzer()
         self.bandar_engine = BandarmologyEngine()
         self.ai_client = AIClient()
+        self.state_provider = state_provider
+        self._fallback_universe_used = False
+
+    async def _engine_state(self, ticker: str, df, df_15m) -> Optional[Dict[str, Any]]:
+        """Ambil state engine sekali per ticker, memakai provider bila tersedia."""
+        if self.state_provider is not None:
+            try:
+                state = self.state_provider(ticker, df=df, df_15m=df_15m)
+                if inspect.isawaitable(state):
+                    state = await state
+                if state and (state.get("success") is not False):
+                    return state
+            except Exception as e:
+                log.debug(f"[Scalper Radar] state_provider gagal untuk {ticker}: {e}")
+
+        # Fallback tetap memakai engine yang sama, tanpa LLM/bandarmology duplikat.
+        try:
+            tech = await self.tech_analyzer.analyze(ticker, df=df)
+            mtf = build_mtf_context(df, df_15m, style="scalp")
+            atr_val = getattr(tech, "atr_14", None) or float(df["close"].iloc[-1]) * 0.02
+            kalman_atr = calculate_kalman_atr_corridor(df, atr_val=atr_val, multiplier=2.0)
+            return {
+                "success": True,
+                "plan": {
+                    "vwap": getattr(tech, "vwap", None),
+                    "volume_ratio": getattr(tech, "volume_ratio", None),
+                },
+                "pullback": {"is_healthy": bool(getattr(tech, "is_healthy_pullback", False))},
+                "mtf": mtf,
+                "kalman_atr": kalman_atr or {},
+                "regime": {},
+                "whale": {},
+                "bandarmology": {},
+            }
+        except Exception as e:
+            log.debug(f"[Scalper Radar] engine state tidak tersedia untuk {ticker}: {e}")
+            return None
+
+    @staticmethod
+    def _detect_short_golden_cross(df_15m) -> bool:
+        """Kalman crossing di atas EMA21 pada 15m (3 bar terakhir).
+
+        Mengikuti kontrak chart-markers.js: ``diff = kalman - ema21`` dan GC
+        terjadi saat ``diff`` menembus nol ke positif.
+        """
+        if df_15m is None or getattr(df_15m, "empty", True):
+            return False
+        try:
+            import pandas as pd
+
+            closes = df_15m["close"].dropna().astype(float).to_numpy()
+            if len(closes) < 25:
+                return False
+            ema = pd.Series(closes).ewm(span=21, adjust=False).mean().to_numpy()
+            kalman = KalmanFilter1D().filter(closes)["estimates"]
+            start = max(1, len(closes) - GC_LOOKBACK_BARS)
+            for i in range(start, len(closes)):
+                epsilon = max(0.01, float(closes[i]) * 0.0005)
+                prev_diff = kalman[i - 1] - ema[i - 1]
+                curr_diff = kalman[i] - ema[i]
+                if prev_diff <= 0 and curr_diff > epsilon:
+                    return True
+        except Exception as e:
+            log.debug(f"[Scalper Radar] deteksi GC 15m gagal: {e}")
+        return False
+
+    @staticmethod
+    def _volume_no_progress(df_15m) -> bool:
+        """Volume naik tetapi harga tidak progress = churning/noise."""
+        if df_15m is None or getattr(df_15m, "empty", True):
+            return False
+        try:
+            cols = {str(c).lower(): c for c in df_15m.columns}
+            close_col, vol_col = cols.get("close"), cols.get("volume")
+            if not close_col or not vol_col:
+                return False
+            closes = df_15m[close_col].dropna().astype(float)
+            vols = df_15m[vol_col].dropna().astype(float)
+            if len(closes) < NO_PROGRESS_BARS + 1 or len(vols) < NO_PROGRESS_BARS + 1:
+                return False
+            recent_vol = float(vols.iloc[-NO_PROGRESS_BARS:].mean())
+            prior_vol = float(vols.iloc[-(NO_PROGRESS_BARS * 2):-NO_PROGRESS_BARS].mean())
+            move_pct = abs(float(closes.iloc[-1]) / float(closes.iloc[-NO_PROGRESS_BARS]) - 1.0) * 100.0
+            return recent_vol > prior_vol * 1.3 and move_pct < NO_PROGRESS_PCT
+        except Exception:
+            return False
+
+    @staticmethod
+    def _execution_from_state(state: Dict[str, Any], price: float) -> Dict[str, Any]:
+        """Ambil level eksekusi dari trading plan engine bila tersedia."""
+        plan = (state or {}).get("plan") or {}
+        entry = plan.get("entry_price")
+        target = plan.get("tp1")
+        stop = plan.get("stop_loss")
+        if not entry or not target or not stop:
+            return {
+                "entry": tick_up(price * 1.008),
+                "target": tick_nearest(price * 1.032),
+                "cut_loss": tick_down(price * 0.982),
+                "rr": 2.0,
+                "source": "fallback",
+            }
+        return {
+            "entry": tick_up(float(entry)),
+            "target": tick_nearest(float(target)),
+            "cut_loss": tick_down(float(stop)),
+            "rr": plan.get("rr_ratio") or plan.get("net_rr"),
+            "source": "engine",
+        }
+
+    async def _ihsg_regime(self):
+        """Regime IHSG global (satu fetch, memoized) untuk warning tanpa kandidat."""
+        try:
+            from pulse.core.analysis.regime import build_regime_context
+
+            bench = await asyncio.to_thread(self.fetcher.get_history_df, "IHSG", "6mo")
+            bench_15m = await asyncio.to_thread(
+                self.fetcher.get_intraday_df, "IHSG", "60d", "15m"
+            )
+            if bench is None or getattr(bench, "empty", True):
+                return None
+            mtf = build_mtf_context(bench, bench_15m, style="scalp")
+            return build_regime_context(bench, bench, mtf.get("decision"), style="scalp")
+        except Exception as e:
+            log.debug(f"[Scalper Radar] regime IHSG tidak tersedia: {e}")
+            return None
 
     async def scan_top_anomalies(
         self,
@@ -283,14 +421,19 @@ class TwoStageScalperRadar:
                     "anomaly_score": round(score, 1),
                     "daily_spread_pct": round(daily_spread_pct, 2),
                     "rvol": round(rvol, 2),
+                    "value_traded": c.get("value_traded") or c.get("val"),
+                    "volume_ratio_20d": c.get("volume_ratio_20d"),
                     "cr3": round(cr3_val, 1) if cr3_val is not None else None,
                     "phase": phase_str or "Momentum Squeeze",
                     "action": action_str or "SPEC BUY",
                     "notch": notch_val,
                 })
 
-        # JALUR 2: Standalone Fallback via Bulk OHLCV Download (Hanya bila tidak ada snapshot screener sama sekali)
-        if not math_candidates and candidate_snapshots is None:
+        # JALUR 2: Standalone Fallback via Bulk OHLCV Download.
+        # Dipakai bila snapshot ada tetapi SEMUANYA gugur di Stage 1 (kasus
+        # Watchlist Utama berisi big cap lambat), bukan hanya bila snapshot kosong.
+        if not math_candidates and not self._fallback_universe_used:
+            self._fallback_universe_used = True
             candidates_pool = universe or DEFAULT_SCALPER_UNIVERSE
             formatted_tickers = [f"{t.strip().upper()}.JK" for t in candidates_pool]
 
@@ -407,6 +550,8 @@ class TwoStageScalperRadar:
                         "anomaly_score": round(score, 1),
                         "daily_spread_pct": round(daily_spread_pct, 2),
                         "rvol": round(rvol, 2),
+                        "value_traded": None,
+                        "volume_ratio_20d": None,
                         "cr3": None,
                         "phase": "Breakout Momentum",
                         "action": "SPEC BUY",
@@ -418,6 +563,7 @@ class TwoStageScalperRadar:
         meta_report = {
             "preset": preset,
             "preset_label": p_conf.get("label", preset),
+            "universe_fallback": self._fallback_universe_used,
             "disqualified_big_caps": len(disqualified_big_caps),
             "disqualified_list": disqualified_big_caps,
             "market_summary": "",
@@ -439,79 +585,131 @@ class TwoStageScalperRadar:
 
         # Sort by math anomaly score descending
         math_candidates.sort(key=lambda x: x["anomaly_score"], reverse=True)
-        top_preliminary = math_candidates[:4]
+        # Evaluasi 6 kandidat teratas: cukup untuk menyerap saham volume-surge
+        # yang masuk lewat jalur tambahan tanpa meledakkan I/O engine.
+        top_preliminary = math_candidates[:6]
 
-        # Stage 1B: Targeted Bandarmology Enrichment for Top Candidates in parallel
-        async def _enrich_with_bandarmology(c: Dict[str, Any]) -> Dict[str, Any]:
-            t = c["ticker"]
-            px = c["price"]
+        # Stage 1B: konfirmasi engine existing -> setup 1-day -> anti-churning.
+        # Satu fetch harian + satu fetch 15m per ticker (memoized di fetcher).
+        counts = meta_report.setdefault("rejected", {})
+
+        async def _enrich_candidate(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            t, px = c["ticker"], float(c["price"])
+            chg = float(c.get("change_pct") or 0.0)
+
+            def rej(k: str) -> None:
+                counts[k] = counts.get(k, 0) + 1
+                return None
+
             try:
-                bm = await self.bandar_engine.analyze(t, days=5)
-                if bm:
-                    cr3 = bm.cr3 or c.get("cr3")
-                    top_buyer_code = bm.most_consistent_buyer or (
-                        bm.raw_summaries[-1].top_buyers[0].broker_code
-                        if (bm.raw_summaries and bm.raw_summaries[-1].top_buyers)
-                        else "Insti"
-                    )
-                    top_buyer_name = self.bandar_engine.profiler.get_name(top_buyer_code)
-                    whale_status = bm.whale.status.value if bm.whale else "Belum terverifikasi"
-                    # VETO P0: distribusi whale tidak boleh masuk daftar scalp
-                    if whale_status == "Distribusi Whale":
-                        return None
-                    phase = bm.accumulation_phase.value or c.get("phase", "Accumulation")
+                df = await asyncio.to_thread(self.fetcher.get_history_df, t, "6mo")
+                m15 = await asyncio.to_thread(self.fetcher.get_intraday_df, t, "60d", "15m")
+                st = await self._engine_state(t, df, m15)
+                if not st:
+                    return rej("engine_unavailable")
+                plan = st.get("plan") or {}
+                # Screener sudah mengirim rasio 20D yang terverifikasi; pakai itu
+                # lebih dulu, fallback ke volume_ratio dari TechnicalAnalyzer.
+                vr = c.get("volume_ratio_20d") or plan.get("volume_ratio")
+                vwap = plan.get("vwap")
+                if vr is None or float(vr) < MIN_SETUP_VOLUME_RATIO:
+                    return rej("volume_lt_2x_ma20")
+                if vwap is None or px <= float(vwap):
+                    return rej("price_le_vwap")
+                val = c.get("value_traded")
+                if val is not None and float(val) < MIN_VALUE_IDR:
+                    return rej("value_lt_100m")
 
-                    # Asymmetric bonus
-                    buyer_seller_ratio = 1.0
-                    if bm.raw_summaries and bm.raw_summaries[-1].bandar:
-                        b_det = bm.raw_summaries[-1].bandar
-                        if b_det.total_buyer > 0:
-                            buyer_seller_ratio = b_det.total_seller / max(1, b_det.total_buyer)
+                mtf = st.get("mtf") or {}
+                dec = mtf.get("decision") or {}
+                s15 = (mtf.get("states") or {}).get("15m") or {}
+                pen = float(dec.get("context_penalty") or 0.0)
+                if pen > 1 or dec.get("trend") == "BEAR" or s15.get("trend") == "BEAR":
+                    return rej("mtf_bear")
+                setup = "PULLBACK_15M" if (st.get("pullback") or {}).get("is_healthy") else (
+                    "GC_15M" if self._detect_short_golden_cross(m15) else None
+                )
+                if not setup:
+                    return rej("no_pullback_or_gc")
 
-                    score = c["anomaly_score"]
-                    if cr3 is not None and cr3 >= 65.0:
-                        score += 8.0
-                    if buyer_seller_ratio >= 1.4:
-                        score += 7.0
-                    if bm.foreign_net_total < -20_000_000_000 and bm.smart_money_net_total < -20_000_000_000:
-                        score -= 25.0
+                katr = st.get("kalman_atr") or {}
+                wh = st.get("whale") or {}
+                bd = st.get("bandarmology") or {}
+                if katr.get("churning_warning"):
+                    return rej("churning_kalman")
+                txt = f"{c.get('action','')} {c.get('phase','')}".lower()
+                if wh.get("symmetric_crossing_detected") or "pindah kantong" in txt or "symmetric crossing" in txt:
+                    return rej("symmetric_crossing")
+                if self._volume_no_progress(m15):
+                    return rej("churning_no_progress")
+                ws = wh.get("status") or "Belum terverifikasi"
+                if ws == "Distribusi Whale":
+                    return rej("distribusi_whale")
 
-                    return {
-                        **c,
-                        "anomaly_score": round(min(98.0, max(50.0, score)), 1),
-                        "data_verified": True,
-                        "cr3": round(cr3, 1) if cr3 is not None else None,
-                        "buyer_seller_ratio": round(buyer_seller_ratio, 1),
-                        "bandar_avg": round(bm.bandar_avg or px),
-                        "top_buyer": f"{top_buyer_code} ({top_buyer_name})",
-                        "whale_status": whale_status,
-                        "phase": phase,
-                    }
+                reg = st.get("regime") or {}
+                below = bool(reg.get("ihsg_below_kalman"))
+                warn = None
+                if below:
+                    if chg > MIN_RELATIVE_CHANGE_PCT and px > float(vwap):
+                        warn = (
+                            f"⚠️ REGIME WARNING: IHSG di bawah Kalman, tetapi {t} relatif kuat "
+                            f"(+{chg:.2f}%, price > VWAP). Analisa lanjut; sizing 30%, TP 2.5%, flat 15:30 WIB."
+                        )
+                    else:
+                        return rej("ihsg_bear_stock_weak")
+
+                score = float(c.get("anomaly_score") or 50.0) + 10.0
+                cr3 = bd.get("cr3") or c.get("cr3")
+                if cr3 is not None and float(cr3) >= 65.0:
+                    score += 8.0
+                if "akumulasi" in ws.lower():
+                    score += 7.0
+                verified = bool(st.get("data_verified") or wh or bd)
+                if not verified:
+                    score = min(score, 70.0)
+
+                return {
+                    **c,
+                    "anomaly_score": round(min(98.0, max(55.0, score)), 1),
+                    "data_verified": verified,
+                    "cr3": round(float(cr3), 1) if cr3 is not None else None,
+                    "buyer_seller_ratio": wh.get("absorption_ratio"),
+                    "bandar_avg": bd.get("bandar_avg") or px,
+                    "top_buyer": wh.get("persona") or "—",
+                    "whale_status": ws,
+                    "phase": (st.get("dow") or {}).get("phase") or c.get("phase") or "",
+                    "signal_type": setup,
+                    "engine": {
+                        "volume_ratio": round(float(vr), 2),
+                        "vwap": round(float(vwap), 2),
+                        "mtf_trend": dec.get("trend"),
+                        "context_penalty": pen,
+                    },
+                    "execution": self._execution_from_state(st, px),
+                    "regime_warning": warn,
+                    "ihsg_below_kalman": below,
+                    "size_multiplier": reg.get("size_multiplier"),
+                    "tp_cap_pct": reg.get("tp_cap_pct"),
+                    "symmetric_crossing": False,
+                }
             except Exception as e:
-                log.debug(f"Bandarmology enrichment skipped for {t}: {e}")
+                log.debug(f"[Scalper Radar] engine confirmation skipped for {t}: {e}")
+                return rej("engine_error")
 
-            # Fallback P0: TANPA estimasi karangan. Data broker tidak terverifikasi,
-            # sehingga skor dibatasi agar tidak mengungguli kandidat yang terverifikasi.
-            return {
-                **c,
-                "anomaly_score": round(min(70.0, c["anomaly_score"]), 1),
-                "data_verified": False,
-                "cr3": None,
-                "buyer_seller_ratio": None,
-                "bandar_avg": None,
-                "top_buyer": "—",
-                "whale_status": "Belum terverifikasi",
-                "phase": c.get("phase", "Accumulation"),
-            }
-
-        tasks = [_enrich_with_bandarmology(c) for c in top_preliminary]
+        tasks = [_enrich_candidate(c) for c in top_preliminary]
         enriched = [e for e in await asyncio.gather(*tasks) if e is not None]
         enriched.sort(key=lambda x: x["anomaly_score"], reverse=True)
-
+        meta_report["funnel"] = {
+            "setup_rules": list(SETUP_RULES),
+            "math_candidates": len(math_candidates),
+            "engine_pass": len(enriched),
+            "rejected": dict(counts),
+        }
         meta_report["market_summary"] = (
-            f"Ditemukan {len(enriched[:max_candidates])} emiten dengan setup scalper terkuat dari kategori {p_conf.get('label', preset)}."
+            f"{len(enriched[:max_candidates])} kandidat lolos setup 1-day "
+            f"(vol>2xMA20, price>VWAP, MTF 15m/4h, anti-churning) "
+            f"dari {len(math_candidates)} kandidat matematika."
         )
-
         return enriched[:max_candidates], meta_report
 
     async def generate_scalp_playbook(
@@ -578,7 +776,9 @@ class TwoStageScalperRadar:
                     t = orig["ticker"]
                     match = next((item for item in parsed_json if item.get("ticker") == t), None)
                     if match:
-                        playbook.append({**orig, **match, "scalper_score": orig["anomaly_score"]})
+                        # LLM hanya memperkaya narasi; level harga tetap dari engine.
+                        narasi = {k: match[k] for k in ("setup_name", "entry_trigger", "anomaly_note") if k in match}
+                        playbook.append({**orig, **narasi, "scalper_score": orig["anomaly_score"]})
                     else:
                         playbook.append(self._generate_deterministic_playbook_item(orig, preset=preset))
                 return playbook
@@ -590,12 +790,13 @@ class TwoStageScalperRadar:
         return [self._generate_deterministic_playbook_item(a, preset=preset) for a in top_anomalies]
 
     def _generate_deterministic_playbook_item(self, a: Dict[str, Any], preset: str = "scalper") -> Dict[str, Any]:
-        """Generate sharp deterministic execution targets tailored to preset without LLM."""
+        """Generate tick-valid execution targets; engine levels diutamakan."""
         px = a["price"]
-        trigger_px = tick_up(px * 1.008)
-        tp_low = tick_nearest(px * 1.032)
-        tp_high = tick_nearest(px * 1.052)
-        sl_px = tick_down(px * 0.982)
+        ex = a.get("execution") or {}
+        trigger_px = int(ex.get("entry") or tick_up(px * 1.008))
+        tp_low = int(ex.get("target") or tick_nearest(px * 1.032))
+        tp_high = int(ex.get("target") or tick_nearest(px * 1.052))
+        sl_px = int(ex.get("cut_loss") or tick_down(px * 0.982))
 
         p_conf = PRESET_CONFIG.get(preset, PRESET_CONFIG["scalper"])
         top_buyer = a.get("top_buyer", "Insti")
@@ -637,11 +838,21 @@ class TwoStageScalperRadar:
             entry_trigger = f"Hajar kanan jika tembus Rp {trigger_px:,} dengan antrean bid tebal"
             anomaly_note = f"Broker {top_buyer_txt} dominan serap suplai (CR3 {cr3_txt}) di dekat modal bandar {bandar_txt}."
 
-        target_display = (
-            f"Rp {tp_low:,} – Rp {tp_high:,} (+3.2% s/d +5.2%) | Swing: Rp {round(px * 1.10):,} (+10%)"
-            if preset == "confluence"
-            else f"Rp {tp_low:,} – Rp {tp_high:,} (+3.2% s/d +5.2%)"
-        )
+        if a.get("signal_type") == "PULLBACK_15M":
+            setup_name = "Pullback 15M · Support Rebound"
+        elif a.get("signal_type") == "GC_15M":
+            setup_name = "Golden Cross 15M · Fast Momentum"
+
+        if ex.get("source") == "engine":
+            target_display = f"Rp {tp_low:,} (engine TP1)"
+            cut_display = f"< Rp {sl_px:,} (engine SL)"
+        else:
+            target_display = (
+                f"Rp {tp_low:,} – Rp {tp_high:,} (+3.2% s/d +5.2%) | Swing: Rp {round(px * 1.10):,} (+10%)"
+                if preset == "confluence"
+                else f"Rp {tp_low:,} – Rp {tp_high:,} (+3.2% s/d +5.2%)"
+            )
+            cut_display = f"< Rp {sl_px:,} (-1.8%)"
 
         return {
             **a,
@@ -649,7 +860,7 @@ class TwoStageScalperRadar:
             "setup_name": setup_name,
             "entry_trigger": entry_trigger,
             "target_quick": target_display,
-            "cut_loss": f"< Rp {sl_px:,} (-1.8%)",
+            "cut_loss": cut_display,
             "anomaly_note": anomaly_note,
         }
 
@@ -667,6 +878,18 @@ class TwoStageScalperRadar:
             preset=preset,
         )
         playbook = await self.generate_scalp_playbook(anomalies, preset=preset)
+        first = playbook[0] if playbook else {}
+        regime_obj = await self._ihsg_regime()
+        regime = regime_obj.__dict__ if regime_obj is not None else {}
+        ihsg_below = bool(first.get("ihsg_below_kalman", regime.get("ihsg_below_kalman", False)))
+        if ihsg_below:
+            warning = first.get("regime_warning") or (
+                "⚠️ REGIME WARNING: IHSG di bawah Kalman. Tidak ada kandidat yang lolos hari ini; "
+                "tetap pantau saham dengan kenaikan >1% dan harga di atas VWAP. "
+                "Sizing 30%, TP 2.5%, flat sebelum 15:30 WIB bila entry."
+            )
+        else:
+            warning = None
         return {
             "success": True,
             "timestamp": asyncio.get_event_loop().time(),
@@ -676,4 +899,11 @@ class TwoStageScalperRadar:
             "candidates": playbook,
             "market_summary": meta.get("market_summary", ""),
             "disqualified_big_caps": meta.get("disqualified_big_caps", 0),
+            "setup_rules": list(SETUP_RULES),
+            "funnel": meta.get("funnel", {}),
+            "universe_fallback": bool(meta.get("universe_fallback", False)),
+            "ihsg_below_kalman": ihsg_below,
+            "regime_warning": warning,
+            "size_multiplier": first.get("size_multiplier", regime.get("size_multiplier")),
+            "tp_cap_pct": first.get("tp_cap_pct", regime.get("tp_cap_pct")),
         }

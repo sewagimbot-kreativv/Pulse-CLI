@@ -31,7 +31,10 @@
 
 /* ------------------------------------------------------------ HEADER ----- */
 #ai-assistant-card.gb2-dock .bot-header {
+    display: grid !important;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
     align-items: center !important;
+    gap: 8px;
     border-bottom: 1px solid var(--dock-line-soft) !important;
     padding: 0 0 7px !important;
 }
@@ -39,12 +42,20 @@
 #ai-assistant-card.gb2-dock .bot-title {
     min-width: 0;
     gap: 6px;
+    white-space: nowrap;
     font-family: var(--dock-mono) !important;
     font-size: 10px !important;
     font-weight: 700 !important;
     letter-spacing: 0.09em !important;
     text-transform: uppercase !important;
     color: var(--dock-fg) !important;
+}
+
+/* Judul dipangkas bila dock sangat sempit, tetapi tidak pernah menimpa sesi. */
+#ai-assistant-card.gb2-dock .bot-title > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 #ai-assistant-card.gb2-dock .pulse-indicator {
@@ -56,15 +67,20 @@
 }
 
 #ai-assistant-card.gb2-dock .dock-session {
-    margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--dock-dim);
     font-size: 9px;
     font-weight: 500;
     letter-spacing: 0.04em;
+    text-align: right;
     white-space: nowrap;
 }
 
 #ai-assistant-card.gb2-dock .dock-clear {
+    flex: 0 0 auto;
+    white-space: nowrap;
     min-height: 0 !important;
     padding: 2px 6px !important;
     border: 1px solid #2a2f3a !important;

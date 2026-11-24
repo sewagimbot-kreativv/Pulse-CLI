@@ -25,22 +25,24 @@
     <link rel="stylesheet" href="/css/arch/switcher.css?v=20261118_arch_v1">
     <link rel="stylesheet" href="/css/styles.css?v=20261120_ui_v1">
     <!-- FIOS Arch Layout (aktif hanya dengan ?layout=arch) -->
-    <link rel="stylesheet" href="/css/arch/tokens.css?v=20261120_ui_v1">
+    <link rel="stylesheet" href="/css/arch/tokens.css?v=20261122c">
     <link rel="stylesheet" href="/css/arch/shell.css?v=20261120_ui_v2">
     <link rel="stylesheet" href="/css/arch/panels.css?v=20261118_arch_v1">
-    <link rel="stylesheet" href="/css/arch/watchlist.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/watchlist.css?v=20261123_wlplus_v1">
     <link rel="stylesheet" href="/css/arch/controls.css?v=20261119_kalman_v1">
-    <link rel="stylesheet" href="/css/arch/hud.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/hud.css?v=20261124_hud5s_v2">
     <link rel="stylesheet" href="/css/arch/decision.css?v=20261118_arch_v1">
-    <link rel="stylesheet" href="/css/arch/overlays.css?v=20261120_ui_v2">
+    <link rel="stylesheet" href="/css/arch/overlays.css?v=20261122_swiss_v1">
+    <link rel="stylesheet" href="/css/arch/dock-screener.css?v=20261122b">
     <link rel="stylesheet" href="/css/arch/responsive.css?v=20261118_arch_v1">
     <link rel="stylesheet" href="/css/arch/command-center.css?v=20261119_compact_v3">
     <link rel="stylesheet" href="/css/arch/decision-gate.css?v=20261120_volconf_v1">
-    <link rel="stylesheet" href="/css/arch/verdict-screener.css?v=20261120_verdict_v1">
+    <link rel="stylesheet" href="/css/arch/verdict-screener.css?v=20261124_universe_v1">
     <link rel="stylesheet" href="/css/arch/rail-menu.css?v=20261120_ui_v2">
     <link rel="stylesheet" href="/css/arch/compact-pills.css?v=20261119_flowlevel_v1">
+    <link rel="stylesheet" href="/css/arch/swiss-controls.css?v=20261122c">
     <!-- GB2 command dock: gaya visual terminal ringkas, handler produksi tetap sama -->
-    <link rel="stylesheet" href="/css/arch/command-dock.css?v=20261120_gate_v3">
+    <link rel="stylesheet" href="/css/arch/command-dock.css?v=20261124_gate_v4">
     <link rel="stylesheet" href="/css/arch/command-dock-controls.css?v=20261119_gb2_v2">
     <!-- Registry layout (hanya atribut data-layout — aman di head, tanpa FOUC).
          Shell + adapter + bootstrap dimuat di akhir body karena memindahkan
@@ -207,6 +209,7 @@
                     </div>
                     <div class="price-metrics">
                         <span class="current-price" id="price-display">Rp 0</span>
+                        <span class="price-unit" id="price-unit" hidden>PTS</span>
                         <span class="price-change" id="change-display">0.00%</span>
                     </div>
                 </div>
@@ -238,30 +241,30 @@
                     <div class="chart-controls-row chart-controls-row--indicators">
                     <div class="legend-item" id="ind-ema" onclick="toggleIndicator('ema')" title="EMA 21 &amp; EMA 50">
                         <span class="color-dot" style="background-color: #f0883e"></span>
-                        <span>EMA 21/50</span>
+                        <span>EMA/50</span>
                     </div>
                     <div class="legend-item" id="ind-bb1" onclick="toggleIndicator('bb1')" title="Bollinger Bands (20, 0.7)">
                         <span class="color-dot" style="background-color: rgba(255, 255, 255, 0.55)"></span>
-                        <span>BB (20,0.7)</span>
+                        <span>BB (20, 0.7)</span>
                     </div>
                     <div class="legend-item" id="ind-bb2" onclick="toggleIndicator('bb2')" title="Bollinger Bands (20, 2.0)">
                         <span class="color-dot" style="background-color: #fbbf24"></span>
-                        <span>BB (20,2.0)</span>
+                        <span>BB (20, 2)</span>
                     </div>
                     <div class="legend-item" id="ind-rsi" onclick="toggleIndicator('rsi')" title="RSI (14) Sub-chart (20-50-80)">
                         <span class="color-dot" style="background-color: #f97316"></span>
                         <span>RSI (14)</span>
                     </div>
                     <div class="legend-item" id="ind-obv" onclick="toggleIndicator('obv')" title="On-Balance Volume (Tier-A): proxy alur dana saat data broker EOD absen">
-                        <span class="color-dot" style="background-color: #38bdf8"></span>
+                        <span class="color-dot" style="background-color: var(--ind-obv, #F472B6)"></span>
                         <span>OBV</span>
                     </div>
-                    <div class="legend-item" id="ind-kalman" onclick="toggleIndicator('kalman')" title="Garis Kalman (fair value zero-lag): posisi harga terhadap ekuilibrium di chart">
+                    <div class="legend-item" id="ind-kalman" onclick="toggleIndicator('kalman')" title="Kalman fair-value / Flow: garis ekuilibrium zero-lag">
                         <span class="color-dot" style="background-color: var(--ind-kalman, #8B5CF6)"></span>
-                        <span>Kalman</span>
+                        <span>Flow</span>
                     </div>
                     <div class="legend-item" id="ind-vpd" onclick="toggleIndicator('vpd')" title="Volume-Price Divergence (VPD): konflik tren harga vs volume (pivot-based)">
-                        <span class="color-dot" style="background-color: #22d3ee"></span>
+                        <span class="color-dot" style="background-color: var(--ind-vpd, #2DD4BF)"></span>
                         <span>VPD</span>
                     </div>
                     </div>
@@ -314,7 +317,7 @@
                     <div class="m3-metric-list">
                         <div class="m3-metric-item">
                             <div class="m3-metric-labels">
-                                <span class="m3-metric-name">Dow Momentum</span>
+                                <span class="m3-metric-name">Verdict Confidence</span>
                                 <span class="m3-metric-val" id="bar-dow-val">--</span>
                             </div>
                             <div class="m3-progress-track">
@@ -718,6 +721,7 @@
                             <select id="screener-universe-select" class="screener-universe-dropdown" onchange="changeScreenerUniverse(this.value)" title="Pilih Universe Screener">
                                 <option value="confluence">👑 Triple Confluence (Whale + Scalper + Trend)</option>
                                 <option value="watchlist">⭐ Watchlist Utama</option>
+                                <option value="liquid">💠 LQ45 / Liquid Universe (Diperluas)</option>
                                 <option value="whale">🐋 Whale Detector (Institusi Global)</option>
                                 <option value="pullback">🎯 Pullback Sehat (Priority Notch)</option>
                                 <option value="open_low">🚀 Open = Low (Scalper 2-4%)</option>
@@ -766,8 +770,8 @@
                         <div class="bot-title">
                             <span class="pulse-indicator"></span>
                             <span>AI ANALYST TERMINAL</span>
-                            <span class="dock-session" id="dock-session-label">SESSION: IHSG · 1D</span>
                         </div>
+                        <span class="dock-session" id="dock-session-label" title="Sesi aktif">SESSION: IHSG · 1D</span>
                         <button class="btn btn-sm dock-clear" onclick="clearBotChat()" title="Kosongkan percakapan">[ CLEAR ]</button>
                     </div>
                     <div class="bot-messages" id="bot-messages">
@@ -1173,13 +1177,13 @@
     <!-- Pulse Modular Frontend & Global Orchestrator -->
     <script src="/js/theme.js?v=20261116_funnel_v2"></script>
     <script src="/js/commands.js?v=20261116_funnel_v2"></script>
-    <script src="/js/chart.js?v=20261120_ui_v1"></script>
+    <script src="/js/chart.js?v=20261123_swiss_scale_v1"></script>
     <script src="/js/broker.js?v=20261116_funnel_v2"></script>
-    <script src="/js/screener.js?v=20261120_volconf_v2"></script>
+    <script src="/js/screener.js?v=20261124_scalper1day_v1"></script>
     <script src="/js/settings.js?v=20261120_sumopod_timeout_v1"></script>
-    <script src="/js/terminal.js?v=20261116_funnel_v2"></script>
-    <script src="/js/orchestrator.js?v=20261120_volconf_v1"></script>
-    <script src="/js/plan-overlay.js?v=20261120_ui_v1"></script>
+    <script src="/js/terminal.js?v=20261124_gate_v1"></script>
+    <script src="/js/orchestrator.js?v=20261124_gate_v1"></script>
+    <script src="/js/plan-overlay.js?v=20261124_hud5s_v2"></script>
     <script src="/js/chart-markers.js?v=20261118_ha_dual_v1"></script>
     <script src="/js/chart-mode.js?v=20261118_ha_dual_v1"></script>
     <!-- FIOS Arch Layout — modul panel (hanya aktif di layout arch) -->
@@ -1191,8 +1195,8 @@
     <script src="/js/arch/hud.js?v=20261118_arch_v1"></script>
     <script src="/js/arch/telemetry.js?v=20261119_kalman_v1"></script>
     <script src="/js/arch/decision.js?v=20261120_volconf_v1"></script>
-    <script src="/js/arch/verdict-screener.js?v=20261120_verdict_v2"></script>
-    <script src="/js/arch/watchlist.js?v=20261118_arch_v1"></script>
+    <script src="/js/arch/verdict-screener.js?v=20261124_universe_v1"></script>
+    <script src="/js/arch/watchlist.js?v=20261123_wlplus_v1"></script>
     <script src="/js/arch/multitf.js?v=20261119_kalman_v3"></script>
     <script src="/js/arch/palette.js?v=20261118_arch_v1"></script>
     <script src="/js/arch/hotkeys.js?v=20261120_ui_v2"></script>

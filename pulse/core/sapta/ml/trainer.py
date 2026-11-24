@@ -111,8 +111,9 @@ class SaptaTrainer:
             return None
 
         # Split data
+        # C7 (audit 2026-11): time-series TIDAK boleh di-shuffle acak.
         X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=test_size, random_state=42, stratify=y
+            X, y, test_size=test_size, random_state=42, stratify=y, shuffle=False
         )
 
         log.info(f"Training on {len(X_train)} samples, testing on {len(X_test)}")

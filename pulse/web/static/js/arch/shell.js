@@ -74,8 +74,15 @@
             '</aside>' +
             '<main class="arch-main">' +
             '<section class="arch-view is-active" id="arch-view-terminal">' +
+            '<div class="arch-header-row">' +
             '<div class="arch-asset" id="arch-asset"></div>' +
-            '<div class="arch-display" id="arch-display"></div>' +
+            '<div class="arch-display" id="arch-display">' +
+            '<div class="arch-quick-toggles">' +
+            '<button type="button" class="arch-quick-toggle is-on" id="arch-vol-toggle" aria-pressed="true">VOL <strong>ON</strong></button>' +
+            '<button type="button" class="arch-quick-toggle is-on" id="arch-grid-toggle" aria-pressed="true">GRID</button>' +
+            '</div>' +
+            '</div>' +
+            '</div>' +
             '<div class="arch-ind" id="arch-ind"></div>' +
             '<div class="arch-hud" id="arch-hud">' +
             '<div class="arch-hud-vals" id="arch-hud-vals"></div>' +

@@ -7,7 +7,7 @@ tanpa mengubah UI produksi di `pulse/web/static/index.html`.
 ## Cara membuka
 
 ```
-http://localhost:8318/designs/design1/index.html?ticker=IHSG&period=3mo
+http://localhost:8402/designs/design1/index.html?ticker=IHSG&period=3mo
 ```
 
 Folder ini berada **di dalam** `pulse/web/static/`, sehingga otomatis tersaji

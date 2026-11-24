@@ -4,7 +4,7 @@
 # -----------------------------------------------------------------------------
 # Menyalakan KEDUA komponen yang diperlukan:
 #   1. CLIProxyAPI (backend AI) di port 8317
-#   2. Server web Pulse/FIOS di port 8318
+#   2. Server web Pulse/FIOS di port 8402
 #
 # Kenapa satu skrip? Proxy AI dulu dijalankan terpisah/manual. Jika lupa
 # dinyalakan, semua perintah AI akan menggantung tanpa pesan error. Skrip ini
@@ -16,11 +16,21 @@
 # =============================================================================
 set -u
 
+# Headroom FD untuk server web (launchd memberi soft limit 256).
+_current_fd_limit="$(ulimit -n 2>/dev/null || echo 0)"
+case "$_current_fd_limit" in
+    ''|*[!0-9]*) _current_fd_limit=0 ;;
+esac
+if [ "$_current_fd_limit" -lt 4096 ]; then
+    ulimit -n 4096 2>/dev/null || true
+fi
+unset _current_fd_limit
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
 PROXY_PORT="${CLIPROXY_PORT:-8317}"
-WEB_PORT="${FIOS_PORT:-8318}"
+WEB_PORT="${FIOS_PORT:-8402}"
 PROXY_BIN="$DIR/cliproxyapi"
 PROXY_CFG="$DIR/config/cliproxy.yaml"
 PY="$DIR/.venv/bin/python"

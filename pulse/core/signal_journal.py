@@ -89,6 +89,16 @@ class SignalJournal:
                     "grade": c.get("grade"),
                     "votes": c.get("votes", []),
                     "data_verified": c.get("data_verified"),
+                    "expected_net": c.get("expected_net"),
+                    "p_hit": c.get("p_hit"),
+                    "regime_label": c.get("regime_label"),
+                    "setup_id": c.get("setup_id"),
+                    "flow_score": c.get("flow_score"),
+                    "vpd_state": c.get("vpd_state"),
+                    "rs_z": c.get("rs_z"),
+                    "below_kalman": c.get("below_kalman"),
+                    "ihsg_change_pct": c.get("ihsg_change_pct"),
+                    "engine_version": c.get("engine_version", "v2"),
                     "summary": summary,
                     "status": "open",
                     "result": None,
@@ -216,7 +226,14 @@ class SignalJournal:
                 try:
                     entry_dt = pd.Timestamp(str(r.get("date")))
                     gaya = r.get("gaya", "intraday")
-                    day_offsets = [0] if gaya != "btst" else [0, 1]
+                    # P0.7: HARI BURSA, bukan hari kalender. Swing kini benar-
+                    # benar dinilai sampai H+10 (dulu hanya H+0 ⇒ 0 settle).
+                    if gaya == "btst":
+                        day_offsets = [0, 1]
+                    elif gaya == "swing":
+                        day_offsets = list(range(0, 11))
+                    else:
+                        day_offsets = [0]
                     entry = float(r.get("entry") or 0)
                     tp = float(r.get("target") or 0)
                     sl = float(r.get("cut_loss") or 0)
@@ -244,7 +261,13 @@ class SignalJournal:
                         continue
                     r["status"] = "settled"
                     r["result"] = outcome
-                    r["R"] = round(rr if outcome == "win" else -1.0, 2)
+                    # P0.7: fee roundtrip 0,4% ikut dihitung, otherwise R
+                    # selalu tampak lebih bagus dari kenyataan (24 loss / 0 win).
+                    risk_pct = ((entry - sl) / entry * 100.0) if entry > sl > 0 else 1.0
+                    fee_in_r = 0.4 / max(0.1, risk_pct)
+                    r["R"] = round(
+                        (rr - fee_in_r) if outcome == "win" else (-1.0 - fee_in_r), 2
+                    )
                     r["settled_at"] = datetime.now(WIB).isoformat()
                     settled += 1
                 except Exception as e:
@@ -268,7 +291,11 @@ class SignalJournal:
         """
         import pandas as pd
 
-        target_dates = {(entry_dt + pd.Timedelta(days=o)).normalize() for o in day_offsets}
+        # P0.7: offset dalam HARI BURSA. Jumat + 1 BDay = Senin, bukan Sabtu.
+        target_dates = {
+            (entry_dt + pd.tseries.offsets.BDay(o)).normalize() if o else entry_dt.normalize()
+            for o in day_offsets
+        }
 
         # Prioritas 1: intraday 15m (urutan waktu akurat).
         if intra is not None and not intra.empty:
@@ -326,7 +353,12 @@ class SignalJournal:
     def stats(self) -> Dict[str, Any]:
         """Agregasi hit-rate & rata-rata R: total, per gaya, per preset, per jam."""
         all_rows = self._load()
-        rows = [r for r in all_rows if r.get("status") == "settled"]
+        # P0.7: ambiguous & no_trade TIDAK dibuang dari statistik — keduanya
+        # adalah hasil nyata dan sebelumnya bias hit-rate ke atas.
+        rows = [
+            r for r in all_rows
+            if r.get("status") in ("settled", "ambiguous", "no_trade")
+        ]
         open_n = sum(1 for r in all_rows if r.get("status") == "open")
         ambiguous_n = sum(1 for r in all_rows if r.get("status") == "ambiguous")
         no_trade_n = sum(1 for r in all_rows if r.get("status") == "no_trade")
@@ -334,7 +366,7 @@ class SignalJournal:
         def agg(items: List[Dict[str, Any]]) -> Dict[str, Any]:
             wins = sum(1 for r in items if r.get("result") == "win")
             losses = sum(1 for r in items if r.get("result") == "loss")
-            total = wins + losses
+            total = len(items)  # ambiguous/no_trade ikut sebagai non-win
             rs = [float(r.get("R") or 0.0) for r in items]
             expectancy = round(sum(rs) / len(rs), 2) if rs else None
             return {
@@ -349,11 +381,15 @@ class SignalJournal:
         by_gaya: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         by_preset: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         by_hour: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        by_regime: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        by_setup: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for r in rows:
             by_gaya[str(r.get("gaya", "?"))].append(r)
             for p in (r.get("votes") or ["-"]):
                 by_preset[str(p)].append(r)
             by_hour[str(r.get("hour", "?"))].append(r)
+            by_regime[str(r.get("regime_label") or "UNKNOWN")].append(r)
+            by_setup[str(r.get("setup_id") or "UNKNOWN")].append(r)
 
         return {
             "total_signals": len(all_rows),
@@ -364,6 +400,8 @@ class SignalJournal:
             "by_gaya": {k: agg(v) for k, v in sorted(by_gaya.items())},
             "by_preset": {k: agg(v) for k, v in sorted(by_preset.items())},
             "by_hour": {k: agg(v) for k, v in sorted(by_hour.items())},
+            "by_regime": {k: agg(v) for k, v in sorted(by_regime.items())},
+            "by_setup": {k: agg(v) for k, v in sorted(by_setup.items())},
         }
 
     def recent(self, limit: int = 20) -> List[Dict[str, Any]]:

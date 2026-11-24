@@ -33,6 +33,24 @@
         function clearHud() {
             const hud = document.getElementById('chart-trade-hud');
             if (hud) hud.remove();
+            const metrics = document.getElementById('arch-plan-metrics');
+            if (metrics) metrics.innerHTML = '';
+        }
+
+        // Host metrik ringkas di strip HUD arsitektural (di luar chart).
+        // Ditempel di #arch-hud, bukan #arch-hud-vals, karena hud.js menimpa
+        // innerHTML valuasi OHLCV setiap refresh. Tanpa fetch/indikator baru.
+        function ensureArchMetrics() {
+            const strip = document.getElementById('arch-hud');
+            if (!strip) return null;
+            let el = document.getElementById('arch-plan-metrics');
+            if (!el) {
+                el = document.createElement('span');
+                el.id = 'arch-plan-metrics';
+                el.className = 'arch-plan-metrics';
+                strip.appendChild(el);
+            }
+            return el;
         }
 
         // Buat / ambil kontainer HUD yang menempel di dalam area chart
@@ -53,9 +71,9 @@
                         </div>
                         <div class="hud-conf-bar"><i id="chart-hud-conf-fill"></i></div>
                     </div>
-                    <div class="hud-zone hud-zone-levels">
-                        <div class="hud-rows" id="chart-hud-rows"></div>
-                        <div class="hud-foot" id="chart-hud-risk"></div>
+                    <div class="hud-zone hud-zone-signal">
+                        <div class="hud-position" id="chart-hud-position">—</div>
+                        <div class="hud-next" id="chart-hud-next"></div>
                     </div>`;
                 wrapper.appendChild(hud);
             }
@@ -66,6 +84,31 @@
             if (v === null || v === undefined || !base) return '';
             const p = ((v - base) / base) * 100;
             return (p >= 0 ? '+' : '') + p.toFixed(2) + '%';
+        }
+
+        // Ringkasan 5 detik: status posisi dalam istilah Inggris yang umum.
+        // Status harus selaras dengan verdict — jangan bilang "trend jalan" saat
+        // keputusan sistem adalah AVOID / CASH.
+        function resolvePosition(price, entry, sl, tp1, tp2, tone) {
+            if (!price || !entry) return { label: 'NO PLAN DATA', detail: 'Waiting for orchestrator' };
+            if (sl && price <= sl) return { label: 'STOP HIT', detail: 'Exit / no new entry' };
+            if (tone === 'danger') {
+                return {
+                    label: 'WAIT / STAY OUT',
+                    detail: `SL ${fmtIDR(sl || entry)} · TP1 ${fmtIDR(tp1 || entry)}`
+                };
+            }
+            if (price <= entry * 1.01) return { label: 'IN ENTRY ZONE', detail: 'Scale in around entry' };
+            if (tp1 && price >= tp1) {
+                if (tp2 && price >= tp2) return { label: 'TP2 HIT', detail: 'Book profit / trail stop' };
+                return { label: 'TP1 HIT', detail: 'Partial exit · trail to TP2' };
+            }
+            const toTp1 = tp1 ? ((tp1 - price) / price) * 100 : null;
+            const fromEntry = ((price - entry) / entry) * 100;
+            const detail = tp1
+                ? `TP1 ${fmtIDR(tp1)} (+${toTp1.toFixed(1)}%) · SL ${fmtIDR(sl || entry)}`
+                : `+${fromEntry.toFixed(1)}% from entry`;
+            return { label: 'ABOVE ENTRY', detail };
         }
 
         // Terjemahkan verdict -> tone visual (buy / wait / danger)
@@ -130,6 +173,18 @@
             const styleSolid = (typeof LightweightCharts !== 'undefined' && LightweightCharts.LineStyle)
                 ? LightweightCharts.LineStyle.Solid : 0;
 
+            // Label kanan dipakai eksklusif untuk level rencana. Series indikator
+            // tidak boleh menyisipkan label E21/E50/KLM yang menyesatkan.
+            const indicatorSeries = [];
+            if (typeof ema21Series !== 'undefined') indicatorSeries.push(ema21Series);
+            if (typeof ema50Series !== 'undefined') indicatorSeries.push(ema50Series);
+            if (typeof kalmanSeries !== 'undefined') indicatorSeries.push(kalmanSeries);
+            indicatorSeries.forEach((series) => {
+                if (series && typeof series.applyOptions === 'function') {
+                    series.applyOptions({ lastValueVisible: false, priceLineVisible: false });
+                }
+            });
+
             function addLine(priceVal, color, title, dashed, showAxisLabel) {
                 if (priceVal === null || priceVal === undefined || !isFinite(priceVal)) return;
                 try {
@@ -145,12 +200,11 @@
                 } catch (e) { console.warn('plan overlay line warning:', e); }
             }
 
-            // Garis plan — hanya digambar bila datanya valid dan toggle AKTIF.
-            // Declutter: hanya ENTRY & SL yang tampil label kanan; TP1/TP2 tanpa
-            // label agar poros harga kanan tidak bertumpuk (info TP ada di HUD).
+            // Garis plan & label price-axis dipasangkan satu-satu: judul, warna,
+            // dan harga berasal dari objek yang sama agar tidak tertukar.
             if (levelsOn) {
-                addLine(tp2, 'rgba(63, 185, 80, 0.55)', 'TP2', true, false);
-                addLine(tp1, 'rgba(63, 185, 80, 0.75)', 'TP1', true, false);
+                addLine(tp2, '#2ea043', 'TP2', true, true);
+                addLine(tp1, '#3fb950', 'TP1', true, true);
                 addLine(entry, '#e3b341', 'ENTRY', false, true);
                 addLine(sl, '#f85149', 'SL', true, true);
                 // Zona entry konfluensi MTF (bila tersedia) — dua batas tanpa label
@@ -176,8 +230,9 @@
             const actionEl = document.getElementById('chart-hud-action');
             const confEl = document.getElementById('chart-hud-conf');
             const confFillEl = document.getElementById('chart-hud-conf-fill');
-            const rowsEl = document.getElementById('chart-hud-rows');
-            const riskEl = document.getElementById('chart-hud-risk');
+            const positionEl = document.getElementById('chart-hud-position');
+            const nextEl = document.getElementById('chart-hud-next');
+            const archMetricsEl = ensureArchMetrics();
 
             hud.classList.remove('tone-buy', 'tone-wait', 'tone-danger');
             hud.classList.add('tone-' + toneInfo.tone);
@@ -192,45 +247,33 @@
                 confFillEl.style.width = w + '%';
             }
 
-            // --- Zona kanan: ledger level (baris, hanya persen yang berwarna) ---
-            if (rowsEl) {
-                const base = entry || price;
-                const rows = [];
-
-                function row(label, value, pct, cls) {
-                    if (value === null || value === undefined) return;
-                    rows.push(
-                        `<div class="hud-row ${cls || ''}">` +
-                        `<span class="hud-row-k">${label}</span>` +
-                        `<span class="hud-row-v">${fmtIDR(value)}</span>` +
-                        `<span class="hud-row-p">${pct || ''}</span>` +
-                        `</div>`
-                    );
+            // LEVELS OFF: metrik teknis tetap tampil di strip HUD arsitektural,
+            // tetapi tidak mengganggu visual overlay di chart.
+            if (archMetricsEl) {
+                if (levelsOn) {
+                    archMetricsEl.innerHTML = '';
+                } else {
+                    const parts = ['<em>LEVELS</em> OFF'];
+                    if (rr) parts.push(`<em>R:R</em> 1:${Number(rr).toFixed(1)}${plan.net_rr ? ' net' : ''}`);
+                    if (smc) parts.push(`<em>SMC</em> ${smc.retesting ? 'retest' : 'limit'}`);
+                    if (mtf.decision && mtf.decision.tf_operational) {
+                        parts.push(`<em>MTF</em> ${mtf.decision.tf_operational} ${mtf.decision.trend || ''}`.trim());
+                    }
+                    if (stretch !== null) parts.push(`<em>Kal</em> ${stretch >= 0 ? '+' : ''}${stretch.toFixed(1)}%`);
+                    archMetricsEl.innerHTML = parts.join('<span class="hud-sep">·</span>');
                 }
-
-                row('ENTRY', entry, '', 'entry');
-                row('SL', sl, pctText(sl, base), 'sl');
-                row('TP1', tp1, pctText(tp1, base), 'tp');
-                row('TP2', tp2, pctText(tp2, base), 'tp');
-
-                rowsEl.innerHTML = !levelsOn
-                    ? '<span class="hud-empty">Level disembunyikan (toggle LEVELS)</span>'
-                    : (rows.length
-                        ? rows.join('')
-                        : '<span class="hud-empty">Plan teknikal belum tersedia untuk emiten ini</span>');
             }
 
-            // --- Footer: metrik risiko ---
-            if (riskEl) {
-                const parts = [];
-                if (!levelsOn) parts.push('<em>LEVELS</em> OFF');
-                if (rr) parts.push(`<em>R:R</em> 1:${Number(rr).toFixed(1)}${plan.net_rr ? ' net' : ''}`);
-                if (smc) parts.push(`<em>SMC</em> ${smc.retesting ? 'retest' : 'limit'}`);
-                if (mtf.decision && mtf.decision.tf_operational) {
-                    parts.push(`<em>MTF</em> ${mtf.decision.tf_operational} ${mtf.decision.trend || ''}`.trim());
+            // Ringkasan 5 detik: di mana harga berada + level berikutnya.
+            if (positionEl && nextEl) {
+                if (!levelsOn) {
+                    positionEl.textContent = '';
+                    nextEl.textContent = '';
+                } else {
+                    const pos = resolvePosition(price, entry, sl, tp1, tp2, toneInfo.tone);
+                    positionEl.textContent = pos.label;
+                    nextEl.textContent = pos.detail;
                 }
-                if (stretch !== null) parts.push(`<em>Kal</em> ${stretch >= 0 ? '+' : ''}${stretch.toFixed(1)}%`);
-                riskEl.innerHTML = parts.join('<span class="hud-sep">·</span>');
             }
         }
 

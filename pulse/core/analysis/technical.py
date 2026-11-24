@@ -1,6 +1,7 @@
 """Technical analysis engine."""
 
 from datetime import datetime
+from typing import Any
 
 import pandas as pd
 
@@ -8,13 +9,14 @@ try:
     from ta.momentum import RSIIndicator, StochasticOscillator
     from ta.trend import MACD, EMAIndicator, SMAIndicator
     from ta.volatility import AverageTrueRange, BollingerBands
-    from ta.volume import MFIIndicator, OnBalanceVolumeIndicator
+    from ta.volume import MFIIndicator
 
     HAS_TA = True
 except ImportError:
     HAS_TA = False
 
 from pulse.core.analysis.kalman import calculate_kalman_corridor, evaluate_kalman_structure
+from pulse.core.analysis.volume_flow import analyze_volume_flow
 from pulse.core.config import settings
 from pulse.core.data.yfinance import YFinanceFetcher
 from pulse.core.models import SignalType, TechnicalIndicators, TrendType
@@ -30,6 +32,9 @@ class TechnicalAnalyzer:
         """Initialize technical analyzer."""
         self.fetcher = YFinanceFetcher()
         self.settings = settings.analysis
+        # E9: memo per analyzer — technical dipanggil ulang oleh bandarmology,
+        # scalper radar, dan orchestrator. Satu instance ⇒ satu hitung per df.
+        self._analyze_memo: dict[tuple, Any] = {}
 
     async def analyze(
         self,
@@ -52,19 +57,29 @@ class TechnicalAnalyzer:
             log.error("ta library not installed. Run: pip install ta")
             return None
 
+        # E9: memo kunci identitas df (atau period bila fetch sendiri).
+        memo_key = (ticker, period, id(df) if df is not None else None)
+        if memo_key in self._analyze_memo:
+            return self._analyze_memo[memo_key]
+
         # Get historical data only if not provided
         if df is None:
             df = self.fetcher.get_history_df(ticker, period)
 
         if df is None or df.empty or len(df) < 14:
             log.warning(f"Insufficient data available for {ticker} (minimum 14 bars required)")
+            self._analyze_memo[memo_key] = None
             return None
 
         try:
-            return self._calculate_indicators(ticker, df)
+            result = self._calculate_indicators(ticker, df)
         except Exception as e:
             log.error(f"Error calculating indicators for {ticker}: {e}")
-            return None
+            result = None
+        if len(self._analyze_memo) > 200:
+            self._analyze_memo.clear()
+        self._analyze_memo[memo_key] = result
+        return result
 
     def _calculate_indicators(
         self,
@@ -129,24 +144,14 @@ class TechnicalAnalyzer:
 
         # === Volume Indicators ===
 
-        # OBV (On-Balance Volume) & Trend Divergence
-        obv = OnBalanceVolumeIndicator(close, volume)
-        obv_series = obv.on_balance_volume()
-        obv_val = float(obv_series.iloc[-1])
+        # Run 3: OBV/VPD bersumber dari modul kanonik volume_flow.
+        # Label obv_trend dipertahankan agar kontrak verdict lama tetap hijau.
+        vf = analyze_volume_flow(df)
+        obv_val = float(vf["obv"])
+        obv_trend = str(vf["obv_trend"])
 
-        obv_5d = float(obv_series.iloc[-6]) if len(obv_series) >= 6 else float(obv_series.iloc[0])
         price_5d = float(close.iloc[-6]) if len(close) >= 6 else float(close.iloc[0])
         price_up_5d = latest_close > price_5d
-        obv_up_5d = obv_val > obv_5d
-
-        if price_up_5d and not obv_up_5d:
-            obv_trend = "Bearish Divergence (Volume Drop 🔴)"
-        elif not price_up_5d and obv_up_5d:
-            obv_trend = "Bullish Divergence (Hidden Acc 🟢)"
-        elif obv_up_5d:
-            obv_trend = "Confirmation Inflow (Volume Naik 🟢)"
-        else:
-            obv_trend = "Outflow / Volume Melemah 🔴"
 
         # MFI
         mfi = MFIIndicator(high, low, close, volume, window=14)

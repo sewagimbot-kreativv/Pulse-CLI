@@ -20,11 +20,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-# Fee round-trip IDX (beli ~0.15% + jual ~0.25%). Sumber tunggal anti-receh.
-IDX_ROUNDTRIP_FEE = 0.004
+from pulse.core.price_math import IDX_ROUNDTRIP_FEE, MIN_SL_TICKS
 
-# Ambang minimal jarak SL (3 tick BEI) dan R:R bersih minimum.
-MIN_SL_TICKS = 3
+# Fee round-trip IDX dan ambang SL: sumber tunggal di price_math (Decimal).
+# IDX_ROUNDTRIP_FEE dan MIN_SL_TICKS di-import di atas.
 MIN_NET_RR = 1.5
 
 

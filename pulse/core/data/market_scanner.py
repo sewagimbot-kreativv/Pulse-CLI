@@ -5,6 +5,7 @@ Market Scanner module for live IDX universe discovery:
 3. Anomaly Frequency / Volume vs 20-day average (> 1.5x - 3.0x volume/frequency spike)
 """
 
+import asyncio
 import httpx
 from typing import List, Optional, Set, Tuple
 from pulse.utils.logger import get_logger
@@ -268,6 +269,112 @@ class MarketUniverseScanner:
         return [{"code": t, "close": 0.0, "change_pct": 0.0, "high": None, "prev_high": None,
                  "prev_close": None, "open": None, "sma50": None, "sma200": None, "ema20": None,
                  "rel_vol": 1.0, "value_traded": 0.0, "description": t} for t in fallback_tickers[:limit]]
+
+    @staticmethod
+    async def fetch_volume_surge_20d(
+        limit: int = 40,
+        min_ratio: float = 2.0,
+        min_value: float = 1_000_000_000.0,
+        min_price: float = 55.0,
+    ) -> List[dict]:
+        """Saham dengan Volume hari ini > ``min_ratio`` x Volume MA20.
+
+        TradingView dipakai sebagai prefilter cepat (relative volume 10D),
+        lalu rasio 20D dikonfirmasi dari OHLCV harian memakai
+        ``YFinanceFetcher`` yang sudah di-memoize. Hasil memakai field yang
+        sama dengan ``fetch_top_active_liquid_universe`` agar bisa langsung
+        dikonsumsi screener matrix.
+        """
+        try:
+            from pulse.core.data.yfinance import YFinanceFetcher
+
+            columns = [
+                "name", "close", "change", "high", "high[1]", "close[1]",
+                "open", "SMA50", "SMA200", "EMA21", "relative_volume_10d_calc",
+                "Value.Traded", "description", "low", "low[1]", "time",
+            ]
+            payload = {
+                "filter": [
+                    {"left": "Value.Traded", "operation": "greater", "right": min_value},
+                    {"left": "close", "operation": "egreater", "right": min_price},
+                    {
+                        "left": "relative_volume_10d_calc",
+                        "operation": "greater",
+                        "right": max(1.2, min_ratio * 0.6),
+                    },
+                ],
+                "symbols": {"query": {"types": []}, "tickers": []},
+                "columns": columns,
+                "sort": {"sortBy": "relative_volume_10d_calc", "sortOrder": "desc"},
+                "range": [0, max(limit * 2, limit)],
+            }
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.post(TV_SCANNER_URL, json=payload)
+                if res.status_code != 200:
+                    return []
+                raw = res.json().get("data", [])
+
+            suspended = await MarketUniverseScanner.get_idx_suspended_tickers()
+            candidates = []
+            for item in raw:
+                d = item.get("d", [])
+                if len(d) < 13:
+                    continue
+                code = str(d[0]).strip().upper()
+                if not code or code in suspended:
+                    continue
+                candidates.append({
+                    "code": code,
+                    "close": float(d[1]) if d[1] is not None else 0.0,
+                    "change_pct": float(d[2]) if d[2] is not None else 0.0,
+                    "high": float(d[3]) if d[3] is not None else None,
+                    "prev_high": float(d[4]) if d[4] is not None else None,
+                    "prev_close": float(d[5]) if d[5] is not None else None,
+                    "open": float(d[6]) if d[6] is not None else None,
+                    "sma50": float(d[7]) if d[7] is not None else None,
+                    "sma200": float(d[8]) if d[8] is not None else None,
+                    "ema21": float(d[9]) if d[9] is not None else None,
+                    "ema20": float(d[9]) if d[9] is not None else None,
+                    "rel_vol": float(d[10]) if d[10] is not None else 1.0,
+                    "value_traded": float(d[11]) if d[11] is not None else 0.0,
+                    "description": d[12] or code,
+                    "low": float(d[13]) if len(d) > 13 and d[13] is not None else None,
+                    "prev_low": float(d[14]) if len(d) > 14 and d[14] is not None else None,
+                    "trade_time": d[15] if len(d) > 15 else None,
+                    "source": "VOLUME_SURGE_20D",
+                })
+
+            fetcher = YFinanceFetcher()
+            sem = asyncio.Semaphore(5)
+
+            async def _confirm(item):
+                async with sem:
+                    df = await asyncio.to_thread(fetcher.get_history_df, item["code"], "3mo")
+                if df is None or getattr(df, "empty", True) or "volume" not in df.columns:
+                    return None
+                vol = df["volume"].astype(float).dropna()
+                if len(vol) < 21:
+                    return None
+                avg20 = float(vol.rolling(20).mean().iloc[-1])
+                latest = float(vol.iloc[-1])
+                ratio = latest / avg20 if avg20 > 0 else 1.0
+                if ratio < min_ratio:
+                    return None
+                return {
+                    **item,
+                    "rel_vol": round(ratio, 2),
+                    "volume_ratio_20d": round(ratio, 2),
+                }
+
+            confirmed = await asyncio.gather(*[_confirm(i) for i in candidates[: max(limit * 2, limit)]])
+            out = [x for x in confirmed if x]
+            out.sort(key=lambda x: x["volume_ratio_20d"], reverse=True)
+            if out:
+                log.info(f"Fetched {len(out[:limit])} volume-surge 20D stocks from TradingView + yfinance")
+            return out[:limit]
+        except Exception as e:
+            log.error(f"Error fetching volume-surge 20D stocks: {e}")
+            return []
 
     @staticmethod
     async def fetch_stocks_by_codes(ticker_codes: List[str]) -> List[dict]:

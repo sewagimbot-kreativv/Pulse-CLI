@@ -263,6 +263,13 @@ class SaptaEngine:
         for name, score in module_scores.items():
             weight = self.weights.get(name, 1.0)
             total_score += score.score * weight
+            # Modul broker flow yang TIDAK tersedia (token Stockbit kosong) tidak
+            # boleh menyumbang penyebut. Tanpa ini skor maksimum hanya 86,96 dan
+            # status PRE-MARKUP hampir tak pernah tercapai (C1, audit 2026-11).
+            if name == "broker_flow" and not score.raw_features.get(
+                "broker_flow_available", False
+            ):
+                continue
             total_weight += score.max_score * weight
 
         # Normalize to 0-100 scale
@@ -312,6 +319,15 @@ class SaptaEngine:
                 and nearest_fib > days_since_low
             ):
                 days_to_window = int(nearest_fib) - int(days_since_low)
+
+        # Kontrak projected_dates (C1): turunkan pasangan tanggal dari
+        # string jendela yang dihasilkan modul time_projection.
+        if projected_window:
+            _parts = str(projected_window).split(" - ", 1)
+            projected_dates = (
+                _parts[0].strip(),
+                _parts[1].strip() if len(_parts) > 1 else _parts[0].strip(),
+            )
 
         # Check for false breakout penalty
         penalties = []
@@ -364,6 +380,7 @@ class SaptaEngine:
             elliott=self._score_to_dict(module_scores.get("elliott")),
             time_projection=self._score_to_dict(module_scores.get("time_projection")),
             anti_distribution=self._score_to_dict(module_scores.get("anti_distribution")),
+            broker_flow=self._score_to_dict(module_scores.get("broker_flow")),
             status=SaptaStatus.ABAIKAN,  # Will be set in _determine_status
             confidence=ConfidenceLevel.LOW,
             projected_breakout_window=projected_window,
@@ -437,6 +454,7 @@ class SaptaEngine:
                 result.elliott,
                 result.time_projection,
                 result.anti_distribution,
+                result.broker_flow,
             ]
             if m and m.get("status", False)
         )
@@ -444,9 +462,9 @@ class SaptaEngine:
         if active_modules >= 5:
             if result.confidence == ConfidenceLevel.MEDIUM:
                 result.confidence = ConfidenceLevel.HIGH
-            result.reasons.append(f"{active_modules}/6 modules confirm pattern")
+            result.reasons.append(f"{active_modules}/7 modules confirm pattern")
         elif active_modules >= 4:
-            result.reasons.append(f"{active_modules}/6 modules confirm pattern")
+            result.reasons.append(f"{active_modules}/7 modules confirm pattern")
 
         return result
 
@@ -478,19 +496,40 @@ class SaptaEngine:
         return result
 
     def _extract_feature_vector(self, features: dict[str, float]) -> list[float]:
-        """Extract feature vector in consistent order for ML model."""
-        # Define expected feature order (must match training)
-        feature_names = sorted(features.keys())
-        return [features.get(name, 0.0) for name in feature_names]
+        """Vektor fitur URUTAN TETAP sesuai FEATURE_ORDER saat training.
+
+        C2 (audit 2026-11): `sorted(features.keys())` menghasilkan panjang &
+        urutan yang berubah-ubah (modul gagal → key hilang), dan nilai string/
+        dict/None dilempar ke predict_proba. Semua dinetralisir ke 0.0.
+        """
+        from pulse.core.sapta.ml.features import SaptaFeatureExtractor
+
+        vector: list[float] = []
+        for name in SaptaFeatureExtractor.FEATURE_ORDER:
+            value = features.get(name, 0.0)
+            try:
+                vector.append(float(value))
+            except (TypeError, ValueError):
+                vector.append(0.0)
+        return vector
 
     def _auto_load_model(self) -> None:
-        """Auto-load trained model and thresholds if available."""
-        import json
+        """Auto-load model bila kompatibel. Threshold TIDAK lagi dimuat.
+
+        C2 (audit 2026-11): `thresholds.json` berisi persentil probabilitas×100
+        yang dibandingkan terhadap skor 0–100 — salah satuan dan menurunkan
+        PRE-MARKUP dari 80 menjadi 47,29 tanpa model yang hidup. Sampai model
+        baru lolos OOS, pakai threshold default SaptaConfig (80/65/50).
+        """
+        # E12: jangan membuka pickle korup 1 MB tiap proses. Flag eksplisit
+        # sampai model baru dilatih ulang & lolos out-of-sample.
+        if not getattr(self.config, "ml_enabled", False):
+            return
+
         from pathlib import Path
 
         data_dir = Path(__file__).parent / "data"
         model_path = data_dir / "sapta_model.pkl"
-        thresholds_path = data_dir / "thresholds.json"
 
         # Load model (hanya sekali per proses). File korup / versi tidak kompatibel
         # langsung dilewati tanpa memperlambat request berikutnya.
@@ -500,25 +539,8 @@ class SaptaEngine:
                 type(self)._ml_load_disabled = True
                 log.warning(
                     "Model SAPTA dilewati untuk sesi ini (file tidak kompatibel/korup). "
-                    "Skor akan dihitung tanpa ML probability."
+                    "Skor akan dihitung tanpa ML probability dan threshold default."
                 )
-
-        # Load learned thresholds
-        if thresholds_path.exists():
-            try:
-                with open(thresholds_path) as f:
-                    thresholds = json.load(f)
-
-                self.config.threshold_pre_markup = thresholds.get("pre_markup", 80.0)
-                self.config.threshold_siap = thresholds.get("siap", 65.0)
-                self.config.threshold_watchlist = thresholds.get("watchlist", 50.0)
-
-                log.info(
-                    f"Loaded learned thresholds: PRE-MARKUP>={self.config.threshold_pre_markup:.1f}, "
-                    f"SIAP>={self.config.threshold_siap:.1f}, WATCHLIST>={self.config.threshold_watchlist:.1f}"
-                )
-            except Exception as e:
-                log.debug(f"Could not load thresholds: {e}")
 
     def load_ml_model(self, model_path: str) -> bool:
         """Load trained ML model from disk (aman terhadap file korup)."""

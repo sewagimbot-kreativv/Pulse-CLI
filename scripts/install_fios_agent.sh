@@ -2,9 +2,10 @@
 # =============================================================================
 # Pasang / lepas autostart FIOS (LaunchAgent macOS)
 # -----------------------------------------------------------------------------
-# Saat login (termasuk setelah reboot), launchd menjalankan run_fios.command:
-#   - server web dinyalakan (port FIOS_PORT, default 8318)
-#   - browser dibuka ke dashboard
+# Saat login (termasuk setelah reboot), launchd menjalankan scripts/fios_agent_run.sh:
+#   - server web dinyalakan di foreground (port FIOS_PORT, default 8402)
+#   - browser dibuka ke dashboard saat server siap
+# KeepAlive + ThrottleInterval menjamin server dinyalakan ulang bila mati.
 # Saat Mac bangun dari sleep, proses server tetap hidup sehingga dashboard
 # langsung bisa dipakai tanpa start ulang.
 #
@@ -19,7 +20,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 LABEL="com.fios.web"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs/FIOS"
-PORT="${FIOS_PORT:-8318}"
+PORT="${FIOS_PORT:-8402}"
 UID_NUM="$(id -u)"
 DOMAIN="gui/$UID_NUM"
 
@@ -78,7 +79,13 @@ cat > "$PLIST" <<PLISTEOF
     <dict>
         <key>FIOS_PORT</key>
         <string>$PORT</string>
+        <key>FIOS_WATCH</key>
+        <string>1</string>
     </dict>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
 </dict>
 </plist>
 PLISTEOF

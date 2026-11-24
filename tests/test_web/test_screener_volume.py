@@ -8,6 +8,7 @@ import pytest
 
 import pulse.web.server as server
 from pulse.web.server import (
+    _merge_volume_surge,
     _volume_fields_for_row,
     _volume_state_from_ratio,
 )
@@ -43,6 +44,20 @@ def test_fallback_scanner_menghasilkan_label_tanpa_delta(empty_orchestrator_cach
     assert fields["volume_label"] == "Partisipasi Belum Terkonfirmasi (0.79x)"
     # Confidence hanya berasal dari engine orchestrator, bukan scanner.
     assert fields["volume_delta"] == 0
+
+
+def test_merge_volume_surge_menambah_tanpa_duplikat():
+    primary = [{"code": "BBCA"}, {"ticker": "BBRI"}]
+    surge = [
+        {"code": "bbca", "volume_ratio_20d": 2.4, "rel_vol": 3.1},
+        {"code": "SURGE", "volume_ratio_20d": 2.8},
+        {"code": "FAST", "volume_ratio_20d": 3.2},
+    ]
+    merged = _merge_volume_surge(primary, surge)
+    assert [r.get("code") or r.get("ticker") for r in merged] == ["BBCA", "BBRI", "SURGE", "FAST"]
+    assert merged[0]["volume_ratio_20d"] == 2.4
+    assert merged[0]["rel_vol"] == 2.4
+    assert merged[0]["source"] == "VOLUME_SURGE_20D"
 
 
 def test_fallback_data_tidak_ada_tampil_netral(empty_orchestrator_cache):

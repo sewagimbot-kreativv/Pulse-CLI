@@ -15,6 +15,9 @@
 # =============================================================================
 set -eu
 
+# Konteks Dock/Finder/otomasi bisa memberi PATH minimal; pastikan tool inti ketemu.
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:${PATH:-}"
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 APP="$DIR/FIOS.app"
 RES="$APP/Contents/Resources"
@@ -29,7 +32,7 @@ say() { echo "$*"; }
 # 1. Path absolut proyek (agar bundle tetap jalan bila dipindah ke /Applications).
 mkdir -p "$RES"
 printf '%s' "$DIR" > "$RES/project_path"
-FIOS_PORT_VALUE="${FIOS_PORT:-8318}"
+FIOS_PORT_VALUE="${FIOS_PORT:-8402}"
 printf '%s' "$FIOS_PORT_VALUE" > "$RES/port"
 say "1. project_path -> $DIR (port $FIOS_PORT_VALUE)"
 

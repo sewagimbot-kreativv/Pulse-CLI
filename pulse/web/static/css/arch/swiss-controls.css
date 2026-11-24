@@ -1,0 +1,93 @@
+/* ==========================================================================
+   FIOS Arch — SWISS FLAT CONTROLS
+   Bahasa visual tunggal untuk kontrol baris "Tampilan" (VOL/GRID, tipe candle,
+   sumber indikator): sudut 2px, garis 1px, tinggi seragam, mono, chartreuse.
+   Visual-only: selector, ID, dan handler produksi tidak berubah.
+   Dimuat SETELAH compact-pills.css supaya mengalahkan gaya pill lonjong.
+   ========================================================================== */
+
+html[data-layout="arch"] .arch-display {
+    gap: 6px;
+    min-height: 24px;
+    margin-left: auto;
+    padding: 0;
+    flex-wrap: wrap;
+}
+
+html[data-layout="arch"] .arch-display .arch-quick-toggles,
+html[data-layout="arch"] .arch-display .chart-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 0;
+    padding: 1px;
+    border: 1px solid var(--grid-line);
+    border-radius: var(--radius-arch);
+    background: var(--canvas);
+    box-shadow: none;
+}
+
+html[data-layout="arch"] .arch-display .arch-quick-toggle,
+html[data-layout="arch"] .arch-display .chart-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    min-height: 18px;
+    margin: 0;
+    padding: 2px 6px;
+    border: 0;
+    border-right: 1px solid var(--grid-line);
+    border-radius: 0;
+    background: transparent;
+    color: var(--tx-muted);
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    text-transform: none;
+    white-space: nowrap;
+    box-shadow: none;
+}
+
+html[data-layout="arch"] .arch-display .arch-quick-toggle:last-child,
+html[data-layout="arch"] .arch-display .chart-mode-btn:last-child {
+    border-right: 0;
+}
+
+html[data-layout="arch"] .arch-display .arch-quick-toggle:hover,
+html[data-layout="arch"] .arch-display .chart-mode-btn:hover {
+    background: var(--elevated);
+    color: var(--tx-primary);
+}
+
+html[data-layout="arch"] .arch-display .chart-mode-btn.active,
+html[data-layout="arch"] .arch-display .arch-quick-toggle.is-on {
+    background: var(--chartreuse);
+    color: var(--chartreuse-fg);
+    font-weight: 700;
+    box-shadow: none;
+}
+
+html[data-layout="arch"] .arch-display .arch-quick-toggle.is-on strong {
+    color: inherit;
+}
+
+/* ------------------------------------------------- INDICATOR CHIPS -------
+   Tinggi chip indikator 4x2 dikurangi ~30% (28px -> 20px) supaya grid tidak
+   mendominasi. Status ON/OFF tetap jelas lewat garis aksen bawah (::after). */
+html[data-layout="arch"] .arch-ind .legend-item,
+html[data-layout="arch"] .arch-ind .arch-chip-levels {
+    min-height: 20px;
+    padding: 2px 4px;
+    font-size: 8.5px;
+    line-height: 1;
+}
+
+html[data-layout="arch"] .arch-ind .legend-item .color-dot,
+html[data-layout="arch"] .arch-ind .arch-chip-levels .color-dot {
+    width: 4px;
+    height: 4px;
+}
+

@@ -526,3 +526,30 @@ Dokumen ini mencatat keputusan desain teknis penting yang diambil selama pengemb
 
 
 
+
+---
+
+## 15. Baseline Audit Engine & Registry Kontrak (Run 0)
+
+* **Konteks**: Audit menyeluruh engine (sapta/, analysis/, data/, screener*,
+  orchestrator, decision_gate, signal_journal) menemukan 7 temuan P0 dan 10
+  klaster P1, dengan bukti empiris data/signals/journal.jsonl: 187 sinyal,
+  170 ber-Grade A, 24 settled = 24 loss / 0 win. Rincian: docs/AUDIT_2026-11.md.
+* **Keputusan**:
+  * Seluruh temuan didaftarkan sebagai registry kontrak pada
+    tests/test_core/test_baseline_contracts.py dengan marker xfail(strict=False).
+    Setiap Run berikutnya membalik marker menjadi PASS (XPASS via pytest -rX)
+    sehingga progres perbaikan terukur per kontrak, bukan per klaim.
+  * Dokumen audit dipusatkan di docs/AUDIT_2026-11.md (Calculate Once untuk
+    pengetahuan), tidak tersebar di CHANGELOG.
+  * Implementasi mengikuti .clinerules terbaru: satu aplikasi
+    pulse.web.server :8402, file < 300 baris, Decimal untuk harga/lot/fee,
+    pulse.cli tidak disentuh, tanpa dependensi baru.
+* **Koreksi atas section 12**: keputusan section 12 (BEAR = WARNING, bukan veto
+  keras) dipertahankan. Yang diperbaiki adalah pelanggarannya: kalman_release
+  (price >= FV * 0.995) saat ini ikut mencabut veto distribusi/markdown/
+  peak-rejection melalui apply_kalman_veto_release() dan decision_gate, padahal
+  section 12 menegaskan veto struktural tidak dilonggarkan. kalman_release
+  hanya boleh mencabut veto regime.
+* **Dampak**: tidak ada perubahan perilaku pada Run 0; suite tetap hijau dengan
+  xfail terdaftar sebagai bukti kontrak yang belum dipenuhi.

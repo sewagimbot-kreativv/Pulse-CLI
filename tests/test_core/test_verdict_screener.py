@@ -4,8 +4,10 @@ import pytest
 
 from pulse.core.verdict_screener import (
     ACCUMULATE_BUY_MIN_CONFIDENCE,
+    VerdictScreener,
     build_row,
     classify_verdict,
+    normalize_tickers,
 )
 
 
@@ -151,3 +153,48 @@ def test_confidence_di_clamp_dan_change_pct_tidak_di_clamp():
     assert row["confidence"] == 100
     assert row["change_pct"] == -12.34
     assert row["price"] is None
+
+
+def test_normalize_tickers_dari_watchlist():
+    assert normalize_tickers(
+        [" antm ", "ANTM.JK", "IDX:BBCA", "bukan-kode", "BMRI"], strict=True
+    ) == ["ANTM", "BBCA", "BMRI"]
+    assert normalize_tickers("bbca, ANTM", strict=True) == ["BBCA", "ANTM"]
+    # Universe internal tetap menerima ticker sintetis lama (non-4-huruf).
+    assert normalize_tickers(["GAGAL", "IHSG"]) == ["GAGAL", "IHSG"]
+
+
+def test_add_universe_hanya_prewarm_ticker_baru():
+    import time
+
+    analyzed = []
+
+    async def analyze(ticker):
+        analyzed.append(ticker)
+        return {
+            "success": True,
+            "name": f"PT {ticker}",
+            "verdict": {"action": "ACCUMULATE", "confidence": 72},
+        }
+
+    screener = VerdictScreener(
+        analyze=analyze, universe=["BBCA"], submit=_run_inline
+    )
+    screener.refresh(force=True)
+
+    deadline = time.time() + 5
+    while time.time() < deadline and screener.snapshot()["pending"]:
+        time.sleep(0.05)
+
+    result = screener.add_universe(["BBCA", "ANTM", "antm", "invalid"])
+    deadline = time.time() + 5
+    while time.time() < deadline and screener.snapshot()["pending"]:
+        time.sleep(0.05)
+
+    assert result["added"] == ["ANTM"]
+    assert result["total"] == 2
+    assert analyzed == ["BBCA", "ANTM"]  # BBCA tidak dihitung ulang
+    snap = screener.snapshot()
+    assert snap["universe"] == ["BBCA", "ANTM"]
+    assert snap["total"] == 2
+    assert snap["pending"] == []

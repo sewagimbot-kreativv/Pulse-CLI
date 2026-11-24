@@ -53,7 +53,8 @@ chk('kalmanSeries dibuat & diisi dari payload',
     /var kalmanSeries = null/.test(chart) && /kalmanSeries\.setData\(/.test(chart) &&
     /result\.kalman/.test(chart));
 chk('garis memakai skala harga candle (tanpa priceScaleId)',
-    /title: 'KALMAN'/.test(chart) && /kalmanOpt = \{[^}]*lastValueVisible: false/.test(chart));
+    /title: 'KLM'/.test(chart) && /kalmanOpt = \{[^}]*lastValueVisible: false/.test(chart) &&
+    !/kalmanOpt = \{[^}]*priceScaleId/.test(chart));
 
 // --- 4. Deret kanonik dari backend ---
 chk('server memakai KalmanFilter1D kanonik',
@@ -73,7 +74,7 @@ chk('MULTI-TF punya sumbu waktu & badge tren',
     /BULLISH/.test(mtf) && /BEARISH/.test(mtf) &&
     /arch-mtf-axis/.test(css) && /arch-mtf-trend/.test(css));
 chk('cache-busting diperbarui',
-    /chart\.js\?v=20261120_ui_v1/.test(html) &&
+    /chart\.js\?v=20261123_swiss_scale_v1/.test(html) &&
     /telemetry\.js\?v=20261119_kalman_v1/.test(html) &&
     /multitf\.js\?v=20261119_kalman_v3/.test(html));
 chk('garis Kalman ungu gelap & BB1 putus-putus + zona',
@@ -86,6 +87,12 @@ chk('warna EMA21/EMA50 ditukar',
     /ema21Opt = \{ color: '#38bdf8'/.test(chart) &&
     /ema50Opt = \{ color: '#f0883e'/.test(chart) &&
     /--ind-ema:\s*#38bdf8/.test(tokens));
+chk('legend price scale Swiss: font mono 9px + title pendek + RSI bulat',
+    /fontSize: SWISS_AXIS_FONT_SIZE/.test(chart) &&
+    /SWISS_AXIS_FONT_FAMILY = "'JetBrains Mono'/.test(chart) &&
+    /title: 'E21'/.test(chart) && /title: 'VAVG20'/.test(chart) &&
+    /title: '80'/.test(chart) && !/title: '80 \(OB\)'/.test(chart) &&
+    /precision: 0, minMove: 1/.test(chart));
 chk('HUD LEVELS OFF menyusut (ledger sembunyi, foot tetap)',
     /classList\.toggle\('is-levels-off'/.test(overlayMod) &&
     /\.chart-trade-hud\.is-levels-off \.hud-rows\s*\{[^}]*display:\s*none/.test(styles) &&

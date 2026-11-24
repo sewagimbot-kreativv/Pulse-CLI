@@ -17,11 +17,10 @@ var obvSeries = null;
 var vpdSeries = null;
 var kalmanSeries = null;
 var currentPeriod = "1day";
-// Declutter default (0.4 fix): hanya Candle + EMA + Plan Overlay yang menyala.
-// BB1/BB2 tetap tersedia via toggle, namun default OFF agar chart tidak kusut.
-// Default startup (Act: preferensi user): Candle/Volume + Kalman + RSI + BB1 + BB2 ON;
-// EMA & OBV OFF. Telemetri alur dana selalu tampil (chip Flow sudah diganti Kalman).
-var activeIndicators = { ema: false, bb1: true, bb2: true, rsi: true, obv: false, kalman: true, vpd: false };
+// Default startup: Candle/Volume + EMA + Flow(Kalman) + RSI ON.
+// BB1/BB2/OBV/VPD default OFF agar chart tidak kusut; tetap bisa diaktifkan.
+// Telemetri alur dana selalu tampil (chip Flow = garis Kalman).
+var activeIndicators = { ema: true, bb1: false, bb2: false, rsi: true, obv: false, kalman: true, vpd: false };
 var lastFetchedKalman = [];
 var activeSingleTicker = "IHSG";
 var lastFetchedCandles = [];
@@ -29,6 +28,11 @@ var identityToken = 0;
 var chartRequestToken = 0;
 var chartAbortController = null;
 var activeChartPeriod = "1day";
+
+// Swiss price-scale legend: smaller mono type + shorter titles keep the right
+// axis column compact without hiding the values traders still need.
+const SWISS_AXIS_FONT_SIZE = 9;
+const SWISS_AXIS_FONT_FAMILY = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
 
 // Initialize UI Elements
 var tickerInput = document.getElementById("ticker-input");
@@ -60,7 +64,8 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                     layout: {
                         background: { type: 'solid', color: '#181820' },
                         textColor: '#94A3B8',
-                        fontFamily: "'Outfit', sans-serif",
+                        fontFamily: SWISS_AXIS_FONT_FAMILY,
+                        fontSize: SWISS_AXIS_FONT_SIZE,
                     },
                     grid: {
                         vertLines: { color: 'rgba(255, 255, 255, 0.04)', style: 1 },
@@ -71,6 +76,9 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                     },
                     rightPriceScale: {
                         borderColor: '#30363d',
+                        alignLabels: true,
+                        ticksVisible: false,
+                        entireTextOnly: false,
                     },
                     timeScale: {
                         borderColor: '#30363d',
@@ -107,8 +115,8 @@ var tfButtons = document.querySelectorAll(".tf-btn");
 
                 // Add EMA Lines (21, 50)
                 // lastValueVisible=false: matikan label kanan agar tidak bertumpuk
-                const ema21Opt = { color: '#38bdf8', lineWidth: 1.5, title: 'EMA21', lastValueVisible: false, priceLineVisible: false };
-                const ema50Opt = { color: '#f0883e', lineWidth: 1.5, title: 'EMA50', lastValueVisible: false, priceLineVisible: false };
+                const ema21Opt = { color: '#38bdf8', lineWidth: 1.5, title: 'E21', lastValueVisible: false, priceLineVisible: false };
+                const ema50Opt = { color: '#f0883e', lineWidth: 1.5, title: 'E50', lastValueVisible: false, priceLineVisible: false };
                 if (typeof chart.addLineSeries === 'function') {
                     ema21Series = chart.addLineSeries(ema21Opt);
                     ema50Series = chart.addLineSeries(ema50Opt);
@@ -140,8 +148,8 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 // Add BB1 Lines (20, 0.7) — putus-putus, tanpa label kanan.
                 const bb1Dash = (typeof LightweightCharts !== 'undefined' && LightweightCharts.LineStyle)
                     ? LightweightCharts.LineStyle.Dashed : 2;
-                const bb1UpperOpt = { color: 'rgba(226, 232, 240, 0.7)', lineWidth: 1.2, lineStyle: bb1Dash, title: 'BB1 High', lastValueVisible: false, priceLineVisible: false };
-                const bb1LowerOpt = { color: 'rgba(226, 232, 240, 0.7)', lineWidth: 1.2, lineStyle: bb1Dash, title: 'BB1 Low', lastValueVisible: false, priceLineVisible: false };
+                const bb1UpperOpt = { color: 'rgba(226, 232, 240, 0.7)', lineWidth: 1.2, lineStyle: bb1Dash, title: 'B1H', lastValueVisible: false, priceLineVisible: false };
+                const bb1LowerOpt = { color: 'rgba(226, 232, 240, 0.7)', lineWidth: 1.2, lineStyle: bb1Dash, title: 'B1L', lastValueVisible: false, priceLineVisible: false };
 
                 if (typeof chart.addLineSeries === 'function') {
                     bb1UpperSeries = chart.addLineSeries(bb1UpperOpt);
@@ -152,7 +160,7 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 }
 
                 // Add BB2 Lines (Gold / Amber — default OFF, tanpa label kanan)
-                const bb2Opt = { color: '#fbbf24', lineWidth: 1.5, title: 'BB2', lastValueVisible: false, priceLineVisible: false };
+                const bb2Opt = { color: '#fbbf24', lineWidth: 1.5, title: 'B2', lastValueVisible: false, priceLineVisible: false };
                 if (typeof chart.addLineSeries === 'function') {
                     bb2UpperSeries = chart.addLineSeries(bb2Opt);
                     bb2LowerSeries = chart.addLineSeries(bb2Opt);
@@ -187,7 +195,7 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 const volAvgOpt = {
                     color: 'rgba(148, 163, 184, 0.75)',
                     lineWidth: 1,
-                    title: 'Vol Avg 20D',
+                    title: 'VAVG20',
                     priceScaleId: 'vol_scale',
                     lastValueVisible: false,
                     priceLineVisible: false,
@@ -199,7 +207,14 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 }
 
                 // Add RSI Sub-chart strictly in Bottom 18% Box (82% to 98%) with Orange Line
-                const rsiOpt = { color: '#f97316', lineWidth: 2, title: 'RSI(14)', priceScaleId: 'rsi_scale' };
+                const rsiOpt = {
+                    color: '#f97316',
+                    lineWidth: 2,
+                    title: 'RSI',
+                    priceScaleId: 'rsi_scale',
+                    // Swiss axis: integer RSI labels (80 / 50 / 20 / 41) instead of 80.00.
+                    priceFormat: { type: 'price', precision: 0, minMove: 1 },
+                };
                 if (typeof chart.addLineSeries === 'function') {
                     rsiSeries = chart.addLineSeries(rsiOpt);
                 } else if (typeof chart.addSeries === 'function' && LightweightCharts.LineSeries) {
@@ -225,7 +240,7 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                             color: 'rgba(244, 63, 94, 0.6)',
                             lineStyle: styleDashed,
                             axisLabelVisible: true,
-                            title: '80 (OB)'
+                            title: '80'
                         });
                         rsiSeries.createPriceLine({
                             price: 50,
@@ -239,14 +254,14 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                             color: 'rgba(46, 160, 67, 0.6)',
                             lineStyle: styleDashed,
                             axisLabelVisible: true,
-                            title: '20 (OS)'
+                            title: '20'
                         });
                     } catch (e) { console.warn("RSI price line warning:", e); }
                 }
 
-                // OBV Overlay (Tier-A money-flow proxy) — cyan line on its own scale.
+                // OBV Overlay (Tier-A money-flow proxy) — rose line on its own scale.
                 // Tetap bisa dibaca saat data broker EOD absen (graceful degradation).
-                const obvOpt = { color: '#38bdf8', lineWidth: 2, title: 'OBV', priceScaleId: 'obv_scale', lastValueVisible: false };
+                const obvOpt = { color: '#F472B6', lineWidth: 2, title: 'OBV', priceScaleId: 'obv_scale', lastValueVisible: false };
                 if (typeof chart.addLineSeries === 'function') {
                     obvSeries = chart.addLineSeries(obvOpt);
                 } else if (typeof chart.addSeries === 'function' && LightweightCharts.LineSeries) {
@@ -263,7 +278,7 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 // VPD (Volume-Price Divergence) — garis volume relatif (rasio vs avg 20D)
                 // pada skala tersendiri. Divergensi harga vs volume (pivot-based)
                 // dibaca dari pergerakan garis ini melawan tren harga.
-                const vpdOpt = { color: '#22d3ee', lineWidth: 2, title: 'VPD', priceScaleId: 'vpd_scale', lastValueVisible: false };
+                const vpdOpt = { color: '#2DD4BF', lineWidth: 2, title: 'VPD', priceScaleId: 'vpd_scale', lastValueVisible: false };
                 if (typeof chart.addLineSeries === 'function') {
                     vpdSeries = chart.addLineSeries(vpdOpt);
                 } else if (typeof chart.addSeries === 'function' && LightweightCharts.LineSeries) {
@@ -282,8 +297,8 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 // posisi harga vs ekuilibrium langsung terbaca. Tanpa label kanan
                 // supaya poros harga tidak bertumpuk dengan level plan.
                 // Ungu gelap matte: jelas terbedakan dari candle hijau/merah,
-                // EMA oranye, BB putus-putus abu, dan OBV/VPD cyan (bukan neon glow).
-                const kalmanOpt = { color: '#8B5CF6', lineWidth: 2.5, title: 'KALMAN', lastValueVisible: false, priceLineVisible: false };
+                // EMA biru, BB abu/amber, OBV rose, dan VPD teal (bukan neon glow).
+                const kalmanOpt = { color: '#8B5CF6', lineWidth: 2.5, title: 'KLM', lastValueVisible: false, priceLineVisible: false };
                 if (typeof chart.addLineSeries === 'function') {
                     kalmanSeries = chart.addLineSeries(kalmanOpt);
                 } else if (typeof chart.addSeries === 'function' && LightweightCharts.LineSeries) {
@@ -360,13 +375,19 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 layout: {
                     background: { type: 'solid', color: bgColor },
                     textColor: textColor,
-                    fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif",
+                    fontFamily: SWISS_AXIS_FONT_FAMILY,
+                    fontSize: SWISS_AXIS_FONT_SIZE,
                 },
                 grid: {
                     vertLines: { color: gridColor },
                     horzLines: { color: gridColor },
                 },
-                rightPriceScale: { borderColor: borderColor },
+                rightPriceScale: {
+                    borderColor: borderColor,
+                    alignLabels: true,
+                    ticksVisible: false,
+                    entireTextOnly: false,
+                },
                 timeScale: { borderColor: borderColor }
             });
 
@@ -1092,12 +1113,23 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                 const changePct = (change / prevRow.close) * 100;
 
                 const priceDisplay = document.getElementById("price-display");
+                const priceUnit = document.getElementById("price-unit");
                 const changeDisplay = document.getElementById("change-display");
+                const isIndexChart = ['IHSG', 'LQ45', 'IDX30', 'JII']
+                    .indexOf(String(ticker || '').toUpperCase()) !== -1;
+                const decimals = isIndexChart ? 2 : 0;
 
-                priceDisplay.innerText = `Rp ${lastRow.close.toLocaleString('id-ID', { maximumFractionDigits: 2 })}`;
+                if (priceUnit) {
+                    priceUnit.hidden = false;
+                    priceUnit.textContent = isIndexChart ? 'PTS' : 'IDR';
+                }
+                priceDisplay.innerText = isIndexChart
+                    ? Number(lastRow.close).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    : `Rp ${Math.round(lastRow.close).toLocaleString('id-ID')}`;
 
-                changeDisplay.className = "price-change " + (change >= 0 ? "up" : "down");
-                changeDisplay.innerText = `${change >= 0 ? '+' : ''}${change.toLocaleString('id-ID', { maximumFractionDigits: 2 })} (${change >= 0 ? '+' : ''}${changePct.toFixed(2)}%)`;
+                changeDisplay.className = "price-change " + (change >= 0 ? "up pos" : "down neg");
+                const changeSign = change >= 0 ? '+' : '-';
+                changeDisplay.innerText = `${changeSign}${Math.abs(change).toLocaleString('id-ID', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} (${change >= 0 ? '+' : ''}${changePct.toFixed(2)}%)`;
 
                 // Map data for candlesticks and volume
                 // PENTING: sertakan `volume` agar indikator OBV/VPD dapat menghitung

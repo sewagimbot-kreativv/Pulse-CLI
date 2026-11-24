@@ -146,30 +146,28 @@ class PriceForecaster:
         dates: list[str],
         days: int,
     ) -> ForecastResult | None:
-        """Simple moving average based forecast."""
+        """Fallback deterministik: ekstrapolasi tren damped + interval return."""
         try:
-            # Calculate moving averages
-            ma_short = np.mean(prices[-5:])
-            ma_medium = np.mean(prices[-20:])
-            ma_long = np.mean(prices[-50:]) if len(prices) >= 50 else np.mean(prices)
+            arr = np.asarray(prices, dtype=float)
+            current_price = float(arr[-1])
+            if current_price <= 0:
+                return None
 
-            # Simple trend extrapolation
-            recent_trend = (prices[-1] - prices[-5]) / 5
+            # Tren 5 bar terakhir per bar, damped agar tidak linear selamanya.
+            recent_trend = (arr[-1] - arr[-5]) / 5.0
+            predictions = [
+                current_price + recent_trend * i * (0.9 ** i)
+                for i in range(1, days + 1)
+            ]
 
-            predictions = []
-            for i in range(1, days + 1):
-                # Dampen the trend over time
-                dampening = 0.9**i
-                pred = prices[-1] + (recent_trend * i * dampening)
-                predictions.append(pred)
+            # C6 (audit 2026-11): volatilitas = std RETURN, bukan std LEVEL harga.
+            # Interval diskalakan sqrt(horizon) seperti random-walk standar.
+            returns = np.diff(arr) / arr[:-1]
+            vol = float(np.std(returns)) if len(returns) else 0.0
+            band = max(vol * np.sqrt(days) * current_price, current_price * 0.001)
+            lower_bound = [p - 1.96 * band for p in predictions]
+            upper_bound = [p + 1.96 * band for p in predictions]
 
-            # Calculate volatility for bounds
-            volatility = np.std(prices[-20:])
-            lower_bound = [p - volatility * 1.5 for p in predictions]
-            upper_bound = [p + volatility * 1.5 for p in predictions]
-
-            # Determine trend
-            current_price = prices[-1]
             target_price = predictions[-1]
             change_pct = (target_price - current_price) / current_price * 100
 
@@ -180,8 +178,8 @@ class PriceForecaster:
             else:
                 trend = "sideways"
 
-            # Lower confidence for simple method
-            confidence = 50.0
+            # Confidence dari lebar interval relatif (bukan angka hardcode 50).
+            confidence = max(5.0, min(95.0, 100.0 - (band / current_price * 100.0) * 20.0))
 
             return ForecastResult(
                 ticker=ticker,

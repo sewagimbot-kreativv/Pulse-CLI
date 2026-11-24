@@ -152,7 +152,7 @@ Log:
 
 | Env | Default | Fungsi |
 |---|---|---|
-| `FIOS_PORT` | `8318` | Port server web. Dipakai bersama launcher & `pulse/web/server.py`. |
+| `FIOS_PORT` | `8402` | Port server web. Dipakai bersama launcher & `pulse/web/server.py`. |
 | `FIOS_NO_OPEN` | `0` | Set `1` agar browser tidak dibuka otomatis. |
 | `FIOS_GUI` | `0` | Set `1` saat dijalankan lewat `FIOS.app` (dialog macOS saat gagal). |
 
@@ -258,7 +258,7 @@ Membutuhkan Pillow (sudah ada di `.venv`) dan `iconutil` bawaan macOS.
 
 | Gejala | Penyebab & solusi |
 |---|---|
-| `Port 8318 sedang dipakai proses lain` | Proses non-FIOS memakai port. Hentikan, atau jalankan `FIOS_PORT=8400 ./run_fios.command`. |
+| `Port 8402 sedang dipakai proses lain` | Proses non-FIOS memakai port. Hentikan, atau jalankan `FIOS_PORT=8400 ./run_fios.command`. |
 | Browser terbuka tapi halaman kosong | Cek `data/logs/fios_web.log`, lalu `./run_fios.command --stop` dan klik ulang. |
 | Klik Dock tidak membuka web | Cek `~/Library/Logs/FIOS/launcher.log`. Bila ada `Operation not permitted`, itu TCC - lihat bagian 1a. |
 | Muncul jendela Terminal tiap klik | Itu fallback TCC. Beri Full Disk Access ke `FIOS.app` (bagian 1a, Cara A) agar senyap. |
