@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from pulse.core.analysis.kalman import kalman_position_phrase
+
 TOTAL_GATES = 3
 _VETO_WORDS = ("AVOID", "EXIT", "CASH", "CUT LOSS", "SELL", "STOP")
 
@@ -234,8 +236,11 @@ def build_decision_gate(state: dict) -> dict:
     if not data_ok:
         missing.append("Data broker belum FULL/terverifikasi")
     if mtf_bear_regime:
+        # Posisi TF operasional diambil dari kalman_release yang dihitung sekali
+        # di mtf.py — BEAR tidak boleh diasumsikan identik dengan "di bawah".
+        op_pos = kalman_position_phrase(price_above=mtf_dec.get("kalman_release"))
         missing.append(
-            "WARNING: BEAR REGIME - tren TF operasional di bawah garis Kalman; "
+            f"WARNING: BEAR REGIME - tren TF operasional {op_pos} garis Kalman; "
             "analisa lanjutan tetap dijalankan"
         )
 

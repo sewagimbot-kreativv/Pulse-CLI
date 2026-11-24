@@ -27,6 +27,34 @@ import numpy as np
 # supaya status tidak berfluktuasi; tidak mengubah makna "harga di atas Kalman".
 KALMAN_STRUCTURE_TOL = 0.005
 
+# Satu-satunya pemetaan posisi Kalman -> frasa narasi (tanpa angka/ticker).
+# Sumber datanya ditentukan pemanggil: stretch strict untuk disclaimer,
+# price_above (bertoleransi) untuk konteks TF operasional.
+_KALMAN_POSITION_PHRASES = {
+    "ABOVE": "di atas",
+    "BELOW": "di bawah",
+    "UNKNOWN": "di sekitar",
+}
+
+
+def kalman_position_phrase(
+    *, stretch_pct: float | None = None, price_above: bool | None = None
+) -> str:
+    """Frasa posisi harga terhadap garis Kalman dari data yang sudah dihitung."""
+    if stretch_pct is not None:
+        try:
+            stretch = float(stretch_pct)
+        except (TypeError, ValueError):
+            stretch = None
+        if stretch is not None:
+            position = "ABOVE" if stretch > 0 else ("BELOW" if stretch < 0 else "UNKNOWN")
+            return _KALMAN_POSITION_PHRASES[position]
+    if price_above is True:
+        return _KALMAN_POSITION_PHRASES["ABOVE"]
+    if price_above is False:
+        return _KALMAN_POSITION_PHRASES["BELOW"]
+    return _KALMAN_POSITION_PHRASES["UNKNOWN"]
+
 
 def evaluate_kalman_structure(
     price: float, kalman_info: dict[str, Any] | None

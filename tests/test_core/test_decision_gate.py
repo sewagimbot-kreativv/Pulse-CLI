@@ -217,3 +217,23 @@ def test_volume_confirmation_absen_tetap_kompatibel():
     state["verdict"]["volume_confirmation"] = "bukan-dict"
     assert build_decision_gate(state)["volume_confirmation"] is None
 
+
+def test_warning_bear_regime_mengikuti_posisi_kalman_tf_operasional():
+    """BEAR regime tidak boleh selalu ditulis 'di bawah Kalman'."""
+    state = _state(mtf={"decision": {
+        "bear_regime": True, "tf_operational": "15m", "trend": "BEAR",
+        "kalman_release": True,
+    }})
+    gate = build_decision_gate(state)
+    warning = next(item for item in gate["missing_items"] if "BEAR REGIME" in item)
+    assert "di atas garis Kalman" in warning
+    assert "di bawah garis Kalman" not in warning
+    assert gate["status"] == "WARNING"
+
+    state["mtf"]["decision"]["kalman_release"] = False
+    warning = next(
+        item for item in build_decision_gate(state)["missing_items"]
+        if "BEAR REGIME" in item
+    )
+    assert "di bawah garis Kalman" in warning
+

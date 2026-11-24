@@ -15,7 +15,11 @@ from typing import Any
 
 import pandas as pd
 
-from pulse.core.analysis.kalman import calculate_kalman_corridor, evaluate_kalman_structure
+from pulse.core.analysis.kalman import (
+    calculate_kalman_corridor,
+    evaluate_kalman_structure,
+    kalman_position_phrase,
+)
 
 TF_EPS_1D = 0.12  # %/bar, sama dengan mtf.TF_EPS_PCT["1d"]
 
@@ -43,6 +47,8 @@ class RegimeContext:
     tp_cap_pct: float
     size_multiplier: float
     time_stop: str
+    # Stretch IHSG yang sudah dihitung _major_state(), dipakai narasi.
+    ihsg_kalman_stretch_pct: float | None = None
     macro_regime: str | None = None
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -131,6 +137,7 @@ def build_regime_context(
         kalman_stretch_pct=major["stretch"],
         ihsg_change_pct=ihsg_change_pct,
         ihsg_below_kalman=bool(bench["available"] and bench["below"]),
+        ihsg_kalman_stretch_pct=bench["stretch"],
         tf_operational=op_tf,
         tf_trend=op_trend,
         playbook=playbook,
@@ -162,10 +169,20 @@ def build_disclaimer(regime: RegimeContext, ticker: str) -> dict[str, Any]:
     ihsg_txt = (
         f"{regime.ihsg_change_pct:+.2f}%" if regime.ihsg_change_pct is not None else "n/a"
     )
+    # Frasa mengikuti data yang sudah dihitung, bukan label BEAR: IHSG saja
+    # bisa membuat regime bearish saat saham masih di atas Kalman.
+    ihsg_pos = kalman_position_phrase(
+        stretch_pct=regime.ihsg_kalman_stretch_pct,
+        price_above=False if regime.ihsg_below_kalman else None,
+    )
+    saham_pos = kalman_position_phrase(
+        stretch_pct=stretch,
+        price_above=False if regime.below_kalman else None,
+    )
     body = (
         f"TREN BESAR MASIH BEARISH — IHSG {ihsg_txt}"
-        + (" dan di bawah Kalman harian" if regime.ihsg_below_kalman else "")
-        + f". {ticker} di bawah garis Kalman harian (FV {fv_txt}, stretch {stretch_txt}). "
+        + (f" dan {ihsg_pos} Kalman harian" if regime.ihsg_below_kalman else "")
+        + f". {ticker} {saham_pos} garis Kalman harian (FV {fv_txt}, stretch {stretch_txt}). "
         + "Ini setup berdurasi terbatas pada TF operasional, BUKAN pembalikan tren "
         + f"harian/mingguan. TP dibatasi {regime.tp_cap_pct:.1f}%, posisi "
         + f"{regime.size_multiplier:.0%} dari normal, {regime.time_stop}. "

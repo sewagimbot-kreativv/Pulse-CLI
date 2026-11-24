@@ -88,3 +88,30 @@ def test_relative_strength_tanpa_benchmark_tidak_mengarang():
     rs = compute_relative_strength(_ohlcv(100, 130), None)
     assert rs["available"] is False
     assert rs["rs_z"] == 0.0
+
+
+def test_disclaimer_saham_di_atas_kalman_tetap_bear_karena_ihsg():
+    """BEAR karena IHSG tidak boleh menulis saham di bawah Kalman."""
+    regime = build_regime_context(
+        _ohlcv(300, 328), _ohlcv(7000, 6300), None,
+        style="intraday", ihsg_change_pct=-0.16,
+    )
+    disc = build_disclaimer(regime, "MPXL")
+    assert regime.label == "BEAR"
+    assert regime.below_kalman is False
+    assert regime.kalman_stretch_pct > 0
+    assert "IHSG -0.16% dan di bawah Kalman harian" in disc["body"]
+    assert "MPXL di atas garis Kalman harian" in disc["body"]
+    assert "MPXL di bawah" not in disc["body"]
+    assert disc["must_show"] is True
+
+
+def test_disclaimer_saham_di_bawah_kalman_tetap_jujur():
+    regime = build_regime_context(
+        _ohlcv(120, 80), _ohlcv(7000, 6300), None,
+        style="intraday", ihsg_change_pct=-0.16,
+    )
+    disc = build_disclaimer(regime, "TEST")
+    assert regime.below_kalman is True
+    assert "TEST di bawah garis Kalman harian" in disc["body"]
+    assert "TEST di atas" not in disc["body"]
