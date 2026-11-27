@@ -50,6 +50,20 @@ def test_guard_incomplete_tidak_menambah_catatan_internal():
     assert "Catatan internal" not in guarded
 
 
+def test_output_deterministik_tidak_diubah_saat_meta_bersih():
+    """Perintah tanpa LLM (/fast, /dow) harus lolos utuh, bukan disensor."""
+    report = (
+        "─── DOW REALTIME RADAR & MONEY FLOW (/fast) ───\n"
+        "🔵 [TOP PULLBACK SEHAT]\n"
+        "BBCA Rp 5.875 +0.70% CR3 80.6% retest VWAP\n"
+        "ANTM Rp 2.310 +1.20% CR3 71.4% absorpsi volume\n"
+    )
+    guarded, meta = guard_command_response(report, {})
+    assert guarded == report.strip()
+    assert meta == {}
+    assert "batas token" not in guarded
+
+
 def test_guard_menolak_respons_disclaimer_saja():
     guarded, meta = guard_command_response(NOTE, {"model": "hy4-flash", "truncated": True})
     assert meta["incomplete"] is True

@@ -89,6 +89,47 @@ def test_trading_plan_memakai_zona_mtf():
     assert plan.entry_zone_low is not None and plan.entry_zone_high is not None
 
 
+def test_mode_advisory_level_headline_tetap_teknikal():
+    """Kebijakan FIOS Deepdive: MTF hanya info, ENTRY/SL/TP dari teknikal."""
+    async def run():
+        return await TradingPlanGenerator().generate(
+            "TEST", stock=SimpleNamespace(current_price=1000.0),
+            technical=_technical(), bandar_avg_cost=0.0,
+            mtf_context=_mtf(), confluence_mode="advisory",
+        )
+    plan = asyncio.run(run())
+    assert plan is not None
+    assert plan.plan_basis == "technical"
+    assert plan.stop_loss_method != "mtf_confluence"
+    assert plan.entry_zone_low is not None and plan.entry_zone_high is not None
+    assert plan.confluence is not None
+    assert plan.confluence["basis"] == "mtf_confluence"
+    assert plan.confluence["entry"] < plan.entry_price
+
+
+def test_mode_advisory_smc_tidak_menimpa_level():
+    smc_context = {
+        "valid": True, "entry": 990.0, "sl": 985.0, "tp": 1010.0,
+        "zone": "OB+FVG", "retesting": False, "bos_level": 1015.0,
+        "net_rr": 1.5, "trend": "bullish",
+    }
+    plan = asyncio.run(
+        TradingPlanGenerator().generate(
+            "TEST", stock=SimpleNamespace(current_price=1000.0),
+            technical=_technical(), bandar_avg_cost=0.0,
+            mtf_context=_mtf(), smc_context=smc_context,
+            confluence_mode="advisory",
+        )
+    )
+    assert plan is not None
+    assert plan.plan_basis == "technical"
+    assert plan.entry_price != 990.0
+    assert plan.stop_loss != 985.0
+    assert plan.net_rr is None
+    assert plan.confluence["basis"] == "smc_ob_fvg"
+    assert plan.confluence["net_rr"] == 1.5
+
+
 def test_zona_diclamp_di_bawah_harga_pasar():
     mtf = _mtf()
     # OB+FVG mentok di atas harga: jangan sampai entry "pullback" di last price.

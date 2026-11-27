@@ -107,6 +107,10 @@
                                 <button onclick="typeof toggleDrawer === 'function' ? toggleDrawer(true) : null" style="margin-top: 10px; background: rgba(56, 189, 248, 0.15); color: var(--primary); border: 1px solid var(--primary); padding: 6px 14px; border-radius: 6px; font-size: 0.75rem; cursor: pointer; font-weight: 600;">⚙️ Buka Settings & Perbarui Token</button>
                             </div>
                         `;
+                    } else if (data?.phase === 'RATE LIMITED') {
+                        errorMsg = `<div style="color: var(--text-muted); font-size: 0.8rem; padding: 14px; text-align: center;">⏳ Stockbit sedang membatasi permintaan. Tunggu beberapa saat lalu muat ulang.</div>`;
+                    } else if (data?.phase === 'UPSTREAM ERROR') {
+                        errorMsg = `<div style="color: var(--text-muted); font-size: 0.8rem; padding: 14px; text-align: center;">⚠️ Data broker Stockbit sementara tidak dapat diambil. Coba lagi beberapa saat.</div>`;
                     } else if (data?.error) {
                         errorMsg = `<div style="color: var(--text-muted); font-size: 0.8rem; padding: 14px; text-align: center;">⚠️ ${data.error}</div>`;
                     } else {

@@ -193,6 +193,15 @@ class AIClient:
         self.last_response_meta: dict = {}
         self._in_latin_retry = False
 
+    def reset_response_meta(self) -> None:
+        """Bersihkan meta AI dari request sebelumnya.
+
+        Server memakai meta ini untuk menolak respons disclaimer-only. Meta
+        milik request lama TIDAK BOLEH dipakai menilai output perintah
+        deterministik (/fast, /dow, /bandar) yang tidak memanggil LLM.
+        """
+        self.last_response_meta = {}
+
     def set_model(self, model: str) -> None:
         """
         Set the AI model to use.
@@ -319,7 +328,9 @@ class AIClient:
                         model=self.model,
                         messages=retry_messages,
                         temperature=eff_temp,
-                        max_tokens=min(eff_max_tokens, 900),
+                        # Jangan perkecil budget saat retry — model yang sudah
+                        # terpotong justru butuh headroom, bukan batas lebih kecil.
+                        max_tokens=eff_max_tokens,
                     )
                     retry_choice = retry_response.choices[0]
                     retry_raw = retry_choice.message.content or ""

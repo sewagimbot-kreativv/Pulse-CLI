@@ -60,7 +60,9 @@
         move(q('.chart-container-wrapper'), chartwrap);
         move(byId('loading-overlay'), chartwrap);
         move(byId('error-overlay'), chartwrap);
-        move(byId('arch-quick'), chartwrap);
+        // Quick pill (Ganti Emiten / ANALITIK) adalah kontrol navigasi, bukan
+        // elemen chart. Taruh di footer supaya tidak menutupi rail VPD/volume.
+        move(byId('arch-quick'), byId('arch-foot'));
 
         // ---- 4. Overlay layer: node fixed agar palette/toast/drawer tetap hidup ----
         var ov = byId('arch-overlays');

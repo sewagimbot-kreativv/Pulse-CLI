@@ -4,6 +4,22 @@ Dokumen ini berisi pedoman, larangan, dan aturan teknis yang wajib diikuti oleh 
 
 ---
 
+## 0. SOURCE OF TRUTH — LOCALHOST 8402 (ATURAN TEGAS)
+
+* **Satu-satunya aplikasi yang dikembangkan dan divalidasi** adalah `python -m pulse.web.server` di `http://localhost:8402` (arch layout: `?layout=arch`).
+* **Frontend yang boleh diedit**: `pulse/web/static/` (`index.html`, `js/`, `css/`).
+* **Dilarang menyunting** HTML standalone atau prototipe lain, termasuk:
+  * `fios-architectural-grid.html`
+  * `~/Desktop/FIOS System/**`
+  * `~/Desktop/fios_architectural_grid_edition layout.html`
+  * `pulse/web/static/designs/design1/index.html`
+  * workspace chat Cline `/Users/alindyasaputra/.cline/data/workspaces/chat/**`
+* **Asumsi default request**: kata `chart`, `candlestick`, `tools chart`, `Fibonacci`, `trendline`, `indikator`, atau `UI` tanpa path = localhost 8402 / repo ini.
+* **Verifikasi wajib sebelum edit**: `lsof -nP -iTCP:8402 -sTCP:LISTEN`, lalu cocokkan CWD PID dengan repo ini. Jika berbeda, tanyakan ke user.
+* Aturan ini identik dengan `.clinerules` bagian CORE DIRECTIVE #5 dan Section 6.
+
+---
+
 ## 1. Lingkungan Kerja & Virtual Environment
 * **Wajib Gunakan Virtual Environment**: Selalu gunakan Python executable dari `.venv` (`.venv/bin/python`) atau jalankan perintah setelah mengaktifkan virtual environment (`source .venv/bin/activate`).
 * **Instalasi Paket Baru**: Jangan pernah melakukan `pip install` secara global. Selalu tambahkan package baru ke dalam environment lokal dengan `.venv/bin/pip install`.

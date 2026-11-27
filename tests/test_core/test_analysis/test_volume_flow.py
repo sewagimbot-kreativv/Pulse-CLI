@@ -2,11 +2,17 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from pulse.core.analysis.volume_flow import (
     analyze_volume_flow,
     compute_obv,
     vpd_state,
+)
+from pulse.core.analysis.vpd_series import (
+    no_participation_high,
+    vpd_payload_from_rows,
+    vpd_series_from_rows,
 )
 
 
@@ -76,3 +82,95 @@ def test_data_kurang_tidak_mengarang_sinyal():
     result = analyze_volume_flow(short)
     assert result["vpd_state"] == "NEUTRAL"
     assert result["flow_score"] == 0.0
+
+
+def test_vpd_series_sebaris_dan_konsisten_dengan_state():
+    close = list(np.linspace(100, 130, 30))
+    volume = list(np.linspace(1000, 3000, 30))
+    rows = [
+        {
+            "time": f"2026-11-{i + 1:02d}",
+            "high": float(c) + 0.01,
+            "close": float(c),
+            "volume": float(v),
+        }
+        for i, (c, v) in enumerate(zip(close, volume))
+    ]
+    series = vpd_series_from_rows(rows)
+    assert series, "deret tidak boleh kosong"
+    assert [point["time"] for point in series] == [row["time"] for row in rows[19:]]
+    last = series[-1]
+    assert last["spread"] == round(last["p_pct"] - last["v_pct"], 4)
+    state = vpd_state(_df(close, volume, upper=0.01, lower=0.10))
+    assert last["p_pct"] == pytest.approx(state["p_pct"], abs=0.001)
+    assert last["v_pct"] == pytest.approx(state["v_pct"], abs=0.001)
+
+
+def test_no_participation_high_menangkap_high_dengan_volume_kering():
+    rows = [
+        {
+            "time": i,
+            "high": float(100 + i),
+            "close": float(100 + i),
+            "volume": float(3000 - 50 * i),
+        }
+        for i in range(30)
+    ]
+    events = no_participation_high(rows, window=20)
+    assert events and events[-1]["time"] == 29
+    assert events[-1]["rel_vol"] < 1.0
+    assert not no_participation_high([], window=20)
+
+
+def test_vpd_payload_membawa_skala_robust_dan_streak():
+    rows = [
+        {
+            "time": i,
+            "high": float(100 - i * 0.5),
+            "close": float(100 - i * 0.5),
+            "volume": float(1000 + i * 100),
+        }
+        for i in range(30)
+    ]
+    payload = vpd_payload_from_rows(rows)
+    assert set(payload) == {"series", "np_high", "scale", "streak"}
+    assert payload["scale"] > 0
+    assert payload["streak"] >= 1
+    assert vpd_payload_from_rows([])["streak"] == 0
+
+
+def test_state_per_bar_satu_definisi_dengan_vpd_state():
+    close = list(np.linspace(100, 130, 30))
+    volume = list(np.linspace(1000, 3000, 30))
+    rows = [
+        {
+            "time": i,
+            "high": float(c) + 0.01,
+            "low": float(c) - 0.10,
+            "close": float(c),
+            "volume": float(v),
+        }
+        for i, (c, v) in enumerate(zip(close, volume))
+    ]
+    last = vpd_series_from_rows(rows)[-1]
+    assert 0.0 <= last["close_pos"] <= 1.0
+    assert last["state"] == vpd_state(_df(close, volume))["signal"] == "CONFIRM"
+
+
+def test_turun_volume_jangan_dilabeli_confirm():
+    """Bug lama frontend: p<0 & v<0 disebut KONFIRMASI INFLOW, padahal outflow."""
+    close = list(np.linspace(130, 100, 30))
+    volume = list(np.linspace(3000, 1000, 30))
+    rows = [
+        {
+            "time": i,
+            "high": float(c),
+            "low": float(c),
+            "close": float(c),
+            "volume": float(v),
+        }
+        for i, (c, v) in enumerate(zip(close, volume))
+    ]
+    last = vpd_series_from_rows(rows)[-1]
+    assert last["p_pct"] < 0 and last["v_pct"] < 0
+    assert last["state"] == "NEUTRAL"

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPD Divergence Lab — Pulse Diagnostik</title>
+<link rel="stylesheet" href="vpd.css">
+</head>
+<body>
+<main class="lab">
+    <header class="top">
+        <div>
+            <div class="kicker">PULSE · DIAGNOSTIK ALUR DANA</div>
+            <h1>VPD Divergence Lab</h1>
+            <p class="sub">Slope harga vs slope volume pada satu sumbu ternormalisasi. Panel atas = sinyal kanonik engine. Panel bawah = eksperimen dari TF history; TF-nya bisa berbeda dari TF operasional engine, jadi yang berlaku tetap panel kanonik.</p>
+        </div>
+        <a class="back" href="/?layout=arch">← Chart Arch</a>
+    </header>
+
+    <section class="controls">
+        <label>Ticker <input id="ticker" value="BBCA" maxlength="12" autocomplete="off"></label>
+        <label>Periode
+            <select id="period">
+                <option value="5m">5 menit</option>
+                <option value="15m">15 menit</option>
+                <option value="1h">1 jam</option>
+                <option value="1day">1 hari</option>
+                <option value="3mo" selected>3 bulan</option>
+                <option value="6mo">6 bulan</option>
+                <option value="1y">1 tahun</option>
+            </select>
+        </label>
+        <label class="check"><input type="checkbox" id="adaptive"> Ambang volume adaptif (0.5σ)</label>
+        <button id="load" type="button">Ukur divergensi</button>
+        <span id="status" class="status">Siap.</span>
+    </section>
+
+    <section class="card">
+        <div class="card-k">SINYAL KANONIK ENGINE · TF OPERASIONAL (15M) · /api/v2/ticker-orchestrate → volume_flow</div>
+        <div class="verdict-row">
+            <div id="canon-verdict" class="verdict">—</div>
+            <div class="spread-wrap">
+                <div class="spread-label">D = slope harga − slope volume (%/bar)</div>
+                <div id="canon-bar" class="spread"><i></i><b></b></div>
+                <div id="canon-spread" class="spread-num">—</div>
+            </div>
+        </div>
+        <div id="canon-detail" class="detail">Belum ada data.</div>
+    </section>
+
+    <section class="grid2">
+        <div class="card">
+            <div class="card-k">EARLY FLAG · 10 BAR (HISTORY · EKSPERIMEN)</div>
+            <div id="fast-verdict" class="verdict small">—</div>
+            <div id="fast-detail" class="detail">—</div>
+        </div>
+        <div class="card">
+            <div class="card-k">KONFIRMASI · 20 BAR (DERET KANONIK TF CHART)</div>
+            <div id="slow-verdict" class="verdict small">—</div>
+            <div id="slow-detail" class="detail">—</div>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-k">SLOPE PER BAR · 60 BAR TERAKHIR (GARIS TENGAH = 0)</div>
+        <svg id="chart" viewBox="0 0 640 180" preserveAspectRatio="none" role="img" aria-label="Grafik slope harga dan volume"></svg>
+        <div class="legend">
+            <span><i class="dot price"></i>slope harga (%/bar)</span>
+            <span><i class="dot vol"></i>slope volume (%/bar)</span>
+            <span><i class="box diverg"></i>area divergen (tanda berlawanan)</span>
+            <span class="note"> bereksperimen; produksi tetap memakai angka kanonik.</span>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="card-k">KONTRAK KANONIK (TANPA HITUNG ULANG)</div>
+        <div id="fields" class="fields">—</div>
+    </section>
+</main>
+<script src="vpd.js"></script>
+</body>
+</html>

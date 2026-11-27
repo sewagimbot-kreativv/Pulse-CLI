@@ -28,6 +28,7 @@ from pulse.core.analysis.relative_strength import compute_relative_strength
 from pulse.core.analysis.smc import build_smc_execution_context
 from pulse.core.analysis.technical import TechnicalAnalyzer
 from pulse.core.analysis.volume_flow import analyze_volume_flow
+from pulse.core.analysis.vpd_series import vpd_payload_from_df
 from pulse.core.data.yfinance import YFinanceFetcher
 from pulse.core.decision_gate import build_decision_gate
 from pulse.core.trading_plan import TradingPlanGenerator
@@ -324,6 +325,13 @@ class PulseCoreOrchestrator:
                 is_heavy_dump=bool(getattr(technical, "is_heavy_dump", False)),
                 is_healthy_pullback=bool(getattr(technical, "is_healthy_pullback", False)),
             )
+            # Satu hitung deret divergensi + event high-kering pada TF operasional.
+            # Salin dari memo `_FLOW_CACHE` agar tidak memutasi objek bersama.
+            volume_flow = dict(volume_flow)
+            vpd_payload = vpd_payload_from_df(vf_source)
+            # Jangan ekspos key kosong: deret butuh >=20 bar pada TF operasional.
+            if vpd_payload.get("series"):
+                volume_flow.update(vpd_payload)
         except Exception as e:
             log.debug(f"Volume flow tidak tersedia untuk {ticker}: {e}")
             volume_flow = {}
@@ -436,10 +444,15 @@ class PulseCoreOrchestrator:
                 ticker,
                 stock=stock,
                 technical=technical,
-                bandar_avg_cost=bandar_avg,
+                # Mode advisory memakai anchor bandar kanonik milik generator
+                # (sama seperti FIOS Deepdive) agar ENTRY/SL/TP price scale
+                # identik dengan teks deepdive. `bandar_avg` dari engine tetap
+                # dipakai untuk verdict/flow, bukan untuk level plan.
+                bandar_avg_cost=None,
                 kalman_atr=kalman_atr,
                 smc_context=smc_context,
                 mtf_context=mtf_context,
+                confluence_mode="advisory",
             )
         except Exception as e:
             log.warning(f"Trading plan error in orchestrator: {e}")
@@ -679,6 +692,7 @@ class PulseCoreOrchestrator:
                 "rr_ratio": plan.rr_ratio_tp1,
                 "plan_basis": getattr(plan, "plan_basis", "technical"),
                 "net_rr": getattr(plan, "net_rr", None),
+                "confluence": getattr(plan, "confluence", None),
                 "smc_context": getattr(plan, "smc_context", None)
                 or ({k: v for k, v in smc_context.items() if k != "zone"}
                     if smc_context and smc_context.get("valid") else None),

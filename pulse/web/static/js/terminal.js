@@ -17,7 +17,11 @@
                 const label = document.getElementById('active-agent-label');
                 if (label && model) label.textContent = model;
                 document.querySelectorAll('.agent-dropdown-item').forEach(function (btn) {
-                    btn.classList.remove('active');
+                    // Tandai opsi yang benar-benar dipakai backend (bisa jadi
+                    // model dari .env yang tidak ada di daftar dropdown).
+                    btn.classList.toggle(
+                        'active', !!model && btn.getAttribute('data-model') === model
+                    );
                 });
             } catch (err) {
                 console.warn('Model label sync skipped:', err);
@@ -746,10 +750,14 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ message: `/models ${modelId}` })
-            }).then(res => res.json()).then(() => {
+            }).then(res => res.json()).then((data) => {
+                if (data && data.error) throw new Error(data.error);
+                // Label diambil dari backend, bukan asumsi UI: /models bisa gagal
+                // atau meta guard bisa menolak perintah tersebut.
+                return syncActiveAgentModel();
+            }).then(() => {
                 const activeLabel = document.getElementById('active-agent-label');
-                if (activeLabel) activeLabel.innerText = modelId;
-                showToast(`⚡ AI Agent switched to ${toastMsg}`);
+                showToast(`⚡ AI Agent: ${activeLabel ? activeLabel.innerText : modelId}`);
             }).catch(err => {
                 console.error('Failed to switch agent model:', err);
                 showToast(`❌ Failed to switch AI Agent model`, true);

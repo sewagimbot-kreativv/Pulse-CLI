@@ -1,0 +1,44 @@
+/* VPD Rail — divergensi slope harga vs volume, elemen di luar canvas chart. */
+.vpd-rail {
+    flex: 0 0 64px;
+    min-height: 64px;
+    display: flex;
+    flex-direction: column;
+    padding: 4px 0 2px;
+    background: var(--panel, #111a18);
+    border-top: 1px solid var(--grid-line, #24332f);
+}
+.vpd-rail-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 10px;
+    font: 10px var(--mono, ui-monospace, monospace);
+    color: var(--tx-muted, #8fa79d);
+    white-space: nowrap;
+    overflow: hidden;
+}
+#vpd-rail-verdict { font-weight: 700; color: var(--tx-primary, #e7efe9); }
+#vpd-rail-verdict.neg { color: var(--neg, #F87171); }
+#vpd-rail-verdict.pos { color: var(--pos, #34d399); }
+#vpd-rail-verdict.accent { color: var(--accent, #5eead4); }
+#vpd-rail-verdict.warn { color: var(--warn, #fbbf24); }
+#vpd-rail-svg { display: block; height: 40px; cursor: crosshair; }
+.vpd-rail.is-hover #vpd-rail-detail { color: var(--tx-primary, #e7efe9); }
+
+.vpd-div-alert {
+    display: none;
+    position: absolute;
+    left: 12px;
+    top: 54px;
+    z-index: 6;
+    padding: 4px 9px;
+    border: 1px solid rgba(248, 113, 113, 0.5);
+    border-radius: 5px;
+    background: rgba(86, 24, 24, 0.78);
+    color: var(--neg, #F87171);
+    font: 10px var(--mono, ui-monospace, monospace);
+    pointer-events: none;
+}
+.arch-tel-v.vpd-alert { color: var(--neg, #F87171) !important; }

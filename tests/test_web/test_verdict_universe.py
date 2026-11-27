@@ -21,6 +21,39 @@ def test_universe_preset_sudah_diperluas():
         assert code in universe
 
 
+def test_prewarm_verdict_tidak_memanggil_cio_thesis(monkeypatch):
+    """Prewarm 56 ticker tidak boleh membakar 56 panggilan LLM CIO."""
+    calls = {}
+
+    class FakeOrchestrator:
+        async def get_orchestrated_ticker_state(
+            self, ticker, period="3mo", **kwargs
+        ):
+            calls.update(ticker=ticker, period=period, **kwargs)
+            return {"success": True}
+
+    monkeypatch.setattr(server, "get_orchestrator", lambda: FakeOrchestrator())
+    # Thread prewarm di _verdict_screener() hanya menutup coroutine, tidak
+    # menjalankannya — supaya hanya pemanggilan eksplisit di bawah yang tercatat.
+    monkeypatch.setattr(server, "run_async", lambda coro: coro.close())
+
+    old = server.ChartServerHandler._verdict_screener_singleton
+    server.ChartServerHandler._verdict_screener_singleton = None
+    try:
+        screener = server.ChartServerHandler._verdict_screener()
+        import asyncio
+
+        asyncio.run(screener._analyze("BBCA"))
+        assert calls == {
+            "ticker": "BBCA",
+            "period": "3mo",
+            "style": "swing",
+            "include_thesis": False,
+        }
+    finally:
+        server.ChartServerHandler._verdict_screener_singleton = old
+
+
 def test_post_universe_menormalisasi_kode_dari_watchlist(monkeypatch):
     class FakeScreener:
         def __init__(self):

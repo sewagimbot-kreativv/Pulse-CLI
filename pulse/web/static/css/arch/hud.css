@@ -12,11 +12,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 4px 10px;
+    padding: 2px 10px;
     background: var(--canvas);
     border-bottom: 1px solid var(--grid-line);
     font-family: var(--mono);
-    font-size: 10px;
+    font-size: 9.5px;
     color: var(--tx-primary);
 }
 
@@ -263,3 +263,21 @@ html[data-layout="arch"] ::-webkit-scrollbar { width: 4px; height: 4px; }
 html[data-layout="arch"] ::-webkit-scrollbar-track { background: var(--canvas); }
 html[data-layout="arch"] ::-webkit-scrollbar-thumb { background: var(--grid-line); border-radius: 2px; }
 html[data-layout="arch"] ::-webkit-scrollbar-thumb:hover { background: var(--grid-focus); }
+
+/* ---------------------------------------- QUICK PILL → FOOTER (ARCH) ------
+   adapter.js memindahkan #arch-quick ke #arch-foot. Di footer pill menjadi
+   kontrol inline, tidak lagi absolute di atas chart/rail VPD. */
+html[data-layout="arch"] .arch-quick {
+    position: static;
+    transform: none;
+    z-index: auto;
+    order: -1;
+    height: 20px;
+    padding: 0 3px;
+    box-shadow: none;
+}
+html[data-layout="arch"] .arch-quick button,
+html[data-layout="arch"] .arch-quick .arch-q-open { height: 18px; }
+html[data-layout="arch"] .arch-quick .arch-q-step { width: 18px; font-size: 12px; }
+html[data-layout="arch"] .arch-quick .arch-q-open { padding: 0 6px; font-size: 9.5px; }
+html[data-layout="arch"] .arch-quick .arch-q-sep { height: 12px; }

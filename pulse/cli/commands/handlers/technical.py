@@ -95,8 +95,10 @@ class TechnicalCommandHandler(BaseCommandHandler):
             ticker,
             stock=stock,
             technical=technical,
-            bandar_avg_cost=bandar_avg,
+            # Anchor bandar kanonik milik generator = sama dengan chart & deepdive.
+            bandar_avg_cost=None,
             kalman_atr=kalman_atr,
+            confluence_mode="advisory",
         )
 
         # Dynamic Alert Evaluation

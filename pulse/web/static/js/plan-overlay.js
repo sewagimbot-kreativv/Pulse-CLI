@@ -89,7 +89,8 @@
         // Ringkasan 5 detik: status posisi dalam istilah Inggris yang umum.
         // Status harus selaras dengan verdict — jangan bilang "trend jalan" saat
         // keputusan sistem adalah AVOID / CASH.
-        function resolvePosition(price, entry, sl, tp1, tp2, tone) {
+        function resolvePosition(price, entry, sl, tp1, tp2, tone, refPrice) {
+            const base = refPrice || entry || price;
             if (!price || !entry) return { label: 'NO PLAN DATA', detail: 'Waiting for orchestrator' };
             if (sl && price <= sl) return { label: 'STOP HIT', detail: 'Exit / no new entry' };
             if (tone === 'danger') {
@@ -103,7 +104,7 @@
                 if (tp2 && price >= tp2) return { label: 'TP2 HIT', detail: 'Book profit / trail stop' };
                 return { label: 'TP1 HIT', detail: 'Partial exit · trail to TP2' };
             }
-            const toTp1 = tp1 ? ((tp1 - price) / price) * 100 : null;
+            const toTp1 = tp1 ? ((tp1 - base) / base) * 100 : null;
             const fromEntry = ((price - entry) / entry) * 100;
             const detail = tp1
                 ? `TP1 ${fmtIDR(tp1)} (+${toTp1.toFixed(1)}%) · SL ${fmtIDR(sl || entry)}`
@@ -148,15 +149,15 @@
             const mtf = (data && data.mtf) || {};
             const price = (data && data.price) || (lastFetchedCandles.length ? lastFetchedCandles[lastFetchedCandles.length - 1].close : 0);
 
-            // Level SMC/price-action sudah dihitung sekali di backend. Pakai bila
-            // valid; jika tidak, turun ke plan teknikal biasa (nol fetch tambahan).
-            const smc = (plan.smc_context && plan.smc_context.valid) ? plan.smc_context : null;
-            const entry = (smc && smc.entry) || plan.entry_price || null;
-            const sl = (smc && smc.sl) || plan.stop_loss || null;
-            const tp1 = (smc && smc.tp) || plan.tp1 || null;
+            // Satu sumber level: plan headline orchestrator = angka FIOS Deepdive.
+            // SMC/MTF sekarang advisory: garis ZONA + info, tidak menimpa ENTRY/SL/TP.
+            const entry = plan.entry_price || null;
+            const sl = plan.stop_loss || null;
+            const tp1 = plan.tp1 || null;
             const tp2 = plan.tp2 || null;
             const rr = (plan.net_rr !== undefined && plan.net_rr !== null)
                 ? plan.net_rr : plan.rr_ratio;
+            const confluence = plan.confluence || null;
             const stretch = (kalman.stretch_pct !== undefined) ? kalman.stretch_pct : null;
             const confidence = (verdict.confidence !== undefined) ? verdict.confidence : (plan.confidence !== undefined ? plan.confidence : null);
             const action = verdict.action || plan.action || plan.trade_quality || 'WATCH';
@@ -205,7 +206,9 @@
             if (levelsOn) {
                 addLine(tp2, '#2ea043', 'TP2', true, true);
                 addLine(tp1, '#3fb950', 'TP1', true, true);
-                addLine(entry, '#e3b341', 'ENTRY', false, true);
+                addLine(entry, '#e3b341',
+                    (plan.entry_type && plan.entry_type !== 'market') ? 'ENTRY LIMIT' : 'ENTRY',
+                    false, true);
                 addLine(sl, '#f85149', 'SL', true, true);
                 // Zona entry konfluensi MTF (bila tersedia) — dua batas tanpa label
                 // sumbu agar poros harga tidak bertumpuk.
@@ -251,11 +254,23 @@
             // tetapi tidak mengganggu visual overlay di chart.
             if (archMetricsEl) {
                 if (levelsOn) {
-                    archMetricsEl.innerHTML = '';
+                    const info = [];
+                    if (confluence && confluence.valid) {
+                        if (confluence.zone_low && confluence.zone_high) {
+                            info.push(`<em>ZONA</em> ${fmtIDR(confluence.zone_low)}–${fmtIDR(confluence.zone_high)}`);
+                        }
+                        info.push(`<em>KONFLUENSI</em> ${confluence.basis || 'MTF/SMC'}`);
+                        if (confluence.net_rr !== null && confluence.net_rr !== undefined) {
+                            info.push(`<em>netRR</em> 1:${Number(confluence.net_rr).toFixed(1)}`);
+                        }
+                    }
+                    archMetricsEl.innerHTML = info.join('<span class="hud-sep">·</span>');
                 } else {
                     const parts = ['<em>LEVELS</em> OFF'];
                     if (rr) parts.push(`<em>R:R</em> 1:${Number(rr).toFixed(1)}${plan.net_rr ? ' net' : ''}`);
-                    if (smc) parts.push(`<em>SMC</em> ${smc.retesting ? 'retest' : 'limit'}`);
+                    if (confluence && confluence.valid) {
+                        parts.push(`<em>SMC</em> ${confluence.retesting ? 'retest' : 'limit'}`);
+                    }
                     if (mtf.decision && mtf.decision.tf_operational) {
                         parts.push(`<em>MTF</em> ${mtf.decision.tf_operational} ${mtf.decision.trend || ''}`.trim());
                     }
@@ -270,7 +285,7 @@
                     positionEl.textContent = '';
                     nextEl.textContent = '';
                 } else {
-                    const pos = resolvePosition(price, entry, sl, tp1, tp2, toneInfo.tone);
+                    const pos = resolvePosition(price, entry, sl, tp1, tp2, toneInfo.tone, plan.entry_price);
                     positionEl.textContent = pos.label;
                     nextEl.textContent = pos.detail;
                 }

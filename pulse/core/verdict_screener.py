@@ -18,6 +18,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from pulse.core.verdict_label import deepdive_from_state
+
 # Ambang sementara untuk cabang ACCUMULATE yang ambigu. Bukan probabilitas
 # terkalibrasi — akan diganti oleh p_hit/expected_net dari funnel (Run 5+).
 ACCUMULATE_CONF_FLOOR = 70
@@ -130,6 +132,10 @@ def build_row(ticker: str, state: dict[str, Any]) -> dict[str, Any]:
     is_index = ticker in INDEX_TICKERS
     verdict_label = classify_verdict(action, confidence)
 
+    # Label Deepdive berasal dari fungsi yang SAMA dengan /analyze. Ekstraksi
+    # input ada di modul bersama — tanpa fetch Stockbit/LLM tambahan.
+    deepdive = deepdive_from_state(state, is_index=is_index)
+
     return {
         "ticker": ticker,
         "name": company["name"],
@@ -141,6 +147,10 @@ def build_row(ticker: str, state: dict[str, Any]) -> dict[str, Any]:
         "action": action,
         "phase": verdict.get("phase"),
         "volume_confirmation": verdict.get("volume_confirmation"),
+        "tier": deepdive["tier"],
+        "deepdive_label": deepdive["deepdive_label"],
+        "is_strong_buy": deepdive["is_strong_buy"],
+        "is_buy": deepdive["is_buy"],
         "is_index": is_index,
         "status": "ready",
     }
@@ -181,6 +191,14 @@ class VerdictScreener:
             updated = self._updated_at
             universe = list(self._universe)
         rows.sort(key=lambda r: (not r.get("is_index"), r.get("status") != "ready", r["ticker"]))
+        # Ringkasan murni dari baris yang sudah ada — nol I/O, nol token LLM.
+        summary = {
+            "strong_buy": sum(1 for r in rows if r.get("is_strong_buy")),
+            "buy": sum(1 for r in rows if r.get("tier") == "BUY"),
+            "wait": sum(1 for r in rows if r.get("tier") == "WAIT"),
+            "avoid": sum(1 for r in rows if r.get("tier") == "AVOID"),
+            "pending": len(pending),
+        }
         return {
             "success": True,
             "results": rows,
@@ -190,6 +208,7 @@ class VerdictScreener:
             "ready": len(rows),
             "updated_at": updated,
             "cache_age_s": round(time.time() - updated, 1) if updated else None,
+            "summary": summary,
         }
 
     def _start_prewarm_locked(self, targets: list[str], ignore_busy: bool = False) -> bool:
@@ -263,6 +282,10 @@ class VerdictScreener:
                 "action": None,
                 "phase": None,
                 "volume_confirmation": None,
+                "tier": "WAIT",
+                "deepdive_label": None,
+                "is_strong_buy": False,
+                "is_buy": False,
                 "is_index": ticker in INDEX_TICKERS,
                 "status": "error",
                 "error": str(exc)[:180],

@@ -62,6 +62,48 @@ def test_build_row_mengambil_semua_field_tampilan():
     assert row["is_index"] is False
 
 
+def test_build_row_menyertakan_tier_deepdive():
+    from pulse.core.verdict_label import deepdive_recommendation
+
+    state = {
+        "name": "PT Bank Central Asia Tbk",
+        "price": 5875,
+        "verdict": {
+            "action": "STRONG BUY / RIDE",
+            "confidence": 88,
+            "phase": "MARKUP (SWEET SPOT)",
+        },
+        "plan": {"trade_quality": "EXCELLENT", "rr_ratio": 2.6},
+        "bandarmology": {"foreign_net_total": 5e9},
+        "decision_gate": {"veto": False},
+    }
+    row = build_row("BBCA", state)
+    assert row["tier"] == "STRONG_BUY"
+    assert row["is_strong_buy"] is True
+    assert row["is_buy"] is True
+    assert row["deepdive_label"] == deepdive_recommendation(
+        trade_quality="EXCELLENT", rr=2.6, foreign_net=5e9
+    )["recom"]
+
+
+def test_snapshot_summary_strong_buy():
+    screener = VerdictScreener(analyze=lambda t: None, universe=["BBCA"], submit=_run_inline)
+    screener._rows = {
+        "BBCA": build_row("BBCA", {
+            "verdict": {"action": "STRONG BUY / RIDE", "confidence": 88},
+            "plan": {"trade_quality": "EXCELLENT", "rr_ratio": 2.6},
+            "bandarmology": {"foreign_net_total": 5e9},
+        }),
+        "ANTM": build_row("ANTM", {
+            "verdict": {"action": "AVOID / CASH", "confidence": 90, "phase": "MARKDOWN"},
+        }),
+    }
+    snap = screener.snapshot()
+    assert snap["summary"]["strong_buy"] == 1
+    assert snap["summary"]["avoid"] == 1
+    assert snap["summary"]["pending"] == 0
+
+
 def test_baris_index_tidak_mengarang_confidence():
     state = {"name": "IDX COMPOSITE", "sector": "INDEKS", "price": 5152.48,
              "change_pct": -0.8, "verdict": {}}
@@ -69,6 +111,8 @@ def test_baris_index_tidak_mengarang_confidence():
     assert row["is_index"] is True
     assert row["confidence"] is None
     assert row["verdict"] == "WAIT"
+    assert row["tier"] == "WAIT"
+    assert row["is_strong_buy"] is False  # indeks bukan saham
 
 
 def _run_inline(coro):

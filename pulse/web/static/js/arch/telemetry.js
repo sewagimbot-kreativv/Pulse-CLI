@@ -4,7 +4,8 @@
 //
 // Sumber tunggal (nol fetch baru):
 //   - getOrchestratorData(ticker) → dow.* (promise ter-cache di orchestrator.js)
-//   - detectOBVDivergence() / detectVPDivergence() → fungsi chart.js
+//   - detectOBVDivergence() → fungsi chart.js (OBV lokal, Tier-A)
+//   - volume_flow → payload orchestrator (VPD KANONIK; chart.js tidak diubah)
 // Nilai yang tidak tersedia ditampilkan '—' (bukan angka karangan).
 // Panel ini SELALU ditampilkan: tidak ada lagi toggle Flow yang mematikannya.
 // ==========================================================================
@@ -25,14 +26,15 @@
         bearish: 'Bearish (distribusi)',
         none: 'Tidak ada divergence'
     };
-    var VPD_LABEL = {
-        bullish: 'Bullish (harga turun, volume naik)',
-        bearish: 'Bearish (harga naik, volume turun)',
-        confirm: 'Konfirmasi (harga & volume searah)',
-        none: 'Tidak ada sinyal'
+    // VPD mengikuti 4 state kanonik volume_flow.py — bukan duplikat chart.js.
+    var VPD_STATE = {
+        ABSORPTION: { text: 'DIVERGEN BULLISH', cls: 'pos' },
+        EXHAUSTION: { text: 'DIVERGEN BEARISH', cls: 'neg' },
+        CONFIRM:    { text: 'KONFIRMASI INFLOW', cls: 'accent' },
+        NEUTRAL:    { text: 'NETRAL', cls: 'warn' }
     };
 
-    var state = { ticker: null, lastData: null };
+    var state = { ticker: null, lastData: null, vf: null };
 
     function byId(id) { return document.getElementById(id); }
 
@@ -45,6 +47,7 @@
                     '<div class="arch-tel-k">' + c.k + '</div>' +
                     '<div class="arch-tel-v mono" id="arch-tel-' + c.id + '-v">\u2014</div>' +
                     '<div class="arch-tel-d" id="arch-tel-' + c.id + '-d">menunggu data</div>' +
+                    (c.id === 'vpd' ? '<div class="arch-vpd-bar" id="arch-tel-vpd-bar"><i></i><b></b></div>' : '') +
                     '</div>';
             }).join('') + '</div>';
     }
@@ -57,6 +60,43 @@
             v.className = 'arch-tel-v mono' + (cls ? ' ' + cls : '');
         }
         if (d) d.textContent = desc;
+    }
+
+    function fmtPct(v) {
+        var n = Number(v) || 0;
+        return (n >= 0 ? '+' : '') + n.toFixed(2) + '%';
+    }
+
+    // Spread D = slope harga - slope volume (sama-sama %/bar), 0-centered.
+    function applySpread(d, p, v, cls) {
+        var bar = byId('arch-tel-vpd-bar');
+        if (!bar) return;
+        var fill = bar.querySelector('b');
+        if (!fill) return;
+        var scale = 2 * Math.max(Math.abs(p || 0), Math.abs(v || 0), 0.5);
+        var width = Math.min(Math.abs(d || 0) / scale, 1) * 50;
+        fill.style.width = width.toFixed(2) + '%';
+        fill.style.left = (d >= 0 ? 50 : 50 - width).toFixed(2) + '%';
+        fill.className = cls || '';
+    }
+
+    // Satu-satunya sumber VPD di UI: volume_flow dari engine (Calculate Once).
+    function renderVpd(vf) {
+        var info = VPD_STATE[String((vf && vf.vpd_state) || '')] || null;
+        if (!info) {
+            set('vpd', '\u2014', 'Menunggu volume_flow dari engine', '');
+            applySpread(0, 0, 0, '');
+            return;
+        }
+        var p = Number(vf.p_pct) || 0;
+        var v = Number(vf.v_pct) || 0;
+        var d = p - v;
+        var cp = (vf.close_pos === null || vf.close_pos === undefined)
+            ? '\u2014' : Number(vf.close_pos).toFixed(2);
+        set('vpd', info.text + ' · Δ' + fmtPct(d),
+            'Harga ' + fmtPct(p) + '/bar · volume ' + fmtPct(v) + '/bar · close ' + cp,
+            info.cls);
+        applySpread(d, p, v, info.cls);
     }
 
     function fmtFlow(v) {
@@ -80,16 +120,14 @@
                 obv === 'bullish' ? 'pos' : (obv === 'bearish' ? 'neg' : ''));
         }
 
-        if (typeof window.detectVPDivergence === 'function') {
-            var vpd = window.detectVPDivergence(src);
-            set('vpd', VPD_LABEL[vpd.signal] || vpd.signal || '\u2014',
-                vpd.detail || 'Konflik tren harga vs volume (pivot-based)',
-                vpd.signal === 'bullish' ? 'pos' : (vpd.signal === 'bearish' ? 'neg' : ''));
-        }
+        // VPD sengaja TIDAK dihitung lokal: chart.js memakai rel-vol & bisa
+        // membaca HA sintetis tanpa guardrail doktrin. Sinyal menunggu engine.
     }
 
     function renderOrchestrator(data) {
         state.lastData = data || null;
+        state.vf = (data && data.volume_flow) || null;
+        renderVpd(state.vf);
         var dow = (data && data.dow) || {};
 
         if (dow.phase) {
@@ -123,11 +161,18 @@
         state.ticker = t;
         build();
         renderLocalDivergence();
+        renderVpd(null); // jangan tampilkan state ticker lama saat fetch berjalan
+        state.vf = null;
 
-        if (typeof window.getOrchestratorData !== 'function') return;
+        if (typeof window.getOrchestratorData !== 'function') {
+            renderVpd(null);
+            return;
+        }
         window.getOrchestratorData(t).then(function (d) {
             if (state.ticker !== t) return; // guard anti-race
             if (!d || d.success === false) {
+                state.vf = null;
+                renderVpd(null);
                 set('asing', '\u2014', 'Orchestrator belum merespons', '');
                 set('smart', '\u2014', 'Orchestrator belum merespons', '');
                 set('prov', '\u2014', 'Tanpa payload orchestrator', '');

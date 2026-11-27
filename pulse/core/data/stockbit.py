@@ -58,6 +58,8 @@ class StockbitClient:
         self._token: str | None = None
         self._token_loaded_at: float | None = None
         self._disk_cache = None
+        self.last_status_code: int | None = None
+        self.last_error_reason: str | None = None
 
     @property
     def disk_cache(self):
@@ -83,23 +85,29 @@ class StockbitClient:
         token = token.replace("\r", "").replace("\n", "").replace(" ", "").replace("\t", "")
         return token or None
 
-    def _load_token(self) -> str | None:
-        """Muat token dari secrets.json (rujukan utama) atau .env (fallback).
+    def _read_authoritative_token(self) -> str | None:
+        """Baca token resmi dari secrets.json (utama) lalu env (fallback).
 
-        Read path sengaja TIDAK menulis file dan TIDAK memanggil
-        load_dotenv(override=True): token yang baru dikunci tidak boleh kembali
-        ke token lama hanya karena .env belum tersinkron.
+        TIDAK menulis file dan TIDAK memanggil load_dotenv(override=True).
+        Dipakai ulang oleh _load_token() dan deteksi rotasi di property token()
+        agar klien lama tidak terus memakai token yang sudah dicabut.
         """
         file_token = None
         if self.secrets_file.exists():
             try:
                 with open(self.secrets_file) as f:
-                    file_token = self.clean_and_repair_token((json.load(f) or {}).get("access_token"))
+                    file_token = self.clean_and_repair_token(
+                        (json.load(f) or {}).get("access_token")
+                    )
             except Exception as e:
                 log.debug(f"Could not read secrets file: {e}")
 
         env_token = self.clean_and_repair_token(os.getenv("STOCKBIT_TOKEN"))
-        selected_token = file_token or env_token
+        return file_token or env_token
+
+    def _load_token(self) -> str | None:
+        """Muat token dari secrets.json (rujukan utama) atau .env (fallback)."""
+        selected_token = self._read_authoritative_token()
         if not selected_token:
             log.warning(f"No token found. Set STOCKBIT_TOKEN env var or create {self.secrets_file}")
             return None
@@ -109,9 +117,10 @@ class StockbitClient:
         self._token_loaded_at = time.time()
         os.environ["STOCKBIT_TOKEN"] = selected_token
 
-        if expiry is None or expiry > datetime.now():
-            StockbitClient._last_status_code = 200
-        else:
+        # Jangan menyentuh _last_status_code di sini. Membaca status oleh
+        # endpoint hanya boleh melaporkan hasil request, bukan mereset sinyal
+        # HTTP 401 dari request broker yang baru saja gagal.
+        if expiry is not None and expiry <= datetime.now():
             log.warning(f"Stockbit token is expired (expired at {expiry})")
         return self._token
 
@@ -222,8 +231,9 @@ class StockbitClient:
         source = "environment" if env_token and env_token == self._token else "file"
 
         expiry = self.get_token_expiry()
-        last_code = getattr(StockbitClient, "_last_status_code", 200)
-        is_valid = (expiry is None or expiry > datetime.now()) and last_code != 401
+        # Validitas token ditentukan oleh JWT itu sendiri, bukan status HTTP
+        # global dari request lain di thread yang sama.
+        is_valid = expiry is None or expiry > datetime.now()
         hours_remaining = None
         if expiry:
             hours_remaining = (expiry - datetime.now()).total_seconds() / 3600
@@ -399,14 +409,27 @@ class StockbitClient:
 
     @property
     def token(self) -> str | None:
-        """Get current access token, auto-reloading if expired or missing."""
+        """Get current access token, auto-reloading saat sumber berubah."""
         if not self._token:
             self._load_token()
-        else:
-            expiry = self.get_token_expiry(self._token)
-            if expiry and expiry <= datetime.now():
-                log.debug("Cached Stockbit token has expired. Reloading...")
-                self._load_token()
+            return self._token
+
+        expiry = self.get_token_expiry(self._token)
+        if expiry and expiry <= datetime.now():
+            log.debug("Cached Stockbit token has expired. Reloading...")
+            self._load_token()
+            return self._token
+
+        # Token harian bisa dicabut sebelum klaim exp lokal lewat. Bandingkan
+        # sidik jari sumber resmi, bukan hanya waktu kedaluwarsa lokal.
+        authoritative = self._read_authoritative_token()
+        if (
+            authoritative
+            and self.token_fingerprint(authoritative)
+            != self.token_fingerprint(self._token)
+        ):
+            log.debug("Stockbit token fingerprint changed. Reloading...")
+            self._load_token()
         return self._token
 
     @property
@@ -536,6 +559,7 @@ class StockbitClient:
             BrokerSummary object or None if failed
         """
         if not self.is_authenticated:
+            self.last_error_reason = "NO_TOKEN"
             log.error("Not authenticated. Run authentication first.")
             return None
 
@@ -564,13 +588,21 @@ class StockbitClient:
                     headers=self._get_headers(),
                     params=params,
                 )
-                StockbitClient._last_status_code = response.status_code
+                self.last_status_code = StockbitClient._last_status_code = response.status_code
+                self.last_error_reason = None
 
-                if response.status_code == 401:
+                if response.status_code in (401, 403):
+                    self.last_error_reason = "TOKEN_REJECTED"
                     log.error("Token expired! Please run authentication again.")
                     return None
 
+                if response.status_code == 429:
+                    self.last_error_reason = "RATE_LIMITED"
+                    log.error(f"Rate limited for {ticker}: {response.status_code}")
+                    return None
+
                 if response.status_code != 200:
+                    self.last_error_reason = "UPSTREAM_ERROR"
                     log.error(f"Failed to fetch {ticker}: {response.status_code}")
                     return None
 
@@ -790,6 +822,7 @@ class StockbitClient:
         from datetime import timedelta
 
         if not self.is_authenticated:
+            self.last_error_reason = "NO_TOKEN"
             log.error("Not authenticated. Run authentication first.")
             return []
 
@@ -804,6 +837,8 @@ class StockbitClient:
         results = []
         trading_days_found = 0
         days_checked = 0
+        self.last_status_code = None
+        self.last_error_reason = None
         max_days_to_check = days * 2  # Account for weekends/holidays
         today_str = datetime.now().strftime("%Y-%m-%d")
 
@@ -844,11 +879,15 @@ class StockbitClient:
                         headers=self._get_headers(),
                         params=params,
                     )
-                    StockbitClient._last_status_code = response.status_code
+                    self.last_status_code = StockbitClient._last_status_code = response.status_code
 
-                    if response.status_code == 401:
+                    if response.status_code in (401, 403):
+                        self.last_error_reason = "TOKEN_REJECTED"
                         log.error("Token expired!")
                         break
+
+                    if response.status_code == 429:
+                        self.last_error_reason = "RATE_LIMITED"
 
                     if response.status_code == 200:
                         data = response.json()
@@ -886,6 +925,8 @@ class StockbitClient:
 
         # Sort by date (oldest first)
         results.sort(key=lambda x: x.date)
+        if not results and not self.last_error_reason:
+            self.last_error_reason = "NO_DATA"
 
         log.info(f"Fetched {len(results)} days of broker data for {ticker}")
         return results

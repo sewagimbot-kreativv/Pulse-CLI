@@ -217,24 +217,24 @@
     border-top: 1px solid var(--grid-line);
 }
 
+/* Satu baris 6 kolom: telemetri tidak boleh memakan dua baris tinggi chart. */
 .arch-tel-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
 .arch-tel-cell {
-    padding: 6px 10px;
+    padding: 3px 8px;
     border-right: 1px solid var(--grid-line);
-    border-bottom: 1px solid var(--grid-line);
+    border-bottom: 0;
     min-width: 0;
 }
 
-.arch-tel-cell:nth-child(3n) { border-right: 0; }
-.arch-tel-cell:nth-child(n + 4) { border-bottom: 0; }
+.arch-tel-cell:nth-child(6n) { border-right: 0; }
 
 .arch-tel-k {
     font-family: var(--mono);
-    font-size: 9px;
+    font-size: 8px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--tx-muted);
@@ -242,7 +242,7 @@
 
 .arch-tel-v {
     margin-top: 1px;
-    font-size: 11.5px;
+    font-size: 10px;
     font-weight: 600;
     color: var(--tx-primary);
     white-space: nowrap;
@@ -258,12 +258,44 @@
 
 .arch-tel-d {
     margin-top: 1px;
-    font-size: 10px;
+    font-size: 9px;
     color: var(--tx-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* VPD: spread D = slope harga - slope volume, 0-centered. */
+.arch-vpd-bar {
+    position: relative;
+    height: 4px;
+    margin-top: 4px;
+    background: var(--grid-line);
+    border-radius: 2px;
+}
+.arch-vpd-bar i {
+    position: absolute;
+    left: 50%;
+    top: -2px;
+    width: 1px;
+    height: 8px;
+    background: var(--tx-muted);
+    opacity: 0.7;
+}
+.arch-vpd-bar b {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 0;
+    height: 4px;
+    background: var(--tx-muted);
+    border-radius: 2px;
+    transition: left 0.2s ease, width 0.2s ease;
+}
+.arch-vpd-bar b.pos { background: var(--pos); }
+.arch-vpd-bar b.neg { background: var(--neg); }
+.arch-vpd-bar b.warn { background: var(--warn); }
+.arch-vpd-bar b.accent { background: var(--chartreuse); }
 
 /* Aturan @media 1100px (telemetri 2 kolom) ada di css/arch/responsive.css. */
 

@@ -7,15 +7,15 @@
 (function () {
     'use strict';
 
+    // Ganti Emiten & ANALITIK sekarang berupa tombol klik di .arch-quick
+    // (dipindah ke footer oleh adapter.js), jadi petunjuknya tidak diulang.
     var FOOT_KEYS = [
-        '<kbd class="arch-kbd">[/]</kbd> Ganti Emiten',
         '<kbd class="arch-kbd">[&#8593;/&#8595;]</kbd> Watchlist',
         '<kbd class="arch-kbd">[1-9]</kbd> Timeframe',
         '<kbd class="arch-kbd">[H]</kbd> Heikin Ashi',
         '<kbd class="arch-kbd">[L]</kbd> Level Plan',
         '<kbd class="arch-kbd">[W]</kbd> Watchlist',
         '<kbd class="arch-kbd">[P]</kbd> Decision',
-        '<kbd class="arch-kbd">[A]</kbd> Analitik',
         '<kbd class="arch-kbd">[&#8984;K]</kbd> Perintah'
     ];
 

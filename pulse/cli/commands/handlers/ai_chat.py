@@ -30,7 +30,6 @@ class AIChatCommandHandler(BaseCommandHandler):
         from pulse.core.analysis.bandarmology import BandarmologyEngine
         from pulse.core.data.stockbit import StockbitClient
         from pulse.core.sapta import SaptaEngine
-        from pulse.core.trading_plan import TradingPlanGenerator
 
         # 1. Fetch Stock Data & History DataFrame awal (Calculate Once, Consume Everywhere)
         from pulse.core.analysis.kalman import calculate_kalman_atr_corridor
@@ -65,7 +64,6 @@ class AIChatCommandHandler(BaseCommandHandler):
         bm_engine = BandarmologyEngine()
         sb_client = StockbitClient()
         sapta_eng = SaptaEngine()
-        tp_gen = TradingPlanGenerator()
 
         # Hitung Technical & Kalman-ATR Tepat 1x di Sini
         technical_obj = await tech_analyzer.analyze(ticker, df=df) if df is not None and not df.empty else None
@@ -188,17 +186,39 @@ class AIChatCommandHandler(BaseCommandHandler):
 
         async def _get_trading_plan():
             try:
-                plan = await tp_gen.generate(
-                    ticker,
-                    stock=stock,
-                    technical=technical_obj,
-                    kalman_atr=kalman_atr,
+                from types import SimpleNamespace
+
+                from pulse.core.orchestrator import PulseCoreOrchestrator
+
+                # SSoT: deepdive memakai plan yang SAMA dengan price scale/chart.
+                # Dulu di sini dipanggil generate() ke-2 tanpa konteks MTF/SMC,
+                # sehingga SL/TP/entry-nya berbeda jauh dari overlay chart.
+                state = await PulseCoreOrchestrator().get_orchestrated_ticker_state(
+                    ticker, "3mo", style="swing", include_thesis=False,
+                )
+                raw = (state or {}).get("plan") or {}
+                if not raw:
+                    raise ValueError("plan orchestrator tidak tersedia")
+                plan = SimpleNamespace(
+                    entry_price=raw.get("entry_price"),
+                    stop_loss=raw.get("stop_loss"),
+                    stop_loss_percent=raw.get("stop_loss_pct"),
+                    tp1=raw.get("tp1"),
+                    tp1_percent=raw.get("tp1_pct"),
+                    tp2=raw.get("tp2"),
+                    tp2_percent=raw.get("tp2_pct"),
+                    rr_ratio_tp1=raw.get("rr_ratio"),
+                    trade_quality=raw.get("trade_quality"),
+                    exit_tactical=raw.get("exit_tactical"),
+                    notes=[],
+                    execution_strategy=[],
                 )
                 if plan:
                     t_qual = getattr(plan, "trade_quality", "EXCELLENT")
                     qual_str = t_qual.value.upper() if hasattr(t_qual, "value") else str(t_qual).upper()
                     return {
                         "entry": plan.entry_price,
+                        "entry_type": raw.get("entry_type") or "market",
                         "stop_loss": plan.stop_loss,
                         "stop_loss_percent": plan.stop_loss_percent,
                         "tp1": plan.tp1,
@@ -403,36 +423,25 @@ class AIChatCommandHandler(BaseCommandHandler):
         is_veto = (t_qual_str == "AVOID") or (tech_veto == "AVOID") or bool(_safe_get(plan, "is_veto", False))
         is_caution = (t_qual_str == "CAUTION") or (tech_veto == "WARNING") or bool(_safe_get(plan, "is_caution", False))
 
-        # Rekomendasi Resmi Deterministik (Sinkron 100% dengan Guardrail /plan & SMC)
-        k_data_early = _safe_get(data, "kalman_atr", {}) or {}
-        if is_veto:
-            recom = "⛔ AVOID (CONFLUENCE VETO)"
-        elif k_data_early.get("double_extreme_overbought"):
-            recom = "⛔ AVOID / TAKE PROFIT (DOUBLE EXTREME OVERBOUGHT)"
-            is_avoid_mode = True
-        elif k_data_early.get("double_extreme_oversold"):
-            recom = "🔥 BUY ON REVERSAL (DOUBLE EXTREME REBOUND)"
-        elif "Distribusi" in dow or "Distribution" in dow:
-            recom = "⛔ AVOID (FASE DISTRIBUSI)"
-        elif "Markdown" in dow:
-            recom = "⛔ AVOID (FASE MARKDOWN)"
-        elif is_caution:
-            if rr >= 2.0 and ff_val >= 0:
-                recom = "🟡 SPECULATIVE BUY (ALOKASI 50%)"
-            else:
-                recom = "⏳ WAIT & SEE (PELEMAHAN FLOW)"
-        elif t_qual_str == "POOR" or rr < 1.3:
-            recom = "⏳ WAIT & SEE (RISK-REWARD RENDAH)"
-        elif ff_val >= 0 and rr >= 2.5:
-            recom = "🟢 STRONG BUY (SWING)"
-        elif rr >= 1.8:
-            recom = "🟢 BUY (SWING DOW)"
-        elif rr >= 1.3:
-            recom = "🟡 SPECULATIVE BUY (TIGHT SL)"
-        else:
-            recom = "⏳ WAIT & SEE"
+        # Rekomendasi Resmi Deterministik — SATU sumber dengan Verdict Screener.
+        # Fungsi murni di pulse.core.verdict_label dipakai juga oleh panel, jadi
+        # "STRONG BUY" di /analyze dan di screener tidak boleh berbeda.
+        from pulse.core.verdict_label import deepdive_recommendation
 
-        is_avoid_mode = is_veto or recom.startswith("⛔ AVOID")
+        k_data_early = _safe_get(data, "kalman_atr", {}) or {}
+        decision = deepdive_recommendation(
+            trade_quality=t_qual_str,
+            confluence_veto=tech_veto,
+            is_veto=is_veto,
+            is_caution=is_caution,
+            double_extreme_overbought=bool(k_data_early.get("double_extreme_overbought")),
+            double_extreme_oversold=bool(k_data_early.get("double_extreme_oversold")),
+            dow_phase=dow,
+            foreign_net=ff_val,
+            rr=rr,
+        )
+        recom = decision["recom"]
+        is_avoid_mode = decision["is_avoid"]
 
         # Area Masuk Berbasis Fraksi Tick BEI / Level Exit Taktis jika Veto
         def get_tick(p: float) -> int:
@@ -443,8 +452,14 @@ class AIChatCommandHandler(BaseCommandHandler):
             else: return 25
 
         tick_sz = get_tick(price)
-        entry_low = max(sl, price - (2 * tick_sz)) if price > 0 else sl
-        entry_str = f"Rp {int(entry_low):,} – Rp {int(price):,}"
+        plan_entry = _safe_get(plan, "entry") or price
+        entry_type = str(_safe_get(plan, "entry_type") or "market").lower()
+        if entry_type == "market":
+            # Entry pasar: band ±2 tick menggambarkan area eksekusi (angka plan).
+            entry_low = max(sl, plan_entry - (2 * tick_sz)) if plan_entry > 0 else sl
+            entry_str = f"Rp {int(entry_low):,} – Rp {int(plan_entry):,}"
+        else:
+            entry_str = f"Rp {int(plan_entry):,} ({entry_type})"
 
         exit_tactical = _safe_get(plan, "exit_tactical", {}) or {}
         e1 = _safe_get(exit_tactical, "exit1") or int(price * 1.02)
@@ -644,7 +659,7 @@ FORMAT OUTPUT WAJIB PERSIS SEPERTI INI (SANGAT RINGKAS, TEPAT, TANPA BULLET/DASH
                 message=focused_prompt,
                 use_history=False,
                 temperature=0.70,
-                max_tokens=3000
+                max_tokens=6144  # headroom untuk template 4 blok + reasoning hy4-flash
             )
             if "[CATATAN_EKSEKUTIF]" in raw_ai and "[ANALISIS_ALIRAN]" in raw_ai:
                 p1 = raw_ai.split("[ANALISIS_ALIRAN]")

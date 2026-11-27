@@ -100,7 +100,7 @@ def build_incomplete_message(
     if truncated:
         parts.append("Model mencapai batas token sebelum menghasilkan analisis lengkap.")
     if cjk:
-        parts.append("Model menghasilkan teks non-Latin yang harus dibuang demikian aman.")
+        parts.append("Model menghasilkan teks non-Latin yang dibuang demi keamanan.")
     parts.append("Sistem sudah mencoba ringkas otomatis. Coba ulangi atau ganti model.")
     return " ".join(parts)
 

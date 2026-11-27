@@ -8,7 +8,7 @@
     var byId = function (id) { return document.getElementById(id); };
     var state = {
         rows: [], filter: 'ALL', query: '', selected: -1, loaded: false,
-        universe: [], notice: '', cacheAge: null
+        universe: [], notice: '', cacheAge: null, summary: null
     };
 
     function esc(value) {
@@ -65,7 +65,7 @@
             '<button type="button" id="vs-wl-all" title="Tambah semua watchlist ke universe verdict">SEMUA</button>' +
             '</div></div>' +
             '<div class="vs-chips" role="group" aria-label="Filter verdict">' +
-            ['ALL', 'BUY', 'WAIT', 'AVOID'].map(function (v) {
+            ['ALL', 'STRONG', 'BUY', 'WAIT', 'AVOID'].map(function (v) {
                 return '<button type="button" class="vs-chip' + (v === 'ALL' ? ' is-active' : '') +
                     '" data-verdict="' + v + '">' + v + '</button>';
             }).join('') +
@@ -151,6 +151,34 @@
         if (all) all.disabled = !candidates.length;
     }
 
+    function ringkasanText() {
+        var s = state.summary;
+        if (!s) return '';
+        return [s.strong_buy + ' STRONG BUY', s.buy + ' BUY', s.wait + ' WAIT', s.avoid + ' AVOID'].join(' · ');
+    }
+
+    function copyStrongList() {
+        var rows = state.rows.filter(function (r) { return r.is_strong_buy && !r.is_index; });
+        if (!rows.length) return;
+        var lines = rows.map(function (r) {
+            var chg = (r.change_pct === null || r.change_pct === undefined) ? ''
+                : ' ' + (r.change_pct >= 0 ? '+' : '') + Number(r.change_pct).toFixed(2) + '%';
+            return r.ticker + ' Rp ' + fmtPrice(r.price) + chg + ' · ' +
+                (r.deepdive_label || r.tier || '') + ' · ' + (r.phase || '') +
+                ' · ' + Math.round(r.confidence || 0) + '%';
+        });
+        var text = 'FIOS STRONG BUY (' + rows.length + ')\n' + lines.join('\n');
+        if (typeof copyTextToClipboard === 'function') {
+            copyTextToClipboard(text).then(function (ok) {
+                showToast(ok ? '📋 ' + rows.length + ' STRONG BUY tersalin.' : 'Gagal menyalin ke clipboard.', !ok);
+            });
+        } else if (navigator.clipboard) {
+            navigator.clipboard.writeText(text).then(function () {
+                showToast('📋 ' + rows.length + ' STRONG BUY tersalin.');
+            });
+        }
+    }
+
     function paintMeta() {
         var foot = byId('vs-foot');
         if (!foot) return;
@@ -158,9 +186,16 @@
             foot.textContent = state.notice;
             return;
         }
-        foot.textContent = state.cacheAge !== null && state.cacheAge !== undefined
-            ? 'Diperbarui ' + Math.round(state.cacheAge) + ' dtk lalu · klik ↻ untuk hitung ulang'
+        var stamp = state.cacheAge !== null && state.cacheAge !== undefined
+            ? 'Diperbarui ' + Math.round(state.cacheAge) + ' dtk lalu · ↻ hitung ulang'
             : 'Menghitung verdict perdana…';
+        var ringkas = ringkasanText();
+        foot.innerHTML = '<span>' + esc((ringkas ? ringkas + ' · ' : '') + stamp) + '</span>' +
+            '<button type="button" class="vs-copy-strong" id="vs-copy-strong"' +
+            (state.summary && state.summary.strong_buy ? '' : ' disabled') +
+            ' title="Salin semua STRONG BUY dari engine">Salin STRONG BUY</button>';
+        var btn = byId('vs-copy-strong');
+        if (btn) btn.addEventListener('click', copyStrongList);
     }
 
     async function addCodes(codes) {
@@ -200,7 +235,8 @@
     function visibleRows() {
         var q = state.query;
         return state.rows.filter(function (r) {
-            if (state.filter !== 'ALL' && r.verdict !== state.filter) return false;
+            if (state.filter === 'STRONG' && !r.is_strong_buy) return false;
+            if (state.filter !== 'ALL' && state.filter !== 'STRONG' && r.verdict !== state.filter) return false;
             if (!q) return true;
             return [r.ticker, r.name, r.sector].join(' ').toLowerCase().indexOf(q) !== -1;
         });
@@ -222,7 +258,10 @@
             var chgCls = (chg !== null && chg !== undefined && chg < 0) ? 'vs-neg' : 'vs-pos';
             var conf = (r.confidence === null || r.confidence === undefined)
                 ? '' : ' <span class="vs-conf">· ' + Math.round(r.confidence) + '%</span>';
-            var badge = '<span class="vs-badge is-' + tone(r.verdict) + '">' + esc(r.verdict) + conf + '</span>';
+            var badge = '<span class="vs-badge is-' + tone(r.verdict) + '" title="' +
+                esc(r.deepdive_label || r.action || '') + '">' + esc(r.verdict) + conf + '</span>';
+            var strong = r.is_strong_buy
+                ? '<span class="vs-strong" title="' + esc(r.deepdive_label || '') + '">STRONG</span>' : '';
             var vc = r.volume_confirmation || {};
             var vol = (vc.state === 'CONFIRMED' || vc.state === 'UNCONFIRMED')
                 ? '<span class="vs-vol ' + (vc.state === 'CONFIRMED' ? 'ok' : 'warn') + '" title="' +
@@ -234,7 +273,7 @@
                 '<span class="vs-sector">' + esc(r.sector) + (r.is_index ? ' · INDEKS' : '') + '</span></div>' +
                 '<div class="vs-nums"><span class="vs-price">' + fmtPrice(r.price) + '</span>' +
                 '<span class="vs-chg ' + chgCls + '">' + chgTxt + '</span></div>' +
-                '<div class="vs-action">' + badge + vol + '</div></div>';
+                '<div class="vs-action">' + badge + strong + vol + '</div></div>';
         }).join('');
         list.querySelectorAll('.vs-row').forEach(function (row) {
             row.addEventListener('click', function () { openTicker(row.getAttribute('data-ticker')); });
@@ -261,6 +300,7 @@
             state.loaded = true;
             state.universe = data.universe || state.universe;
             state.cacheAge = data.cache_age_s;
+            state.summary = data.summary || null;
             var pending = (data.pending || []).length;
             var progress = byId('vs-progress');
             if (progress) {

@@ -13,6 +13,7 @@ Provides complete trading plans with:
 from datetime import datetime
 from typing import Any
 
+from pulse.core.analysis.confluence_levels import build_confluence_advisory
 from pulse.core.analysis.structure_levels import select_entry_zone
 from pulse.core.analysis.technical import TechnicalAnalyzer
 from pulse.core.data.yfinance import YFinanceFetcher
@@ -60,6 +61,7 @@ class TradingPlanGenerator:
         kalman_atr: dict | None = None,
         smc_context: dict | None = None,
         mtf_context: dict | None = None,
+        confluence_mode: str = "override",
     ) -> TradingPlan | None:
         """
         Generate complete trading plan for a ticker.
@@ -76,6 +78,9 @@ class TradingPlanGenerator:
             kalman_atr: Pre-calculated Kalman-ATR stretch & churning context
             smc_context: Pre-calculated SMC/price-action execution context (single source)
             mtf_context: Pre-calculated multi-timeframe Kalman structure + entry zone
+            confluence_mode: "override" (default) memakai zona MTF/SMC sebagai level,
+                "advisory" memakai level teknikal sebagai headline dan menyimpan
+                zona MTF/SMC hanya sebagai informasi (kebijakan FIOS Deepdive).
             
         Returns:
             TradingPlan object or None if data unavailable
@@ -109,7 +114,12 @@ class TradingPlanGenerator:
                     from pulse.core.data.stockbit import StockbitClient
                     from pulse.core.analysis.bandarmology.bandarmology import BandarmologyAnalyzer, TradeData
                     bs_client = StockbitClient()
-                    summary = await bs_client.fetch_broker_summary(ticker)
+                    # Stockbit memakai kode emiten polos (MYOR), bukan suffix .JK.
+                    # Normalisasi ini menyamakan anchor bandar untuk semua caller
+                    # (chart MYOR.JK vs deepdive MYOR).
+                    summary = await bs_client.fetch_broker_summary(
+                        ticker.removesuffix(".JK")
+                    )
                     if summary:
                         t_data = TradeData.from_broker_summary(summary, stock_info=stock)
                         bandar_avg_cost = BandarmologyAnalyzer().calculate_bandar_avg_cost(t_data)
@@ -214,18 +224,20 @@ class TradingPlanGenerator:
                 except Exception as e:
                     log.debug(f"MTF entry zone skipped: {e}")
                 if mtf_zone and mtf_zone.get("valid"):
-                    entry = int(mtf_zone["entry"])
-                    zone_sl = float(mtf_zone["sl"])
+                    # Zona tetap diekspos untuk garis ZONA di chart, apa pun mode-nya.
                     zone_low = float(mtf_zone["low"])
                     zone_high = float(mtf_zone["high"])
-                    # peak_guard = stretch/churning → WAJIB limit, bukan marketable pullback.
-                    entry_type = (
-                        "limit" if mtf_zone.get("peak_guard")
-                        else ("pullback" if mtf_zone.get("retest") else "limit")
-                    )
-                    entry_note = mtf_zone["note"]
-                    pb_status = ("MENUNGGU RETEST" if mtf_zone.get("peak_guard")
-                                 else "KONFLUENSI MTF")
+                    if confluence_mode != "advisory":
+                        entry = int(mtf_zone["entry"])
+                        zone_sl = float(mtf_zone["sl"])
+                        # peak_guard = stretch/churning → WAJIB limit, bukan marketable pullback.
+                        entry_type = (
+                            "limit" if mtf_zone.get("peak_guard")
+                            else ("pullback" if mtf_zone.get("retest") else "limit")
+                        )
+                        entry_note = mtf_zone["note"]
+                        pb_status = ("MENUNGGU RETEST" if mtf_zone.get("peak_guard")
+                                     else "KONFLUENSI MTF")
 
             # Deteksi Double Statistical Extremity (Kalman-ATR Stretch + Bollinger Bands Breach)
             reversal_alert = None
@@ -305,7 +317,8 @@ class TradingPlanGenerator:
                 plan_basis = "technical"
             net_rr_value = None
             smc_payload = None
-            if smc_context and smc_context.get("valid"):
+            if (smc_context and smc_context.get("valid")
+                    and confluence_mode != "advisory"):
                 # SMC pada TF operasional mengambil alih level; jangan tampilkan
                 # zona MTF lama yang sudah tidak relevan dengan entry ini.
                 zone_sl = None
@@ -366,6 +379,25 @@ class TradingPlanGenerator:
                     "reason": smc_context.get("reason") or "",
                 }
 
+            if confluence_mode == "advisory" and smc_context and smc_context.get("valid"):
+                # SMC tetap tampil sebagai info; tidak menimpa level teknikal.
+                smc_payload = {
+                    "valid": True,
+                    "zone": smc_context.get("zone") or "zona OB+FVG",
+                    "retesting": bool(smc_context.get("retesting")),
+                    "trend": smc_context.get("trend"),
+                    "bos_level": smc_context.get("bos_level"),
+                    "entry": smc_context.get("entry"),
+                    "sl": smc_context.get("sl"),
+                    "tp": smc_context.get("tp"),
+                    "net_rr": smc_context.get("net_rr"),
+                    "reason": smc_context.get("reason") or "",
+                }
+            confluence = (
+                build_confluence_advisory(mtf_zone, smc_context)
+                if confluence_mode == "advisory" else None
+            )
+
             # Calculate percentages
             sl_percent = ((stop_loss - entry) / entry) * 100
             tp1_percent = ((tp1 - entry) / entry) * 100
@@ -403,7 +435,7 @@ class TradingPlanGenerator:
                 entry=entry,
                 atr=atr,
             )
-            if smc_payload:
+            if smc_payload and confluence_mode != "advisory":
                 notes.insert(0, (
                     f"SMC {smc_payload['zone']}: entry pada zona, SL di bawah OB/FVG, "
                     f"TP ke likuiditas. Net R:R {net_rr_value} setelah fee IDX."
@@ -452,6 +484,7 @@ class TradingPlanGenerator:
                 plan_basis=plan_basis,
                 net_rr=round(net_rr_value, 2) if net_rr_value is not None else None,
                 smc_context=smc_payload,
+                confluence=confluence,
                 risk_amount=round(risk_amount, 0),
                 reward_tp1=round(reward_tp1, 0),
                 reward_tp2=round(reward_tp2, 0) if reward_tp2 else None,

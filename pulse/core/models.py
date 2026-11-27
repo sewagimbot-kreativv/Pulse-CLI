@@ -495,9 +495,10 @@ class TradingPlan(BaseModel):
     stop_loss: float
     stop_loss_percent: float            # % loss from entry (negative)
     stop_loss_method: str = "hybrid"    # "atr" | "support" | "percentage" | "kalman" | "higher_low" | "smc_ob_fvg"
-    plan_basis: str = "technical"       # "technical" | "smc_ob_fvg"
+    plan_basis: str = "technical"       # "technical" | "smc_ob_fvg" | "mtf_confluence"
     net_rr: float | None = None         # R:R bersih setelah fee round-trip IDX
     smc_context: dict[str, Any] | None = None
+    confluence: dict[str, Any] | None = None  # zona MTF/SMC advisory (bukan level headline)
     trailing_stop_scalp: float | None = None  # Level Trailing Stop Scalping (Previous Higher Low / Kalman Micro)
     trailing_stop_swing: float | None = None  # Level Trailing Stop Swing (Kalman Lower Band / Support 1)
     prev_higher_low: float | None = None      # Nilai Higher Low sebelumnya

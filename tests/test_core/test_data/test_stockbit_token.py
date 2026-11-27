@@ -168,3 +168,34 @@ def test_update_env_file_uses_absolute_path_and_atomic_write(tmp_path):
 
     assert "STOCKBIT_TOKEN=new" in env_path.read_text()
     assert not (tmp_path / ".env.tmp").exists()
+
+
+def test_load_token_tidak_menimpa_status_http_gagal(tmp_path, monkeypatch):
+    token = make_jwt(24.0)
+    (tmp_path / "secrets.json").write_text(
+        json.dumps({"access_token": token})
+    )
+    monkeypatch.delenv("STOCKBIT_TOKEN", raising=False)
+    StockbitClient._last_status_code = 401
+
+    client = StockbitClient(secrets_file=tmp_path / "secrets.json")
+    assert client._load_token() == token
+    # Membaca status tidak boleh menghapus sinyal 401 dari request lain.
+    assert StockbitClient._last_status_code == 401
+
+
+def test_token_reload_saat_fingerprint_sumber_berubah(tmp_path, monkeypatch):
+    old_token = make_jwt(24.0)
+    new_token = make_jwt(24.0, exp=int(time.time()) + 25 * 3600)
+    assert StockbitClient.token_fingerprint(old_token) != StockbitClient.token_fingerprint(new_token)
+    (tmp_path / "secrets.json").write_text(
+        json.dumps({"access_token": new_token})
+    )
+    # Token lama masih belum expired secara lokal, tetapi bukan sumber resmi.
+    monkeypatch.setenv("STOCKBIT_TOKEN", old_token)
+
+    client = StockbitClient(secrets_file=tmp_path / "secrets.json")
+    client._token = old_token
+
+    assert client.token == new_token
+    assert StockbitClient.token_fingerprint(client.token) == StockbitClient.token_fingerprint(new_token)

@@ -30,7 +30,9 @@ from pulse.core.config import settings  # noqa: E402
 from pulse.core.analysis.mtf import resample_ohlcv, resample_weekly  # noqa: E402
 from pulse.core.decision_arbiter import resolve_action  # noqa: E402
 from pulse.core.analysis.kalman import KalmanFilter1D  # noqa: E402
+from pulse.core.analysis.vpd_series import vpd_payload_from_rows  # noqa: E402
 from pulse.utils.logger import get_logger  # noqa: E402
+from pulse.web.broker_errors import broker_summary_error_payload  # noqa: E402
 from pulse.web.health import health_snapshot  # noqa: E402
 
 log = get_logger(__name__)
@@ -122,6 +124,13 @@ def shared(name: str, factory):
             return existing  # thread lain sudah selesai lebih dulu
         _SHARED[name] = obj
         return obj
+
+
+def clear_shared_for_token_rotation() -> None:
+    """Hapus singleton yang menyimpan StockbitClient lama setelah rotasi token."""
+    with _SHARED_LOCK:
+        for name in ("bandarmology", "orchestrator"):
+            _SHARED.pop(name, None)
 
 
 def get_orchestrator():
@@ -527,12 +536,25 @@ def _merge_volume_surge(primary: list, surge: list) -> list:
     return merged
 
 
+def _vpd_payload_from_data(data: list[dict]) -> dict:
+    """Satu kalkulasi divergensi per payload /api/history (Calculate Once)."""
+    return vpd_payload_from_rows(data)
+
+
 def _ensure_payload_kalman(payload: dict) -> dict:
-    """Self-healing untuk payload cache lama yang belum punya field ``kalman``."""
-    if not isinstance(payload, dict) or "kalman" in payload:
+    """Self-healing payload cache lama: kalman + vpd."""
+    if not isinstance(payload, dict):
         return payload
     healed = dict(payload)
-    healed["kalman"] = _kalman_series_from_data(healed.get("data") or [])
+    if "kalman" not in healed:
+        healed["kalman"] = _kalman_series_from_data(healed.get("data") or [])
+    # Self-healing juga untuk skema lama: payload cache sebelum per-bar state
+    # punya `series` tanpa `state`/`close_pos`. Tanpa ini rail jatuh ke NEUTRAL.
+    vpd = healed.get("vpd")
+    series = (vpd or {}).get("series") if isinstance(vpd, dict) else None
+    stale_schema = not series or any("state" not in point for point in series[:1])
+    if not isinstance(vpd, dict) or stale_schema:
+        healed["vpd"] = _vpd_payload_from_data(healed.get("data") or [])
     return healed
 
 
@@ -559,6 +581,7 @@ def _history_payload_frame(frame, ticker: str, tf: str, meta: dict) -> dict:
         "stale": False,
         "cached": False,
         "kalman": _kalman_series_from_data(data_list),
+        "vpd": _vpd_payload_from_data(data_list),
         "data": data_list,
     }
 
@@ -815,6 +838,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         import asyncio
         from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
 
+        engine = get_bandarmology()
         try:
             # B4: pakai hasil EOD yang sudah dihitung orchestrator hari ini.
             _today = date.today().isoformat()
@@ -824,7 +848,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     res = _r
                     break
             if res is None:
-                res = run_async(get_bandarmology().analyze(ticker, days=10))
+                res = run_async(engine.analyze(ticker, days=10))
         except Exception as e:
             import traceback
             print(f"[ChartServer] Error in _handle_api_broker_summary for {ticker}: {e}")
@@ -1034,25 +1058,21 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             }
         else:
             from pulse.core.data.stockbit import StockbitClient
-            client = StockbitClient()
-            token_status = client.get_token_status()
-            last_code = getattr(StockbitClient, "_last_status_code", 200)
-            if last_code == 401 or not token_status.get("has_token") or not token_status.get("is_valid"):
-                err_msg = "Token Stockbit kedaluwarsa atau tidak valid (HTTP 401). Silakan perbarui token harian di Settings ⚙️"
-                phase_msg = "TOKEN EXPIRED"
-            else:
-                err_msg = f"Data broker untuk {ticker} belum dirilis bursa atau sedang offline."
-                phase_msg = "NO DATA"
+            status_client = StockbitClient()
+            token_status = status_client.get_token_status()
+            token = getattr(status_client, "token", None)
+            fingerprint = (
+                StockbitClient.token_fingerprint(token) if token else None
+            )
 
-            payload = {
-                "success": False,
-                "ticker": ticker,
-                "is_index": False,
-                "has_token": token_status.get("has_token", False),
-                "is_token_valid": token_status.get("is_valid", False) and last_code != 401,
-                "error": err_msg,
-                "phase": phase_msg
-            }
+            payload = broker_summary_error_payload(
+                ticker,
+                upstream_status=getattr(engine, "last_status_code", None),
+                reason=getattr(engine, "last_error_reason", None),
+                has_token=bool(token_status.get("has_token")),
+                token_valid=bool(token_status.get("is_valid")),
+                token_fingerprint=fingerprint,
+            )
 
         self._send_json(payload)
 
@@ -1359,8 +1379,10 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             # analyze mengembalikan COROUTINE; submit=run_async menjalankannya di
             # loop bersama proses. Satu loop, satu antrean — tidak memblokir request lain.
             cls._verdict_screener_singleton = VerdictScreener(
+                # include_thesis=False: panel hanya butuh phase/confidence/action.
+                # Tanpa ini, prewarm 56 ticker membuang 56 panggilan LLM CIO.
                 analyze=lambda t: get_orchestrator().get_orchestrated_ticker_state(
-                    t, "3mo", style="swing"
+                    t, "3mo", style="swing", include_thesis=False
                 ),
                 universe=universe,
                 submit=run_async,
@@ -1548,8 +1570,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         try:
             results = []
 
-            # Dynamic 200 Top Active Liquid Universe Scanner (Pullback, Whale, Scalper, Sleeper, Open=Low, Confluence)
-            if preset in ["pullback", "sleeper", "scalper", "open_low", "whale", "confluence"]:
+            # Dynamic 200 Top Active Liquid Universe Scanner (Pullback, Whale, Scalper, Sleeper, Open=Low, Confluence, Flow Bullish Divergence)
+            if preset in ["pullback", "sleeper", "scalper", "open_low", "whale", "confluence", "flow_bullish"]:
                 from pulse.core.data.market_scanner import MarketUniverseScanner
                 active_stocks = run_async(MarketUniverseScanner.fetch_top_active_liquid_universe(
                     limit=200, min_value=scan_min_val, min_price=55.0
@@ -1559,6 +1581,16 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     limit=60, min_ratio=2.0, min_value=scan_min_val, min_price=55.0
                 ))
                 active_stocks = _merge_volume_surge(active_stocks, surge_stocks)
+
+                # Flow Bullish Divergence: satu kali scan flow kanonik untuk
+                # seluruh kandidat, hasilnya dipakai ulang di loop di bawah
+                # (Calculate Once, Consume Everywhere).
+                flow_index = {}
+                if preset == "flow_bullish":
+                    from pulse.core.analysis.flow_divergence_scanner import scan_bullish_flow_divergence
+
+                    flow_hits = run_async(scan_bullish_flow_divergence(active_stocks))
+                    flow_index = {str(h.get("code") or "").upper(): h for h in flow_hits}
 
                 for item in active_stocks:
                     code = item["code"]
@@ -1938,6 +1970,37 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                                 "_sort": 0
                             })
 
+                    elif preset == "flow_bullish":
+                        # Flow Bullish Divergence (ABSORPTION): harga melemah
+                        # tapi volume/OBV naik = akumulasi tersembunyi.
+                        # Angka flow TIDAK dihitung ulang di sini — sudah
+                        # berasal dari analyze_volume_flow() (single source).
+                        flow = flow_index.get(code)
+                        if not flow:
+                            continue
+                        flow_score = float(flow.get("flow_score") or 0.0)
+                        results.append({
+                            "ticker": code,
+                            "name": name,
+                            "price": price,
+                            "change_pct": round(change_pct, 2),
+                            "high": high,
+                            "low": low,
+                            "rel_vol": rel_vol,
+                            "phase": orch_phase or "Bullish Divergence",
+                            "cr3": orch_cr3,
+                            "action": "ACCUM BUY",
+                            "action_type": "buy",
+                            "notch": "green",
+                            "val": val, "value_traded": val, "volume_ratio_20d": item.get("volume_ratio_20d"), "source": item.get("source"),
+                            "flow_state": "ABSORPTION",
+                            "flow_score": round(flow_score, 4),
+                            "obv_z": round(float(flow.get("obv_z") or 0.0), 4),
+                            "vpd_detail": flow.get("flow_detail"),
+                            "_flow": flow_score,
+                            "_sort": 1,
+                        })
+
                 if preset == "pullback":
                     results.sort(key=lambda x: (x["_sort"], -x["val"]))
                 elif preset == "whale":
@@ -1951,12 +2014,16 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 elif preset == "confluence":
                     # Urutkan berdasarkan Confluence Score tertinggi, lalu rel_vol dan nilai transaksi
                     results.sort(key=lambda x: (-x.get("_score", 0), -x.get("rel_vol", 1.0), -x["val"]))
+                elif preset == "flow_bullish":
+                    # Urutkan berdasarkan Flow Score kanonik tertinggi, lalu partisipasi volume
+                    results.sort(key=lambda x: (-x.get("_flow", 0.0), -x.get("rel_vol", 1.0), -x["val"]))
                 else:
                     results.sort(key=lambda x: -x["val"])
 
                 for r in results:
                     r.pop("_sort", None)
                     r.pop("_score", None)
+                    r.pop("_flow", None)
                     r.pop("val", None)
                     # Konfirmasi partisipasi volume: satu tempat untuk semua
                     # preset scanner (rel_vol tersedia di setiap baris).
@@ -2179,7 +2246,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         preset = query_params.get("preset", ["watchlist"])[0].lower()
         force_refresh = query_params.get("refresh", ["false"])[0].lower() == "true"
 
-        valid_presets = list(self.UNIVERSE_PRESETS.keys()) + ["scalper", "open_low", "confluence"]
+        valid_presets = list(self.UNIVERSE_PRESETS.keys()) + ["scalper", "open_low", "confluence", "flow_bullish"]
         if preset not in valid_presets:
             preset = "watchlist"
 
@@ -2266,7 +2333,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 },
                 "ai": {
                     "provider": provider,
-                    "model": model,
+                    # Model yang benar-benar dipakai request (bisa diganti via
+                    # /models), bukan sekadar hasil resolusi env. `env_model`
+                    # tetap dikirim untuk diagnosis selisih UI ↔ backend.
+                    "model": getattr(getattr(get_web_app(), "ai_client", None), "model", None) or model,
+                    "env_model": env_model or model,
                     "has_deepseek_key": bool(deepseek_key),
                     "has_gemini_key": bool(gemini_key),
                     "has_sumopod_key": bool(sumopod_key),
@@ -2395,7 +2466,16 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 },
                 "ai": {
                     "provider": os.getenv("PULSE_AI__PROVIDER") or getattr(settings.ai, "provider", "google"),
-                    "model": os.getenv("PULSE_AI__DEFAULT_MODEL") or os.getenv("DEFAULT_MODEL") or getattr(settings.ai, "default_model", "gemini-2.5-flash"),
+                    # Model yang BENAR-BENAR dipakai request (bisa diganti via
+                    # /models), bukan sekadar nilai env. `env_model` tetap
+                    # dikirim untuk diagnosis selisih UI ↔ backend.
+                    "model": getattr(getattr(get_web_app(), "ai_client", None), "model", None)
+                    or os.getenv("PULSE_AI__DEFAULT_MODEL")
+                    or os.getenv("DEFAULT_MODEL")
+                    or getattr(settings.ai, "default_model", "gemini-2.5-flash"),
+                    "env_model": os.getenv("PULSE_AI__DEFAULT_MODEL")
+                    or os.getenv("DEFAULT_MODEL")
+                    or getattr(settings.ai, "default_model", "gemini-2.5-flash"),
                     "has_deepseek_key": bool(os.getenv("DEEPSEEK_API_KEY")),
                     "has_gemini_key": bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")),
                     "has_sumopod_key": bool(os.getenv("SUMOPOD_API_KEY") or os.getenv("PULSE_AI__SUMOPOD_API_KEY")),
@@ -2484,10 +2564,14 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
             load_dotenv(settings.base_dir / ".env", override=True)
             StockbitClient._last_status_code = 200
+            clear_shared_for_token_rotation()
             if hasattr(sys, "_pulse_bm_ram_cache"):
                 sys._pulse_bm_ram_cache.clear()
             if hasattr(ChartServerHandler, "_orchestrated_cache"):
                 ChartServerHandler._orchestrated_cache.clear()
+            # Meta AI lama tidak boleh terbawa ke perintah berikutnya setelah
+            # token diganti / di-clear.
+            get_web_app().ai_client.reset_response_meta()
 
             lock = client.get_lock_status()
             self._send_json(
@@ -2617,6 +2701,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             dev_reload_modules()
             app = get_web_app()
             registry = get_registry()
+            # KRITIS: meta AI milik request SEBELUMNYA tidak boleh menilai output
+            # request ini. Perintah deterministik (/fast, /dow, /bandar) tidak
+            # memanggil LLM, jadi meta harus bersih agar guard tidak mengganti
+            # laporan valid dengan pesan "batas token".
+            app.ai_client.reset_response_meta()
 
             # Slash command atau chat agentic
             if message.startswith("/"):
@@ -2677,6 +2766,8 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             dev_reload_modules()
             app = get_web_app()
             registry = get_registry()
+            # Sama seperti jalur JSON: tiap request mulai dengan meta bersih.
+            app.ai_client.reset_response_meta()
             ai_meta: dict = {}
 
             if message.startswith("/analyze"):
@@ -2824,12 +2915,12 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
             ai_client = AIClient()
             engine = BandarmologyEngine()
             fetcher = StockFetcher()
+            from types import SimpleNamespace
+
             from pulse.core.analysis.technical import TechnicalAnalyzer
             from pulse.core.analysis.fundamental import FundamentalAnalyzer
-            from pulse.core.trading_plan import TradingPlanGenerator
             tech_analyzer = TechnicalAnalyzer()
             fund_analyzer = FundamentalAnalyzer()
-            tp_gen = TradingPlanGenerator()
 
             if input_tickers:
                 tickers = input_tickers
@@ -2847,7 +2938,22 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     b_res = run_async(engine.analyze(ticker, days=10))
                     tech = run_async(tech_analyzer.analyze(ticker))
                     fund = run_async(fund_analyzer.analyze(ticker))
-                    plan = run_async(tp_gen.generate(ticker))
+                    # SSoT: pakai plan yang sama dengan chart/deepdive.
+                    state = run_async(
+                        get_orchestrator().get_orchestrated_ticker_state(
+                            ticker, "3mo", style="swing", include_thesis=False,
+                        )
+                    )
+                    raw_plan = (state or {}).get("plan") or {}
+                    plan = SimpleNamespace(
+                        entry_price=raw_plan.get("entry_price") or 0.0,
+                        stop_loss=raw_plan.get("stop_loss") or 0.0,
+                        tp1=raw_plan.get("tp1") or 0.0,
+                        rr_ratio_tp1=raw_plan.get("rr_ratio") or 2.0,
+                        trade_quality=SimpleNamespace(
+                            value=str(raw_plan.get("trade_quality") or "FAIR").lower()
+                        ),
+                    )
 
                     # Technical RSI & MACD Instant formatting
                     rsi_curr = getattr(tech, "rsi_14", 50.0) if tech else 50.0

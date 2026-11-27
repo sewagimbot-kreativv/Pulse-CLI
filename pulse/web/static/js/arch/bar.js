@@ -8,6 +8,16 @@
 
     function byId(id) { return document.getElementById(id); }
 
+    // Ukur chart dari #chart-container, BUKAN #arch-chartwrap: chartwrap juga
+    // memuat rail VPD 64px. Resize ke tinggi chartwrap membuat canvas chart
+    // meluber 64px dan menutupi histogram rail saat dock berganti mode.
+    function remeasureChart() {
+        if (!window.chart || typeof chart.resize !== 'function') return;
+        var host = byId('chart-container');
+        if (!host || !host.clientWidth || !host.clientHeight) return;
+        chart.resize(host.clientWidth, host.clientHeight);
+    }
+
     // --------------------------------------------------------------- TAB ---
     function showView(name) {
         ['terminal', 'multitf'].forEach(function (v) {
@@ -21,12 +31,7 @@
         // mengganti ISI dock, bukan view — tidak ada arch-view-screener lagi.
         if (name === 'multitf' && window.PulseArchMtf) window.PulseArchMtf.ensure();
         // Chart di section tersembunyi berukuran 0 — paksa ukur ulang saat kembali.
-        if (name === 'terminal' && window.chart && typeof chart.resize === 'function') {
-            setTimeout(function () {
-                var wrap = byId('arch-chartwrap');
-                if (wrap) chart.resize(wrap.clientWidth, wrap.clientHeight);
-            }, 30);
-        }
+        if (name === 'terminal') setTimeout(remeasureChart, 30);
         return name;
     }
 
@@ -50,12 +55,7 @@
             if (typeof window.loadScreenerMatrix === 'function') window.loadScreenerMatrix(false, true);
             if (window.PulseArchWatchlist) window.PulseArchWatchlist.refresh();
         }
-        if (window.chart && typeof chart.resize === 'function') {
-            setTimeout(function () {
-                var wrap = byId('arch-chartwrap');
-                if (wrap) chart.resize(wrap.clientWidth, wrap.clientHeight);
-            }, 30);
-        }
+        setTimeout(remeasureChart, 30);
         return screener ? 'screener' : 'decision';
     }
 

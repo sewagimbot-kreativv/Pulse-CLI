@@ -54,6 +54,8 @@ class BandarmologyEngine:
 
     def __init__(self):
         self.flow_tracker = FlowTracker()
+        self.last_status_code: int | None = None
+        self.last_error_reason: str | None = None
         self.pattern_detector = PatternDetector()
         self.profiler = BrokerProfiler()
         self.bandar_analyzer = BandarmologyAnalyzer()
@@ -81,6 +83,8 @@ class BandarmologyEngine:
             BandarmologyResult with complete analysis
         """
         ticker = ticker.upper().strip()
+        self.last_status_code = None
+        self.last_error_reason = None
 
         # In-Memory RAM Cache check (TTL: hari ini, 0ms latency)
         today_ymd = datetime.now().strftime("%Y-%m-%d")
@@ -95,6 +99,8 @@ class BandarmologyEngine:
 
         # Fetch historical data
         summaries = await self.flow_tracker.fetch_historical(ticker, days, end_date)
+        self.last_status_code = self.flow_tracker.last_status_code
+        self.last_error_reason = self.flow_tracker.last_error_reason
 
         if not summaries:
             log.warning(f"No broker data found for {ticker}")

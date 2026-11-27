@@ -27,6 +27,8 @@ class FlowTracker:
     def __init__(self):
         self.client = StockbitClient()
         self.profiler = BrokerProfiler()
+        self.last_status_code: int | None = None
+        self.last_error_reason: str | None = None
 
     async def fetch_historical(
         self,
@@ -47,6 +49,8 @@ class FlowTracker:
         """
         ticker = ticker.upper().strip()
         summaries = await self.client.fetch_historical(ticker, days, end_date)
+        self.last_status_code = getattr(self.client, "last_status_code", None)
+        self.last_error_reason = getattr(self.client, "last_error_reason", None)
         if summaries:
             return summaries
 

@@ -28,6 +28,7 @@
     <link rel="stylesheet" href="/css/arch/tokens.css?v=20261122c">
     <link rel="stylesheet" href="/css/arch/shell.css?v=20261120_ui_v2">
     <link rel="stylesheet" href="/css/arch/panels.css?v=20261118_arch_v1">
+    <link rel="stylesheet" href="/css/arch/vpd-ribbon.css?v=20261126_vpd_v1">
     <link rel="stylesheet" href="/css/arch/watchlist.css?v=20261123_wlplus_v1">
     <link rel="stylesheet" href="/css/arch/controls.css?v=20261119_kalman_v1">
     <link rel="stylesheet" href="/css/arch/hud.css?v=20261124_hud5s_v2">
@@ -235,6 +236,13 @@
                         <button type="button" class="chart-mode-btn active" id="indicator-source-actual" data-indicator-source="actual" aria-pressed="true" onclick="setIndicatorSource('actual')" title="Indikator dihitung dari harga aktual — konsisten dengan kartu analisis FIOS">Harga Aktual</button>
                         <button type="button" class="chart-mode-btn" id="indicator-source-ha" data-indicator-source="heikin_ashi" aria-pressed="false" aria-disabled="true" onclick="setIndicatorSource('heikin_ashi')" title="Aktifkan Heikin Ashi dulu untuk memilih sumber indikator HA">HA</button>
                     </div>
+                    <!-- Alat gambar: Fibonacci retracement & trendline -->
+                    <div class="chart-mode-switch" id="drawing-tools-switch" role="group" aria-label="Alat Gambar Chart">
+                        <span class="chart-switch-label">Gambar</span>
+                        <button type="button" class="chart-mode-btn" id="draw-tool-fib" data-draw-tool="fib" aria-pressed="false" onclick="setDrawingTool('fib')" title="Fibonacci retracement: klik titik awal lalu titik akhir pada chart">Fib</button>
+                        <button type="button" class="chart-mode-btn" id="draw-tool-trend" data-draw-tool="trend" aria-pressed="false" onclick="setDrawingTool('trend')" title="Trendline: klik titik awal lalu titik akhir pada chart">Trend</button>
+                        <button type="button" class="chart-mode-btn" id="draw-tool-clear" data-draw-action="clear" onclick="clearDrawingTools()" title="Hapus semua Fibonacci dan trendline untuk ticker & timeframe ini">Clear</button>
+                    </div>
                     </div>
 
                     <span class="legend-caption chart-controls-label">Indikator</span>
@@ -263,9 +271,9 @@
                         <span class="color-dot" style="background-color: var(--ind-kalman, #8B5CF6)"></span>
                         <span>Flow</span>
                     </div>
-                    <div class="legend-item" id="ind-vpd" onclick="toggleIndicator('vpd')" title="Volume-Price Divergence (VPD): konflik tren harga vs volume (pivot-based)">
+                    <div class="legend-item" id="ind-vpd" onclick="toggleIndicator('vpd')" title="Volume relatif (volume / rata-rata 20D). Status divergensi harga vs volume dibaca dari panel telemetri VPD (sumber kanonik engine)">
                         <span class="color-dot" style="background-color: var(--ind-vpd, #2DD4BF)"></span>
-                        <span>VPD</span>
+                        <span>RVOL</span>
                     </div>
                     </div>
                 </div>
@@ -720,7 +728,7 @@
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <select id="screener-universe-select" class="screener-universe-dropdown" onchange="changeScreenerUniverse(this.value)" title="Pilih Universe Screener">
                                 <option value="confluence">👑 Triple Confluence (Whale + Scalper + Trend)</option>
-                                <option value="watchlist">⭐ Watchlist Utama</option>
+                                <option value="flow_bullish">🌊 Flow Bullish Divergence</option>
                                 <option value="liquid">💠 LQ45 / Liquid Universe (Diperluas)</option>
                                 <option value="whale">🐋 Whale Detector (Institusi Global)</option>
                                 <option value="pullback">🎯 Pullback Sehat (Priority Notch)</option>
@@ -828,18 +836,22 @@
                                 </div>
                                 <div class="agent-dropdown-menu" id="agent-dropdown-menu" style="display: none;">
                                     <button class="agent-dropdown-item active" id="agent-opt-perf"
+                                        data-model="deepseek-v4-flash"
                                         onclick="selectAgentModel('perf', 'deepseek-v4-flash')">
                                         <span class="agent-dot"></span> Performance (DeepSeek-V4)
                                     </button>
                                     <button class="agent-dropdown-item" id="agent-opt-qwen"
+                                        data-model="qwen3.7-flash-2026-07-15"
                                         onclick="selectAgentModel('qwen', 'qwen3.7-flash-2026-07-15')">
                                         <span class="agent-dot"></span> Flash (Qwen-3.7)
                                     </button>
                                     <button class="agent-dropdown-item" id="agent-opt-xmi"
+                                        data-model="mimo-v2.5"
                                         onclick="selectAgentModel('xmi', 'mimo-v2.5')">
                                         <span class="agent-dot"></span> XMI (mimo-v2.5)
                                     </button>
                                     <button class="agent-dropdown-item" id="agent-opt-mm27"
+                                        data-model="MiniMax-M2.7-highspeed"
                                         onclick="selectAgentModel('mm27', 'MiniMax-M2.7-highspeed')">
                                         <span class="agent-dot"></span> MM2.7 (MiniMax-M2.7)
                                     </button>
@@ -1178,8 +1190,14 @@
     <script src="/js/theme.js?v=20261116_funnel_v2"></script>
     <script src="/js/commands.js?v=20261116_funnel_v2"></script>
     <script src="/js/chart.js?v=20261123_swiss_scale_v1"></script>
-    <script src="/js/broker.js?v=20261116_funnel_v2"></script>
-    <script src="/js/screener.js?v=20261124_scalper1day_v1"></script>
+    <script src="/js/chart-drawings-state.js?v=20261124_draw_v5"></script>
+    <script src="/js/chart-drawings-render.js?v=20261124_draw_v5"></script>
+    <script src="/js/chart-drawings-input.js?v=20261124_draw_v5"></script>
+    <script src="/js/chart-drawings.js?v=20261124_draw_v5"></script>
+    <script src="/js/arch/vpd-rail.js?v=20261126_rail_v2"></script>
+    <script src="/js/arch/vpd-hover.js?v=20261126_rail_hover_v1"></script>
+    <script src="/js/broker.js?v=20261127_tokenfix_v1"></script>
+    <script src="/js/screener.js?v=20261126_flowbull_v1"></script>
     <script src="/js/settings.js?v=20261120_sumopod_timeout_v1"></script>
     <script src="/js/terminal.js?v=20261124_gate_v1"></script>
     <script src="/js/orchestrator.js?v=20261124_gate_v1"></script>

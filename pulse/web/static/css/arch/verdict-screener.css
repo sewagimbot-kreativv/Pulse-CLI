@@ -187,6 +187,25 @@
 .vs-vol.ok { color: var(--pos, var(--success, #3fb950)); }
 .vs-vol.warn { color: var(--warn, var(--warning, #e3b341)); }
 
+/* Tier STRONG BUY — warna memakai token FIOS yang sudah ada (bukan neon ungu). */
+.vs-strong {
+    font: 700 7px/1.2 var(--mono, monospace);
+    letter-spacing: 0.06em;
+    color: var(--pos, var(--success, #3fb950));
+}
+.vs-foot { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.vs-copy-strong {
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    border: 1px solid var(--hairline, var(--border-subtle));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--pos, var(--success, #3fb950));
+    font: 700 8px/1.2 var(--mono, monospace);
+    cursor: pointer;
+}
+.vs-copy-strong:disabled { opacity: 0.35; cursor: default; }
+
 .vs-empty, .vs-foot {
     padding: 10px 2px;
     color: var(--tx-muted, var(--text-dim));

@@ -315,6 +315,11 @@ var tfButtons = document.querySelectorAll(".tf-btn");
 
                 // Initial Theme Synchronization
                 syncChartTheme(window.PulseTheme ? window.PulseTheme.get() : 'neon');
+
+                // Drawing tools (Fibonacci / trendline) menempel pada chart yang baru dibuat.
+                if (window.PulseDrawingTools && typeof window.PulseDrawingTools.onChartReady === 'function') {
+                    window.PulseDrawingTools.onChartReady();
+                }
             } catch (err) {
                 console.error("Failed to initialize lightweight chart:", err);
                 container.innerHTML = `<div style="color: var(--danger); padding: 20px; text-align: center;">Error initializing chart: ${err.message}</div>`;
@@ -1233,6 +1238,11 @@ var tfButtons = document.querySelectorAll(".tf-btn");
                         timeVisible: isIntradayPeriod(period),
                         secondsVisible: false,
                     });
+                }
+
+                // Muat ulang drawing untuk ticker + timeframe yang sedang aktif.
+                if (window.PulseDrawingTools && typeof window.PulseDrawingTools.onDataLoaded === 'function') {
+                    window.PulseDrawingTools.onDataLoaded();
                 }
 
                 loadingOverlay.style.display = "none";

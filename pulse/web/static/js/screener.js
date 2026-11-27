@@ -219,10 +219,10 @@ async function showFunnelJournal() {
 // Pulse Screener & Batch Analysis Module
 
         const urlParams = new URLSearchParams(window.location.search);
-        window.currentScreenerPreset = urlParams.get('preset') || 'watchlist';
+        window.currentScreenerPreset = urlParams.get('preset') || 'confluence';
 
         function changeScreenerUniverse(preset) {
-            window.currentScreenerPreset = preset || 'watchlist';
+            window.currentScreenerPreset = preset || 'confluence';
             const selectEl = document.getElementById('screener-universe-select');
             if (selectEl && selectEl.value !== window.currentScreenerPreset) {
                 selectEl.value = window.currentScreenerPreset;
@@ -255,7 +255,7 @@ async function showFunnelJournal() {
             const tbody = document.getElementById('screener-matrix-tbody');
             if (!tbody) return;
 
-            const preset = window.currentScreenerPreset || 'watchlist';
+            const preset = window.currentScreenerPreset || 'confluence';
             const selectEl = document.getElementById('screener-universe-select');
             if (selectEl && selectEl.value !== preset) {
                 selectEl.value = preset;
@@ -294,6 +294,8 @@ async function showFunnelJournal() {
                         emptyMsg = 'Belum ada deteksi Whale aktif di universe saat ini.';
                     } else if (preset === 'confluence') {
                         emptyMsg = 'Belum ada emiten yang memenuhi kriteria Triple Confluence (Paus + Spike + Tren) saat ini.';
+                    } else if (preset === 'flow_bullish') {
+                        emptyMsg = 'Belum ada emiten dengan Flow Bullish Divergence (akumulasi tersembunyi: harga melemah, volume/OBV naik) saat ini.';
                     }
                     tbody.innerHTML = `<tr><td colspan="6" style="padding: 24px; text-align: center; color: var(--text-muted); font-size: 0.78rem;">${emptyMsg}</td></tr>`;
                     return;
@@ -685,7 +687,7 @@ async function showFunnelJournal() {
             backdrop.style.display = 'block';
 
             const selectEl = document.getElementById('screener-universe-select');
-            const preset = (selectEl && selectEl.value) || window.currentScreenerPreset || 'watchlist';
+            const preset = (selectEl && selectEl.value) || window.currentScreenerPreset || 'confluence';
             window.currentScreenerPreset = preset;
             const presetLabel = (selectEl && selectEl.options && selectEl.selectedIndex >= 0 && selectEl.options[selectEl.selectedIndex]) ? selectEl.options[selectEl.selectedIndex].text : preset;
 
