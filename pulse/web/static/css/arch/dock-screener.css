@@ -210,3 +210,236 @@ html[data-layout="arch"] .arch-dock.is-screener .arch-dock-screener {
     white-space: nowrap;
     overflow: hidden;
 }
+
+/* ==========================================================================
+   SWISS FLAT TABLE — restyle visual-only untuk #arch-screener-slot.
+   Bahasa yang sama dengan swiss-controls.css: sudut 2px, garis 1px, mono,
+   chartreuse sebagai aksen tunggal, TANPA glow/box-shadow/emoji.
+   Data, handler klik baris, dan lebar kolom tidak diubah.
+   ========================================================================== */
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.02em;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table th {
+    height: 24px !important;
+    padding: 4px 6px !important;
+    border: 0 !important;
+    border-bottom: 1px solid var(--grid-line) !important;
+    background: var(--canvas) !important;
+    color: var(--tx-muted) !important;
+    font: 700 8.5px/1 var(--mono) !important;
+    letter-spacing: 0.14em !important;
+    box-shadow: none !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table td {
+    height: 30px !important;
+    padding: 4px 6px !important;
+    border: 0 !important;
+    border-bottom: 1px solid var(--hairline) !important;
+    background: transparent !important;
+    color: var(--tx-body) !important;
+    font: 500 10px/1.2 var(--mono) !important;
+    vertical-align: middle;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tbody tr:hover td {
+    background: var(--panel-2) !important;
+}
+
+/* Hierarki prioritas: marker 2px, bukan border tebal berwarna/emoji. */
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tbody td:first-child {
+    position: relative;
+    padding-left: 10px !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tbody td:first-child::before {
+    content: '';
+    position: absolute;
+    left: 2px;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    background: var(--grid-line);
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tbody tr.is-tier-top td:first-child::before {
+    background: var(--chartreuse);
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tbody tr.is-tier-buy td:first-child::before {
+    background: var(--pos);
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tbody tr.is-tier-blue td:first-child::before {
+    background: var(--info);
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tbody tr.is-tier-watch td:first-child::before {
+    background: var(--tx-muted);
+}
+
+/* Ticker: teks mono polos, tanpa pill hijau. */
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table .broker-badge {
+    display: inline !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--tx-primary) !important;
+    font: 700 11px/1 var(--mono) !important;
+    letter-spacing: 0.04em !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table tr.is-tier-top .broker-badge {
+    color: var(--chartreuse) !important;
+}
+/* Harga: tanpa background pill. */
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table .screener-price-badge {
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--tx-primary) !important;
+    font: 500 10px/1 var(--mono) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table td:nth-child(3) {
+    font: 700 10px/1 var(--mono) !important;
+    letter-spacing: 0 !important;
+}
+/* ACTION: tag datar 2px, garis 1px, tanpa glow. */
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill {
+    display: inline-block !important;
+    max-width: 100%;
+    padding: 2px 5px !important;
+    border: 1px solid var(--grid-line) !important;
+    border-radius: var(--radius-arch) !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--tx-body) !important;
+    font: 700 8px/1.2 var(--mono) !important;
+    letter-spacing: 0.04em !important;
+    text-transform: uppercase;
+    vertical-align: middle;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill .act-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 0;
+    box-shadow: none;
+    background: currentColor;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill.gold {
+    color: var(--chartreuse) !important;
+    border-color: var(--chartreuse) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill.buy {
+    color: var(--pos) !important;
+    border-color: var(--pos) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill.blue,
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill.pullback {
+    color: var(--info) !important;
+    border-color: var(--info) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill.white {
+    color: var(--tx-primary) !important;
+    border-color: var(--grid-focus) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill.watch {
+    color: var(--warn) !important;
+    border-color: var(--warn) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-action-pill.avoid {
+    color: var(--neg) !important;
+    border-color: var(--neg) !important;
+}
+
+/* Volume: marker kotak 4px + rasio, tanpa emoji. */
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table .screener-vol-badge {
+    margin: 2px 0 0 !important;
+    gap: 3px !important;
+    color: var(--tx-muted) !important;
+    font: 700 8px/1 var(--mono) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table .screener-vol-badge::before {
+    content: '';
+    display: inline-block;
+    width: 4px;
+    height: 4px;
+    background: currentColor;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table .screener-vol-badge.vol-ok {
+    color: var(--chartreuse) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-table .screener-vol-badge.vol-warn {
+    color: var(--warn) !important;
+}
+
+/* Scroll tipis mengikuti bahasa Swiss. */
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-wrapper::-webkit-scrollbar { width: 4px; }
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-wrapper::-webkit-scrollbar-track { background: transparent; }
+html[data-layout="arch"] #arch-screener-slot .screener-matrix-wrapper::-webkit-scrollbar-thumb {
+    background: var(--grid-focus);
+    border-radius: 0;
+}
+
+/* ------------------------------------------------ SWISS HEADER CONTROLS ---
+   Header kartu, badge LIVE, dropdown universe, dan baris QUICK ACCESS ikut
+   memakai bahasa visual yang sama dengan tabel. Label tombol tidak berubah. */
+html[data-layout="arch"] #arch-screener-slot .bento-card-header h3 {
+    font-family: var(--mono) !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.1em !important;
+    text-transform: uppercase !important;
+    color: var(--tx-primary) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .bento-card-header > div:first-child > span:first-child {
+    display: none !important;
+}
+html[data-layout="arch"] #arch-screener-slot #screener-live-badge {
+    display: inline-flex !important;
+    padding: 2px 5px !important;
+    border: 1px solid var(--grid-line) !important;
+    border-radius: var(--radius-arch) !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font: 700 8px/1 var(--mono) !important;
+    letter-spacing: 0.08em !important;
+}
+html[data-layout="arch"] #arch-screener-slot #screener-live-badge .pulse-indicator {
+    width: 4px !important;
+    height: 4px !important;
+    border-radius: 0 !important;
+    background: var(--chartreuse) !important;
+    box-shadow: none !important;
+}
+html[data-layout="arch"] #arch-screener-slot #screener-live-text {
+    color: var(--tx-muted) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .screener-universe-dropdown {
+    border: 1px solid var(--grid-line) !important;
+    border-radius: var(--radius-arch) !important;
+    background: var(--canvas) !important;
+    color: var(--tx-primary) !important;
+    box-shadow: none !important;
+    font: 500 9px/1.4 var(--mono) !important;
+}
+html[data-layout="arch"] #arch-screener-slot .bento-card-header > div:last-child > button {
+    border: 1px solid var(--grid-line) !important;
+    border-radius: var(--radius-arch) !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--tx-muted) !important;
+    font-family: var(--mono) !important;
+    font-size: 9px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.04em !important;
+}
+html[data-layout="arch"] #arch-screener-slot .bento-card-header > div:last-child > button:hover,
+html[data-layout="arch"] #arch-screener-slot .bento-card-header > div:last-child > button:focus-visible {
+    border-color: var(--chartreuse) !important;
+    color: var(--chartreuse) !important;
+    background: transparent !important;
+    outline: none !important;
+}
+

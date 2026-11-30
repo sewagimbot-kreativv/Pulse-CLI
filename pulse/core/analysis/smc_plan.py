@@ -231,7 +231,7 @@ def evaluate_smc_gate(
             res["reason"] = "Harga belum retest zona (hindari chasing)"
             return res
         target = conf[0]
-    res["retesting"] = True
+    res["retesting"] = bool(is_retesting(price, target))
     res["zone"] = f"{target.kind} {target.low:,.0f}-{target.high:,.0f}".replace(",", ".")
 
     # Default resistance: swing high dari struktur jika tidak disuplai.

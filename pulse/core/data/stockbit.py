@@ -28,8 +28,14 @@ log = get_logger(__name__)
 # dan sisa masa berlakunya masih >= ambang ini (default 3 jam).
 TOKEN_MIN_HOURS = float(os.getenv("FIOS_TOKEN_MIN_HOURS", "3"))
 TOKEN_VERIFY_CACHE_S = 600.0
-LOCK_VERIFY_MAX_AGE_S = 1800.0
+# Token harian: LOCKED tidak boleh hilang 30 menit setelah probe.
+LOCK_VERIFY_MAX_AGE_S = float(os.getenv("FIOS_LOCK_VERIFY_MAX_AGE_S", str(24 * 3600)))
 RS256_SIGNATURE_LEN = 342
+
+
+def normalize_broker_ticker(ticker: str) -> str:
+    """Kode emiten Stockbit: uppercase, tanpa suffix .JK."""
+    return str(ticker or "").upper().strip().removesuffix(".JK")
 
 
 class StockbitClient:
@@ -563,7 +569,7 @@ class StockbitClient:
             log.error("Not authenticated. Run authentication first.")
             return None
 
-        ticker = ticker.upper().strip()
+        ticker = normalize_broker_ticker(ticker)
         today = datetime.now().strftime("%Y-%m-%d")
         start_date = start_date or today
         end_date = end_date or today
@@ -626,7 +632,7 @@ class StockbitClient:
         if not self.is_authenticated:
             return {}
 
-        ticker = ticker.upper().strip()
+        ticker = normalize_broker_ticker(ticker)
         url = f"https://exodus.stockbit.com/keystats/{ticker}"
 
         try:
@@ -826,7 +832,7 @@ class StockbitClient:
             log.error("Not authenticated. Run authentication first.")
             return []
 
-        ticker = ticker.upper().strip()
+        ticker = normalize_broker_ticker(ticker)
 
         # Calculate dates
         if end_date:
@@ -839,6 +845,8 @@ class StockbitClient:
         days_checked = 0
         self.last_status_code = None
         self.last_error_reason = None
+        # Satu kegagalan jaringan tidak boleh membuang cache EOD lama.
+        network_blocked = False
         max_days_to_check = days * 2  # Account for weekends/holidays
         today_str = datetime.now().strftime("%Y-%m-%d")
 
@@ -862,6 +870,12 @@ class StockbitClient:
                         days_checked += 1
                         continue
 
+                # Hari ini boleh gagal (401/429/5xx); 10 hari EOD sebelumnya
+                # sudah tersimpan di disk cache dan tetap harus dikonsumsi.
+                if network_blocked:
+                    days_checked += 1
+                    continue
+
                 url = f"{self.base_url}/marketdetectors/{ticker}"
                 params = {
                     "start_date": date_str,
@@ -883,11 +897,22 @@ class StockbitClient:
 
                     if response.status_code in (401, 403):
                         self.last_error_reason = "TOKEN_REJECTED"
+                        network_blocked = True
                         log.error("Token expired!")
-                        break
+                        days_checked += 1
+                        continue
 
                     if response.status_code == 429:
                         self.last_error_reason = "RATE_LIMITED"
+                        network_blocked = True
+                        days_checked += 1
+                        continue
+
+                    if response.status_code != 200:
+                        self.last_error_reason = "UPSTREAM_ERROR"
+                        network_blocked = True
+                        days_checked += 1
+                        continue
 
                     if response.status_code == 200:
                         data = response.json()

@@ -177,9 +177,16 @@
         // dipakai ulang untuk swing (TF operasional berbeda).
         var orchestratorCache = Object.create(null);
 
+        // Stockbit/bandarmology memakai kode emiten tanpa suffix; yfinance
+        // menambahkan .JK sendiri di backend. Menyeragamkan di sini mencegah
+        // dua payload (BBTN vs BBTN.JK) dan duplikasi fetch.
+        function normalizeOrchestratorTicker(ticker) {
+            return String(ticker || 'IHSG').toUpperCase().trim().replace(/\.JK$/, '');
+        }
+
         function getOrchestratorData(ticker, options) {
             const opts = options || {};
-            const t = (ticker || 'IHSG').toUpperCase();
+            const t = normalizeOrchestratorTicker(ticker);
             const period = (opts.period || getQueryParams().period || '1day').toLowerCase();
             const style = (opts.style || window.activeTradingStyle || getQueryParams().style || 'swing').toLowerCase();
             const key = `${t}|${period}|${style}`;
@@ -195,11 +202,19 @@
             )
                 .then(res => res.json())
                 .then(data => {
+                    // Payload gagal tidak boleh membeku di cache: tanpa
+                    // penghapusan, seluruh panel akan selamanya bilang
+                    // "Orchestrator belum merespons" sampai hard refresh.
+                    if (!data || data.success === false) {
+                        delete orchestratorCache[key];
+                        return data;
+                    }
                     entry.data = data;
                     return data;
                 })
                 .catch(err => {
                     console.error('orchestrator fetch failed:', err);
+                    delete orchestratorCache[key];
                     return { success: false };
                 });
             return entry.promise;
@@ -489,7 +504,9 @@
                 }
 
                 // Dynamic Smart Money Flow Index (0-100)
-                const smfi = verdict.smart_money_flow_index !== undefined ? verdict.smart_money_flow_index : (dow.smart_money_net !== undefined ? (dow.smart_money_net > 0 ? 80 : 25) : 50);
+                const smfi = verdict.smart_money_flow_index != null
+                    ? verdict.smart_money_flow_index
+                    : (dow.smart_money_net != null ? (dow.smart_money_net > 0 ? 80 : 25) : 50);
                 if (barFlowVal) barFlowVal.innerText = `${smfi}/100`;
                 if (barFlowFill) {
                     barFlowFill.style.width = `${Math.min(100, Math.max(8, smfi))}%`;

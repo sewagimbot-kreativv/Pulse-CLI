@@ -91,3 +91,131 @@ html[data-layout="arch"] .arch-ind .arch-chip-levels .color-dot {
     height: 4px;
 }
 
+/* ----------------------------------------------- HEADER ROW TIDAK TERPUTUS
+   .arch-display sebelumnya flex:0 0 auto (451px tetap). Bila dock kanan
+   aktif, kanvas mengecil dan tombol Fib/Trend/Clear terpotong batas chart.
+   Sekarang kontrol boleh menyusut & membungkus; tombol tidak diubah. */
+html[data-layout="arch"] .arch-header-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+html[data-layout="arch"] .arch-header-row .arch-asset,
+html[data-layout="arch"] .arch-header-row .arch-display {
+    min-width: 0;
+}
+html[data-layout="arch"] .arch-header-row .arch-display {
+    flex: 1 1 220px;
+    justify-content: flex-end;
+}
+html[data-layout="arch"] .arch-display .chart-controls-row {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+}
+html[data-layout="arch"] .arch-display .chart-mode-switch {
+    min-width: 0;
+}
+
+/* ------------------------------------------- SWISS PICKER & TIMEFRAME -----
+   Hilangkan pill membulat + glow pada stock picker dan baris timeframe.
+   Berlaku di layout classic maupun Arch (node yang sama, dipindah adapter). */
+.omnibar-search-wrapper .stock-picker-inner,
+.arch-search .stock-picker-inner {
+    padding: 2px 4px !important;
+    gap: 5px !important;
+    border: 1px solid var(--grid-line, var(--border-color)) !important;
+    border-radius: var(--radius-arch, 2px) !important;
+    background: var(--canvas, var(--bg-card)) !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    transition: border-color var(--t-fast, 120ms ease) !important;
+}
+.omnibar-search-wrapper .stock-picker-inner:hover,
+.omnibar-search-wrapper .stock-picker-inner:focus-within,
+.arch-search .stock-picker-inner:hover,
+.arch-search .stock-picker-inner:focus-within {
+    border-color: var(--chartreuse, var(--accent)) !important;
+    box-shadow: none !important;
+    background: var(--canvas, var(--bg-card)) !important;
+}
+.stock-picker-icon { color: var(--tx-muted, var(--text-muted)) !important; }
+.stock-picker-input {
+    width: 92px !important;
+    padding: 3px 2px !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    color: var(--tx-primary, var(--text-main)) !important;
+    font-family: var(--mono, 'JetBrains Mono', monospace) !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.04em !important;
+}
+.stock-picker-input:focus { width: 120px !important; }
+.stock-picker-btn {
+    padding: 3px 7px !important;
+    border: 1px solid var(--chartreuse, var(--accent)) !important;
+    border-radius: var(--radius-arch, 2px) !important;
+    background: var(--chartreuse, var(--accent)) !important;
+    color: var(--chartreuse-fg, var(--on-primary)) !important;
+    box-shadow: none !important;
+    font-family: var(--mono, 'JetBrains Mono', monospace) !important;
+    font-size: 9.5px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.06em !important;
+    text-transform: uppercase !important;
+    transition: none !important;
+}
+.stock-picker-btn:hover,
+.stock-picker-btn:active {
+    transform: none !important;
+    filter: none !important;
+    box-shadow: none !important;
+}
+.stock-picker-kbd {
+    padding: 0 3px !important;
+    border-radius: 0 !important;
+    background: rgba(0, 0, 0, 0.18) !important;
+    font-family: var(--mono, 'JetBrains Mono', monospace) !important;
+    font-size: 8px !important;
+}
+
+.omnibar-timeframes,
+.arch-tf {
+    padding: 1px !important;
+    gap: 0 !important;
+    border: 1px solid var(--grid-line, var(--border-color)) !important;
+    border-radius: var(--radius-arch, 2px) !important;
+    background: var(--canvas, var(--bg-card)) !important;
+    box-shadow: none !important;
+}
+.omnibar-tf-btn,
+.tf-btn {
+    padding: 4px 8px !important;
+    border: 0 !important;
+    border-left: 1px solid var(--grid-line, var(--border-color)) !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: var(--tx-muted, var(--text-muted)) !important;
+    font-family: var(--mono, 'JetBrains Mono', monospace) !important;
+    font-size: 9.5px !important;
+    font-weight: 500 !important;
+}
+.omnibar-tf-btn:first-child,
+.tf-btn:first-child { border-left: 0 !important; }
+.omnibar-tf-btn:hover,
+.tf-btn:hover { color: var(--tx-primary, var(--text-main)) !important; }
+.omnibar-tf-btn.active,
+.tf-btn.active {
+    background: var(--chartreuse, var(--accent)) !important;
+    color: var(--chartreuse-fg, var(--on-primary)) !important;
+    box-shadow: none !important;
+    font-weight: 700 !important;
+}
+
+
+
+

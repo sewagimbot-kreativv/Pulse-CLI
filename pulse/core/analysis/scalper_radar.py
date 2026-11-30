@@ -624,7 +624,9 @@ class TwoStageScalperRadar:
                 dec = mtf.get("decision") or {}
                 s15 = (mtf.get("states") or {}).get("15m") or {}
                 pen = float(dec.get("context_penalty") or 0.0)
-                if pen > 1 or dec.get("trend") == "BEAR" or s15.get("trend") == "BEAR":
+                if dec.get("trend") == "BEAR" or s15.get("trend") == "BEAR" or (
+                    pen > 1 and dec.get("trend") != "BULL"
+                ):
                     return rej("mtf_bear")
                 setup = "PULLBACK_15M" if (st.get("pullback") or {}).get("is_healthy") else (
                     "GC_15M" if self._detect_short_golden_cross(m15) else None
@@ -635,8 +637,16 @@ class TwoStageScalperRadar:
                 katr = st.get("kalman_atr") or {}
                 wh = st.get("whale") or {}
                 bd = st.get("bandarmology") or {}
+                churning_note = None
                 if katr.get("churning_warning"):
-                    return rej("churning_kalman")
+                    if dec.get("trend") == "BULL" and px > float(vwap or 0):
+                        reason = katr.get("churning_reason") or "Kalman stretch di pucuk"
+                        churning_note = (
+                            f"WARNING: {reason} - tren 15m masih BULL dan harga di atas VWAP. "
+                            "Sizing ketat, TP dipangkas, bukan veto."
+                        )
+                    else:
+                        return rej("churning_kalman")
                 txt = f"{c.get('action','')} {c.get('phase','')}".lower()
                 if wh.get("symmetric_crossing_detected") or "pindah kantong" in txt or "symmetric crossing" in txt:
                     return rej("symmetric_crossing")
@@ -687,6 +697,7 @@ class TwoStageScalperRadar:
                     },
                     "execution": self._execution_from_state(st, px),
                     "regime_warning": warn,
+                    "churning_warning": churning_note,
                     "ihsg_below_kalman": below,
                     "size_multiplier": reg.get("size_multiplier"),
                     "tp_cap_pct": reg.get("tp_cap_pct"),

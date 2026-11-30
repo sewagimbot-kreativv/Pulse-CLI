@@ -140,15 +140,35 @@
             set('dow', '\u2014', 'Fase Dow belum tersedia', '');
         }
 
-        var f = fmtFlow(dow.foreign_net);
-        set('asing', f.text, 'Net flow investor asing sesi berjalan', f.cls);
+        var brokerMissing = dow.data_availability && dow.data_availability !== 'FULL';
+        var flowDesc = brokerMissing ? 'Data broker EOD belum tersedia' : null;
 
-        var s = fmtFlow(dow.smart_money_net);
-        set('smart', s.text, 'Agregat broker institusi besar', s.cls);
+        var f = fmtFlow(dow.foreign_net);
+        set('asing', f.text,
+            flowDesc || 'Net flow investor asing · akumulasi 10 hari EOD', f.cls);
+
+        // SMART MONEY = agregat institusi (big fund asing + institusi lokal
+        // CC/NI/...). Dihitung sekali di backend; CC tidak lagi hilang.
+        var inst = (dow.institutional_net !== undefined && dow.institutional_net !== null)
+            ? dow.institutional_net : dow.smart_money_net;
+        var s = fmtFlow(inst);
+        set('smart', s.text,
+            flowDesc || 'Institusi asing + lokal (CC, NI, …) · 10 hari EOD', s.cls);
+
+        var sv = byId('arch-tel-smart-v');
+        if (sv && dow.latest_eod) {
+            var e = dow.latest_eod;
+            sv.title = 'EOD ' + String(e.date || '').slice(0, 10)
+                + ' · asing ' + fmtFlow(e.smart_money_net).text
+                + ' · lokal ' + fmtFlow(e.local_inst_net).text
+                + ' · agregat ' + fmtFlow(e.institutional_net).text;
+        }
 
         // Provenance — kejujuran data (DECISIONS.md §0)
         if (dow.data_availability === 'FULL') {
-            set('prov', 'Broker EOD (FULL)', 'Transaksi bursa terverifikasi', 'pos');
+            set('prov', 'Broker EOD (FULL)',
+                (data && data.stale) ? 'Analisa terakhir (stale) — transaksi bursa terverifikasi'
+                    : 'Transaksi bursa terverifikasi', 'pos');
         } else if (dow.data_availability) {
             set('prov', 'Price Action (Tier-A)', 'Broker belum tersedia — indikator Tier-A saja', 'warn');
         } else {

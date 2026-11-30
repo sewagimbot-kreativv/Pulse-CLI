@@ -20,11 +20,13 @@ from typing import Any
 from pulse.ai.client import AIClient
 from pulse.core.analysis.bandarmology.engine import BandarmologyEngine
 from pulse.core.analysis.dow.screener import DowPhaseScreener
-from pulse.core.analysis.kalman import calculate_kalman_atr_corridor
+from pulse.core.analysis.dow.telemetry_contract import build_dow_telemetry
 from pulse.core.analysis.intraday_whale_proxy import analyze_intraday_whale
+from pulse.core.analysis.kalman import calculate_kalman_atr_corridor
 from pulse.core.analysis.mtf import build_mtf_context, resample_4h
 from pulse.core.analysis.regime import build_disclaimer, build_regime_context
 from pulse.core.analysis.relative_strength import compute_relative_strength
+from pulse.core.analysis.rsi_warning import build_rsi_high_warning
 from pulse.core.analysis.smc import build_smc_execution_context
 from pulse.core.analysis.technical import TechnicalAnalyzer
 from pulse.core.analysis.volume_flow import analyze_volume_flow
@@ -466,6 +468,13 @@ class PulseCoreOrchestrator:
         dow_p = (dow_res.phase.value if hasattr(dow_res.phase, "value") else str(dow_res.phase)).upper() if dow_res else "NEUTRAL"
         bm_phase_str = bm_res.accumulation_phase.value if bm_res else "Neutral"
 
+        # RSI tinggi = INFO, BUKAN veto (kontrak 2026-11-30). Dihitung SEKALI di
+        # sini dari indikator yang sudah ada, lalu dikonsumsi decision gate,
+        # summary, dan Screener Funnel tanpa kalkulasi ulang.
+        rsi_high_warning = build_rsi_high_warning(
+            getattr(technical, "rsi_14", None) if technical else None
+        )
+
         # Calculate Dynamic Smart Money Flow Index (0 - 100)
         flow_index = 50
         if bm_res and bm_res.cumulative_flow:
@@ -501,11 +510,11 @@ class PulseCoreOrchestrator:
             master_phase = "DISTRIBUTION"
             master_action = "AVOID / EXIT"
         elif dow_p.startswith("MARKUP") or bm_phase_str == "Markup":
-            # Check Climax or Sweet Spot
-            if (technical and technical.rsi_14 and technical.rsi_14 > 72) or (kalman_atr and kalman_atr.get("stretch_pct", 0) > 4.5):
-                master_phase = "DISTRIBUTION (CLIMAX RISK)"
-                master_action = "TAKE PROFIT / REDUCE"
-            elif bm_res and bm_res.retail_net_total < 0 and bm_res.smart_money_net_total > 0:
+            # RSI tinggi / stretch Kalman TIDAK lagi mengubah fase menjadi
+            # DISTRIBUTION (CLIMAX RISK). Keduanya sudah tersampaikan lewat
+            # `rsi_high_warning` (INFO) dan `kalman_atr.churning_reason` (warning),
+            # tanpa veto. Veto struktural tetap dari DISTRIBUSI/MARKDOWN nyata.
+            if bm_res and bm_res.retail_net_total < 0 and bm_res.smart_money_net_total > 0:
                 master_phase = "MARKUP (SWEET SPOT)"
                 master_action = "STRONG BUY / RIDE"
             else:
@@ -608,6 +617,8 @@ class PulseCoreOrchestrator:
             "volume_flow": volume_flow,
             "regime": regime.__dict__,
             "regime_disclaimer": regime_disclaimer,
+            # INFO, bukan veto: RSI(14) tinggi tetap tampil sebagai peringatan.
+            "rsi_high_warning": rsi_high_warning,
             "relative_strength": relative_strength,
             "intraday_whale_proxy": intraday_whale_proxy,
             "data_verified": _has_broker,
@@ -636,22 +647,16 @@ class PulseCoreOrchestrator:
             elif kalman_atr.get("climax_oversold_warning"):
                 result["climax_note"] = kalman_atr.get("climax_reason")
 
-        # Dow Phase Summary (Synchronized)
+        # Dow Phase Summary (Synchronized) — kontrak telemetri dihitung sekali.
         if dow_res:
-            result["dow"] = {
-                "phase": master_phase,
-                "grade": dow_res.grade.value if hasattr(dow_res.grade, "value") else str(dow_res.grade),
-                "confidence": unified_confidence,
-                "streak": dow_res.streak,
-                "bandar_avg": eff_bandar,
-                "cr3": bm_res.cr3 if bm_res else dow_res.cr3,
-                "smart_money_net": bm_res.smart_money_net_total if bm_res else dow_res.smart_money_net,
-                "retail_net": bm_res.retail_net_total if bm_res else dow_res.retail_net,
-                "foreign_net": bm_res.foreign_net_total if bm_res else dow_res.foreign_net,
-                # Provenance: apakah fase dinilai dengan data broker EOD atau price action saja.
-                # Membuat panic/markdown (Tier A) eksplisit di chart & screener.
-                "data_availability": "FULL" if _has_broker else "TECHNICAL_ONLY",
-            }
+            result["dow"] = build_dow_telemetry(
+                dow_res=dow_res,
+                bm_res=bm_res,
+                master_phase=master_phase,
+                unified_confidence=unified_confidence,
+                eff_bandar=eff_bandar,
+                has_broker=_has_broker,
+            )
 
         # Healthy Pullback Unified Intelligence
         if technical:
@@ -879,8 +884,9 @@ class PulseCoreOrchestrator:
         pullback_tier = plan.get("pullback_tier")
         pullback_pattern = plan.get("pullback_pattern")
 
-        # Peak-rejection veto: jangan rekomendasikan saham yang sudah di puncak &
-        # ditolak seller (profit taking). Overbought + (dump/climax/distribusi).
+        # Peak-rejection veto: RSI tinggi SAJA tidak cukup. Veto hanya bila ada
+        # bukti penolakan seller nyata (heavy dump / fase distribusi / climax).
+        # Lihat `rsi_high_warning` untuk status INFO tanpa veto.
         is_extended_peak = bool(rsi is not None and rsi >= 72) and (
             is_heavy_dump
             or "DISTRIBUTION" in phase.upper()
@@ -926,6 +932,9 @@ class PulseCoreOrchestrator:
             "rel_vol_z": volume_flow.get("rel_vol_z"),
             "rs_z": (state.get("relative_strength") or {}).get("rs_z"),
             "regime_label": (state.get("regime") or {}).get("label"),
+            "setup_id": state.get("setup_id"),
+            "below_kalman": (state.get("regime") or {}).get("below_kalman"),
+            "ihsg_change_pct": (state.get("regime") or {}).get("ihsg_change_pct"),
             "whale_status": (state.get("whale") or {}).get("status"),
             "whale_score": float((state.get("whale") or {}).get("score") or 0.0),
             "whale_silent_ok": bool((state.get("whale") or {}).get("silent_accumulation_allowed", False)),
@@ -942,4 +951,6 @@ class PulseCoreOrchestrator:
             ),
             "mtf_bear_regime": mtf_bear_regime,
             "regime_warning": "WARNING: BEAR REGIME" if mtf_bear_regime else None,
+            # INFO RSI diteruskan apa adanya (sudah dihitung orchestrator).
+            "rsi_high_warning": state.get("rsi_high_warning"),
         }

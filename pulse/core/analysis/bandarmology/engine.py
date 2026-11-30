@@ -28,6 +28,7 @@ from pulse.core.analysis.bandarmology.whale import (
 )
 from pulse.core.models import SignalType, BrokerSummary
 from pulse.utils.formatters import format_currency
+from pulse.core.data.stockbit import normalize_broker_ticker
 from pulse.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -82,7 +83,9 @@ class BandarmologyEngine:
         Returns:
             BandarmologyResult with complete analysis
         """
-        ticker = ticker.upper().strip()
+        # Satu-satunya titik normalisasi ticker broker (Calculate Once):
+        # orchestrator DAN dow/screener.py sama-sama lewat engine ini.
+        ticker = normalize_broker_ticker(ticker)
         self.last_status_code = None
         self.last_error_reason = None
 

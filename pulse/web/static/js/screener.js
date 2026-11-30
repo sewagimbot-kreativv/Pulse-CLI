@@ -103,13 +103,16 @@ function renderFunnelResult(data, gaya) {
             </div>`;
         return;
     }
+    const edgeBadge = (gaya === 'intraday' || gaya === 'btst')
+        ? `<div style="font-size:0.72rem; color:#e3b341; background:rgba(227,179,65,0.10); border:1px solid rgba(227,179,65,0.3); border-radius:6px; padding:6px 10px; margin-bottom:8px;">SCREENING ONLY - ${data.net_edge || 'net-edge negatif setelah fee 0.4%'}. ${data.net_edge_note || ''}</div>`
+        : '';
     let html = `
         <div style="background: rgba(63, 185, 80, 0.08); border: 1px solid rgba(63, 185, 80, 0.25); border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; font-size: 0.78rem; color: #e6edf3;">
             ${data.market_summary || ''}
             <span style="display:block; margin-top:4px; color: var(--text-muted); font-size: 0.72rem;">
-                ${f.union} kandidat awal (gabungan semua preset) · ${f.verified} diverifikasi engine · ${f.gugur} ditolak (fase distribusi/markdown) · ${f.skipped_by_cost || 0} tidak dinilai (batas waktu) · Preset: ${(data.verified_presets || []).join(', ') || '-'}
+                ${f.union} kandidat awal (gabungan semua preset) · ${f.verified} diverifikasi engine · ${f.gugur} ditolak (fase distribusi/markdown) · ${f.skipped_by_cost || 0} tidak dinilai (batas waktu) · Preset: ${(data.verified_presets || []).join(', ') || '-'}${data.snapshot_as_of ? ` · Snapshot: <b style="color:#e3b341;">${data.snapshot_as_of}</b>` : ''}${data.snapshot_age_s != null ? ` (${Math.round(data.snapshot_age_s)} dtk)` : ''}
             </span>
-        </div>`;
+        </div>${edgeBadge}`;
     cands.forEach(c => { html += renderFunnelCandidateCard(c); });
     content.innerHTML = html;
 }
@@ -135,6 +138,10 @@ function renderFunnelCandidateCard(c) {
             smcBadge = `<div style="margin-top:5px; font-size:0.72rem; color:#8b949e;">SMC: ${c.smc_reason || 'data intraday belum tersedia'} (tanpa penalti)</div>`;
         }
     }
+    // RSI tinggi = INFO, bukan veto/penalti. Teks sudah dihitung orchestrator.
+    const rsiInfoBadge = c.rsi_high_warning
+        ? `<div style="margin-top:5px; font-size:0.72rem; color:#e3b341; background:rgba(227,179,65,0.10); border:1px solid rgba(227,179,65,0.3); border-radius:5px; padding:4px 8px;">${c.rsi_high_warning} <span style="opacity:0.7">(tanpa penalti)</span></div>`
+        : '';
     return `
         <div class="scalper-candidate-card">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
@@ -153,6 +160,7 @@ function renderFunnelCandidateCard(c) {
                             ${verifiedBadge} · Fase: <b>${c.dow_phase || '-'}</b> · CR3: <b>${c.cr3 != null ? c.cr3 + '%' : '—'}</b> · Rvol: <b>${(c.rel_vol||0).toFixed(1)}x</b> · SAPTA: <b>${c.sapta_status || '-'}</b>${c.sapta_foreign_flow ? ' · Flow: <b>' + ({net_buy:'Asing Net Buy', net_sell:'Asing Net Sell', flat:'Asing Netral'}[c.sapta_foreign_flow] || c.sapta_foreign_flow) + '</b>' : ''}${c.sapta_obv_divergence && c.sapta_obv_divergence !== 'none' ? ' · OBV: <b>' + c.sapta_obv_divergence + '</b>' : ''}${c.sapta_data_availability === 'TECHNICAL_ONLY' ? ' · <span title="Data broker EOD tidak tersedia — dinilai dari price action" style="color:#d29922;">Tier-A</span>' : ''} · Vote: <b>${c.vote_count}</b> (${(c.votes||[]).join(', ')})
                         </div>
                         ${smcBadge}
+                        ${rsiInfoBadge}
                     </div>
                 </div>
                 <span style="display:inline-block; font-size:0.78rem; font-weight:800; font-family:'JetBrains Mono', monospace; background:rgba(0,0,0,0.35); color:${gradeColor}; border:1px solid ${gradeColor}55; border-radius:6px; padding:4px 10px;">
@@ -241,13 +249,27 @@ async function showFunnelJournal() {
             const ratio = (rawRatio !== null && rawRatio !== undefined) ? Number(rawRatio) : null;
             const ratioText = (ratio !== null && isFinite(ratio)) ? ratio.toFixed(2) + 'x' : '';
             const isOk = state === 'CONFIRMED';
-            const dot = isOk ? '🟢' : '🟡';
+            const dot = ''; // Swiss: status memakai marker kotak via CSS
             const color = isOk ? 'var(--success, #3fb950)' : 'var(--warning, #e3b341)';
             const delta = Number(r.volume_delta);
             const deltaText = (isFinite(delta) && delta !== 0)
                 ? ' · ' + (delta > 0 ? '+' + delta : String(delta)) + ' confidence' : '';
             const tip = String(r.volume_label || (isOk ? 'Partisipasi terkonfirmasi' : 'Partisipasi belum terkonfirmasi')) + deltaText;
-            return `<span class="screener-vol-badge" title="${tip}" style="display:inline-flex; align-items:center; gap:2px; margin-left:4px; font-family:'JetBrains Mono',monospace; font-size:0.6rem; font-weight:700; color:${color};">${dot}${ratioText}</span>`;
+            return `<span class="screener-vol-badge ${isOk ? 'vol-ok' : 'vol-warn'}" title="${tip}" style="display:inline-flex; align-items:center; gap:2px; margin-left:4px; font-family:'JetBrains Mono',monospace; font-size:0.6rem; font-weight:700; color:${color};">${dot}${ratioText}</span>`;
+        }
+
+        // Urutan matriks: lonjakan volume terbesar di atas, terkecil di bawah.
+        // Memakai field yang SAMA dengan volIndicator — tidak menghitung ulang.
+        function matrixVolumeRatio(r) {
+            // Sinkron dengan volIndicator(): baris tanpa badge tidak ikut
+            // diurutkan sebagai "lonjakan" dan diletakkan di paling akhir.
+            const state = String((r && r.volume_state) || 'NETRAL').toUpperCase();
+            if (state !== 'CONFIRMED' && state !== 'UNCONFIRMED') return -1;
+            const raw = (r && r.volume_ratio_20d !== null && r.volume_ratio_20d !== undefined)
+                ? r.volume_ratio_20d
+                : (r && r.volume_ratio);
+            const n = Number(raw);
+            return (raw !== null && raw !== undefined && isFinite(n)) ? n : -1;
         }
 
         // Load dynamic Screener Matrix Table with Seamless Real-Time Streaming
@@ -308,7 +330,10 @@ async function showFunnelJournal() {
                     liveText.textContent = `LIVE · ${timeStr}`;
                 }
 
-                tbody.innerHTML = data.results.map(r => {
+                const sortedResults = data.results.slice().sort(function (a, b) {
+                    return matrixVolumeRatio(b) - matrixVolumeRatio(a);
+                });
+                tbody.innerHTML = sortedResults.map(r => {
                     const isUp = r.change_pct >= 0;
                     const chgSign = isUp ? '+' : '';
                     const chgClass = isUp ? 'color: var(--profit);' : 'color: var(--loss);';
@@ -339,8 +364,6 @@ async function showFunnelJournal() {
                     // 2. Green: Reclaim MA21 post-wick sweep / Whale Inflow
                     // 3. Blue: Standar Pullback Sehat Terkonfirmasi (New high & Rebound)
                     // 4. White: Pantau Konfirmasi (Perlu konfirmasi lanjutan / Pindah Kantong)
-                    let rowNotchStyle = '';
-                    let badgePrefix = '';
                     const notch = r.notch || (
                         r.action_type === 'gold' ? 'gold' :
                         r.action_type === 'pullback' ? 'blue' :
@@ -351,17 +374,16 @@ async function showFunnelJournal() {
                     const isWhaleItem = (preset === 'whale' || (r.action || '').includes('WHALE') || (r.phase || '').toLowerCase().includes('whale'));
                     const isConfluence = (preset === 'confluence' || (r.phase || '').toLowerCase().includes('confluence') || (r.action || '').includes('TRIPLE'));
 
+                    // Swiss theme: hierarki ditandai marker 2px di CSS, bukan emoji/glow.
+                    let tierClass = '';
                     if (notch === 'gold' || isConfluence) {
-                        rowNotchStyle = 'border-left: 3.5px solid #fbbf24; background: rgba(250, 204, 21, 0.035);';
-                        badgePrefix = isConfluence ? '👑 ' : (isWhaleItem ? '🐋 ' : '⭐ ');
+                        tierClass = 'is-tier-top';
                     } else if (notch === 'green') {
-                        rowNotchStyle = 'border-left: 3.5px solid #3fb950; background: rgba(46, 160, 67, 0.025);';
-                        if (isWhaleItem) badgePrefix = '🐋 ';
+                        tierClass = 'is-tier-buy';
                     } else if (notch === 'blue') {
-                        rowNotchStyle = 'border-left: 3.5px solid #38bdf8; background: rgba(56, 189, 248, 0.025);';
+                        tierClass = 'is-tier-blue';
                     } else if (notch === 'white') {
-                        rowNotchStyle = 'border-left: 3.5px solid #e6edf3; background: rgba(240, 246, 252, 0.02);';
-                        if (isWhaleItem) badgePrefix = '👀 ';
+                        tierClass = 'is-tier-watch';
                     }
 
                     // Clean and format action labels
@@ -382,9 +404,9 @@ async function showFunnelJournal() {
                     }
 
                     return `
-                        <tr onclick="loadStockData('${r.ticker}', currentPeriod); loadBrokerSummary('${r.ticker}');" title="${r.ticker} - ${r.name || ''} (Klik untuk load)" style="${rowNotchStyle}">
+                        <tr class="${tierClass}" onclick="loadStockData('${r.ticker}', currentPeriod); loadBrokerSummary('${r.ticker}');" title="${r.ticker} - ${r.name || ''} (Klik untuk load)">
                             <td style="font-weight: 700;">
-                                <span class="broker-badge buy" style="font-size: 0.72rem; font-weight: 800; padding: 2px 5px;">${badgePrefix}${r.ticker}</span>
+                                <span class="broker-badge buy">${r.ticker}</span>
                             </td>
                             <td style="text-align: right;">
                                 <span class="screener-price-badge">${priceStr.replace('Rp ', '')}</span>
@@ -737,6 +759,7 @@ async function showFunnelJournal() {
                         ${(data.fallback_used || data.universe_fallback) ? ' · ⚠️ Universe awal tanpa setup, fallback Scalper Momentum' : ''}
                     </div>
                     ${data.regime_warning ? `<div style="font-size: 0.74rem; color: #e3b341; background: rgba(227,179,65,0.10); border: 1px solid rgba(227,179,65,0.3); border-radius: 6px; padding: 7px 10px; margin-bottom: 8px;">${data.regime_warning}</div>` : ''}
+                    ${data.churning_warning ? `<div style="font-size: 0.74rem; color: #e3b341; background: rgba(227,179,65,0.10); border: 1px solid rgba(227,179,65,0.3); border-radius: 6px; padding: 7px 10px; margin-bottom: 8px;">${data.churning_warning}</div>` : ''}
                 `;
 
                 data.candidates.forEach(c => {

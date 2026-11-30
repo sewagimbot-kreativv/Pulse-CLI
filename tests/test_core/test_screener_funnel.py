@@ -100,3 +100,42 @@ def test_expected_net_mengikuti_flow_score_dan_rs_z(funnel):
     assert strong["p_hit"] > weak["p_hit"]
     assert strong["expected_net"] > weak["expected_net"]
 
+
+def test_rsi_tinggi_tidak_lagi_menjadi_penalti(funnel):
+    """RSI tinggi SAJA = INFO, bukan penalti/veto (kontrak 2026-11-30)."""
+    import copy
+
+    base = {
+        "ticker": "X", "name": "X", "price": 1000, "change_pct": 1.0,
+        "rel_vol": 1.0, "vote_count": 2, "votes": ["a", "b"],
+        "orch": {"verified": True, "quality": "GOOD", "rr_ratio": 2.0,
+                 "dow_phase": "MARKUP", "net_smart_money": 0, "rsi": 55,
+                 "atr": 10, "vwap": 990},
+        "sapta": {"status": "SIAP", "final_score": 50},
+    }
+    normal = funnel.grade(copy.deepcopy(base), gaya="swing")
+    high = funnel.grade(
+        {**copy.deepcopy(base),
+         "orch": {**base["orch"], "rsi": 75,
+                  "rsi_high_warning": "INFO RSI: RSI(14) 75.0 sudah tinggi."}},
+        gaya="swing",
+    )
+    assert high["signal_score"] == normal["signal_score"]
+    assert high["rsi_high_warning"] is not None
+    assert high["rejection_penalized"] is False
+
+
+def test_select_verify_pool_memberi_kuota_reversal(funnel):
+    """Leader reversal (scalper/flow_bullish) tetap diverifikasi walau 1 vote."""
+    union = [
+        {"ticker": f"OLD{i}", "votes": ["pullback", "whale", "sleeper"]}
+        for i in range(10)
+    ] + [
+        {"ticker": "NEW1", "votes": ["scalper"]},
+        {"ticker": "NEW2", "votes": ["flow_bullish"]},
+    ]
+    pool = funnel._select_verify_pool(union)
+    tickers = [c["ticker"] for c in pool]
+    assert len(pool) == 10
+    assert "NEW1" in tickers
+    assert "NEW2" in tickers

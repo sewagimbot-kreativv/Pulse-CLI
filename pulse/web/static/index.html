@@ -35,6 +35,8 @@
     <link rel="stylesheet" href="/css/arch/decision.css?v=20261118_arch_v1">
     <link rel="stylesheet" href="/css/arch/overlays.css?v=20261122_swiss_v1">
     <link rel="stylesheet" href="/css/arch/dock-screener.css?v=20261122b">
+    <!-- TOP-3 EOD: hasil rekomendasi inline di Screener Matrix (tanpa overlay) -->
+    <link rel="stylesheet" href="/css/arch/screener-top3.css?v=20261130_eod1530_v1">
     <link rel="stylesheet" href="/css/arch/responsive.css?v=20261118_arch_v1">
     <link rel="stylesheet" href="/css/arch/command-center.css?v=20261119_compact_v3">
     <link rel="stylesheet" href="/css/arch/decision-gate.css?v=20261120_volconf_v1">
@@ -745,6 +747,18 @@
                             <button id="screener-refresh-btn" class="btn btn-sm btn-secondary" onclick="loadScreenerMatrix(true)" style="padding: 4px 8px; font-size: 0.75rem;" title="Refresh Data Realtime">🔄</button>
                         </div>
                     </div>
+                    <!-- Quick access TOP-3: prompt jalan background 15:30:15 WIB (Senin-Jumat).
+                         Hasil langsung tampil di sini; alasan muncul saat kode diklik. -->
+                    <div class="sc-top3" id="sc-top3">
+                        <div class="sc-top3-main">
+                            <button type="button" class="sc-top3-btn" id="sc-top3-btn"
+                                onclick="runScreenerTop3()"
+                                title="Tampilkan 3 saham rekomendasi EOD 15:30 WIB. Prompt berjalan otomatis di background Senin-Jumat; alasan pemilihan muncul saat kode diklik."
+                                aria-label="Tampilkan 3 saham rekomendasi EOD">TOP 3</button>
+                            <span class="sc-top3-status is-idle" id="sc-top3-status" aria-live="polite">Menunggu EOD 15:30 WIB</span>
+                        </div>
+                        <div class="sc-top3-results" id="sc-top3-results"></div>
+                    </div>
                     <div class="screener-matrix-wrapper">
                         <table class="screener-matrix-table">
                             <colgroup>
@@ -1198,9 +1212,10 @@
     <script src="/js/arch/vpd-hover.js?v=20261126_rail_hover_v1"></script>
     <script src="/js/broker.js?v=20261127_tokenfix_v1"></script>
     <script src="/js/screener.js?v=20261126_flowbull_v1"></script>
+    <script src="/js/screener-top3.js?v=20261130_eod1530_v1"></script>
     <script src="/js/settings.js?v=20261120_sumopod_timeout_v1"></script>
     <script src="/js/terminal.js?v=20261124_gate_v1"></script>
-    <script src="/js/orchestrator.js?v=20261124_gate_v1"></script>
+    <script src="/js/orchestrator.js?v=20261130_flowfix_v1"></script>
     <script src="/js/plan-overlay.js?v=20261124_hud5s_v2"></script>
     <script src="/js/chart-markers.js?v=20261118_ha_dual_v1"></script>
     <script src="/js/chart-mode.js?v=20261118_ha_dual_v1"></script>
@@ -1211,7 +1226,7 @@
     <script src="/js/arch/bar.js?v=20261120_ui_v2"></script>
     <script src="/js/arch/indicator.js?v=20261119_flowlevel_v1"></script>
     <script src="/js/arch/hud.js?v=20261118_arch_v1"></script>
-    <script src="/js/arch/telemetry.js?v=20261119_kalman_v1"></script>
+    <script src="/js/arch/telemetry.js?v=20261130_flowfix_v1"></script>
     <script src="/js/arch/decision.js?v=20261120_volconf_v1"></script>
     <script src="/js/arch/verdict-screener.js?v=20261124_universe_v1"></script>
     <script src="/js/arch/watchlist.js?v=20261123_wlplus_v1"></script>

@@ -49,6 +49,8 @@ _PROCESS_STARTED_AT = time.time()
 # kedua dan seterusnya tidak mengulang fetch, hitung, maupun inisialisasi.
 # ---------------------------------------------------------------------------
 ORCH_TTL = float(os.getenv("FIOS_ORCH_TTL", "30"))
+# Payload terakhir boleh dipakai (dengan flag stale) bila hitungan baru gagal.
+ORCH_STALE_MAX = float(os.getenv("FIOS_ORCH_STALE_MAX", "1800"))
 DEV_RELOAD = os.getenv("FIOS_DEV") == "1"
 
 _ASYNC_LOOP: asyncio.AbstractEventLoop | None = None
@@ -1077,7 +1079,7 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
         self._send_json(payload)
 
     def _handle_api_ticker_orchestrate(self, parsed_url) -> None:
-        """Handle unified global orchestrator endpoint."""
+        """Handle unified global orchestrator endpoint dengan stale fallback."""
         import time
 
         query_params = urllib.parse.parse_qs(parsed_url.query)
@@ -1101,21 +1103,45 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 self._send_json(payload)
                 return
 
+        def stale_fallback(reason: str) -> dict | None:
+            """Kirim analisa terakhir, jangan kosongkan seluruh panel UI."""
+            if force_refresh or not cached or (time.time() - cached[0]) > ORCH_STALE_MAX:
+                return None
+            out = dict(cached[1])
+            out.pop("_period", None)
+            out.pop("_style", None)
+            out["success"] = True
+            out["stale"] = True
+            out["degraded"] = True
+            out["warning"] = f"Analisa terakhir dipakai: {reason}"
+            out["cache_age_s"] = round(time.time() - cached[0], 1)
+            gate = out.get("decision_gate")
+            if isinstance(gate, dict):
+                gate["cache_age_s"] = out["cache_age_s"]
+            return out
+
         try:
             payload = run_async(
                 get_orchestrator().get_orchestrated_ticker_state(ticker, period, style=style)
             )
-            
-            # Store in global orchestrator cache for single source of truth consistency
             if payload.get("success"):
-                import time
                 payload["_period"] = period
                 payload["_style"] = style
                 ChartServerHandler._orchestrated_cache[ticker] = (time.time(), payload)
-                
+                self._send_json(payload)
+                return
+
+            stale = stale_fallback(str(payload.get("error") or "orchestrator tidak mengembalikan data"))
+            if stale is not None:
+                self._send_json(stale)
+                return
             self._send_json(payload)
         except Exception as e:
             traceback.print_exc()
+            stale = stale_fallback(str(e))
+            if stale is not None:
+                self._send_json(stale)
+                return
             self._send_json({"success": False, "error": str(e)}, 500)
 
     def _handle_api_scalper_radar(self, parsed_url) -> None:
@@ -1246,7 +1272,20 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
     # In-memory cache for orchestrator states and screener matrix
     _orchestrated_cache = {}
     _screener_preset_cache = {}
-    FUNNEL_PRESETS = ["whale", "confluence", "pullback", "sleeper", "scalper", "open_low"]
+    FUNNEL_PRESETS = ["whale", "confluence", "pullback", "sleeper", "scalper", "open_low", "flow_bullish"]
+    # Snapshot matrix lebih tua dari ini dihitung ulang sekali per siklus.
+    _FUNNEL_SNAPSHOT_TTL_S = 60.0
+
+    @staticmethod
+    def _early_reversal_ok(change_pct, rel_vol, price, sma50) -> bool:
+        """Reversal awal kuat: naik >1.5% dengan volume >1.25x di atas MA50."""
+        if sma50 is None or price is None:
+            return False
+        return (
+            float(change_pct or 0.0) >= 1.5
+            and float(rel_vol or 0.0) >= 1.25
+            and float(price) >= float(sma50) * 0.96
+        )
 
     def _collect_preset_snapshots(self, preset: str) -> Dict[str, List[Dict[str, Any]]]:
         """
@@ -1266,10 +1305,32 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 snapshots[p] = cached[1]
         return snapshots
 
+    def _ensure_funnel_snapshots(self, now: float, presets=None, force_refresh: bool = False) -> None:
+        """Segarkan snapshot hilang/basi; refresh=true membuang SEMUA preset.
+
+        Satu preset dihitung maksimal sekali per siklus (Calculate Once).
+        """
+        cache = ChartServerHandler._screener_preset_cache
+        targets = list(presets or self.FUNNEL_PRESETS)
+        if force_refresh:
+            for p in targets:
+                cache.pop(p, None)
+        for p in targets:
+            cached = cache.get(p)
+            if cached is not None and (now - cached[0]) < self._FUNNEL_SNAPSHOT_TTL_S:
+                continue
+            try:
+                rows = self._compute_screener_preset_results(p)
+            except Exception as e:
+                log.debug(f"[Funnel] gagal menyegarkan preset {p}: {e}")
+                continue
+            cache[p] = (now, rows)
+
     def _handle_api_screener_funnel(self, parsed_url) -> None:
         """Handle Screener Funnel end-to-end: vote preset -> verifikasi engine -> grade & plan."""
         try:
             import time
+            from datetime import datetime, timedelta, timezone
             now = time.time()
             query_params = urllib.parse.parse_qs(parsed_url.query)
             gaya = query_params.get("gaya", ["intraday"])[0].lower()
@@ -1282,17 +1343,15 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                 self._send_json(cached[1])
                 return
 
-            # Lengkapi SELURUH preset yang belum ada di cache agar vote antar-preset
-            # bermakna (union maksimal) dan tidak ada preset yang hilang dari funnel.
-            if preset == "all":
-                for p in self.FUNNEL_PRESETS:
-                    if p not in ChartServerHandler._screener_preset_cache:
-                        try:
-                            rows = self._compute_screener_preset_results(p)
-                            ChartServerHandler._screener_preset_cache[p] = (now, rows)
-                        except Exception as e:
-                            log.debug(f"[Funnel] gagal mengisi cache preset {p}: {e}")
-                snapshots = self._collect_preset_snapshots(preset)
+            # Kejujuran snapshot (audit P0.1): refresh=true membuang SEMUA preset,
+            # bukan hanya cache hasil funnel. Preset basi (> TTL) dihitung ulang.
+            targets = self.FUNNEL_PRESETS if preset == "all" else (
+                [preset] if preset in self.FUNNEL_PRESETS else []
+            )
+            self._ensure_funnel_snapshots(
+                now, presets=targets, force_refresh=force_refresh
+            )
+            snapshots = self._collect_preset_snapshots(preset)
             if not snapshots:
                 self._send_json({
                     "success": False,
@@ -1300,13 +1359,27 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                         "Snapshot preset belum tersedia di cache. Buka dulu tab Screener Matrix "
                         "pada preset yang diinginkan, lalu jalankan Funnel kembali."
                     ),
+                    "snapshot_age_s": None,
+                    "snapshot_as_of": None,
                 })
                 return
 
-            from pulse.core.screener_funnel import ScreenerFunnel
+            from pulse.core.screener_funnel import GAYA_SKALPING, ScreenerFunnel
             funnel = ScreenerFunnel()
             payload = run_async(funnel.run(preset_results=snapshots, gaya=gaya))
             payload["verified_presets"] = sorted(snapshots.keys())
+            profile = GAYA_SKALPING.get(gaya, {})
+            payload["net_edge"] = profile.get("net_edge")
+            payload["net_edge_note"] = profile.get("note")
+            ages = [
+                now - ChartServerHandler._screener_preset_cache[p][0]
+                for p in snapshots
+                if p in ChartServerHandler._screener_preset_cache
+            ]
+            payload["snapshot_age_s"] = round(max(ages), 1) if ages else None
+            payload["snapshot_as_of"] = datetime.fromtimestamp(
+                now, timezone(timedelta(hours=7))
+            ).strftime("%H:%M WIB")
             if payload.get("success"):
                 ChartServerHandler._funnel_cache[cache_key] = (now, payload)
             self._send_json(payload)
@@ -1636,8 +1709,9 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
 
                     if preset == "pullback":
                         # Guardrail 1: Unified Trend (Wajib MA21 > MA50 & Harga >= MA50 * 0.985)
-                        is_deadcross = (ema21 is not None and sma50 is not None and ema21 <= sma50)
-                        is_breakdown_ma50 = (sma50 is not None and price < sma50 * 0.985)
+                        early_rev = self._early_reversal_ok(change_pct, rel_vol, price, sma50)
+                        is_deadcross = (ema21 is not None and sma50 is not None and ema21 <= sma50 and not early_rev)
+                        is_breakdown_ma50 = (sma50 is not None and price < sma50 * 0.985 and not early_rev)
                         if is_deadcross or is_breakdown_ma50 or (orch_quality in ["AVOID", "HIGH_RISK"]):
                             continue  # SKIP AVOID, DEADCROSS & BREAKDOWN
 
@@ -1760,7 +1834,11 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                     elif preset == "whale":
                         # Whale Detector: Luaskan universe ke 200 emiten aktif, saring Top 10 terbaik dengan potensi kenaikan paling valid
                         is_liquid = (val >= min_val_whale)
-                        is_trend_safe = (sma50 is None or price >= sma50 * 0.96) and (ema21 is None or price >= ema21 * 0.96)
+                        early_rev = self._early_reversal_ok(change_pct, rel_vol, price, sma50)
+                        is_trend_safe = early_rev or (
+                            (sma50 is None or price >= sma50 * 0.96)
+                            and (ema21 is None or price >= ema21 * 0.96)
+                        )
                         not_dumping = (change_pct >= -1.5)
 
                         tot_rng = max(1.0, (high or price) - (low or price))
@@ -1927,8 +2005,12 @@ class ChartServerHandler(SimpleHTTPRequestHandler):
                             continue
 
                         # 1. Cek Pilar Trend
-                        is_trend_safe = (sma50 is None or price >= sma50 * 0.97) and (ema21 is None or price >= ema21 * 0.97)
-                        is_not_breakdown = (sma50 is None or ema21 is None or ema21 >= sma50 * 0.98)
+                        early_rev = self._early_reversal_ok(change_pct, rel_vol, price, sma50)
+                        is_trend_safe = early_rev or (
+                            (sma50 is None or price >= sma50 * 0.97)
+                            and (ema21 is None or price >= ema21 * 0.97)
+                        )
+                        is_not_breakdown = early_rev or (sma50 is None or ema21 is None or ema21 >= sma50 * 0.98)
                         pass_trend = is_trend_safe and is_not_breakdown
 
                         # 2. Cek Pilar Whale (Big Flow - Adaptif Jam Bursa)

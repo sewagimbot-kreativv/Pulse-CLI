@@ -103,6 +103,8 @@ MIN_RR = 2.0             # Default R:R minimal (fallback bila gaya tak mendefini
 # dengan target absolut lebar (TP 8% / SL 4%) yang positif.
 VERIFY_POOL = 10         # Verifikasi lebih banyak kandidat agar grade A tidak jarang
 VERIFY_BUDGET_S = 22.0   # Anggaran waktu verifikasi: kecepatan tetap terjaga
+REVERSAL_QUOTA = 4       # Slot minimum leader reversal (scalper / flow_bullish)
+REVERSAL_VOTE_PRESETS = ("scalper", "flow_bullish")
 
 
 
@@ -209,7 +211,8 @@ class ScreenerFunnel:
                     try:
                         g_price = float(summary.get("price") or candidate.get("price") or 0.0)
                         gate = evaluate_smc_gate(
-                            df_i, g_price, resistance=summary.get("swing_high")
+                            df_i, g_price, resistance=summary.get("swing_high"),
+                            require_retest=(gaya != "swing"),
                         )
                         item["smc"] = gate
                         if not gate.get("pass"):
@@ -275,17 +278,14 @@ class ScreenerFunnel:
             score += 4.0
 
         # === PENALTI REJECTION / PROFIT-TAKING (intraday & BTST) ===
-        # Saham yang sudah rally ke puncak lalu ditolak seller TIDAK layak
-        # dibeli sekarang (sudah dipucuk + kena profit taking).
+        # HANYA bukti penolakan seller nyata yang dihukum. RSI tinggi SAJA
+        # bukan veto/penalti lagi: statusnya INFO lewat `rsi_high_warning`
+        # (dihitung sekali di orchestrator, dikonsumsi di sini).
         # Dihitung lebih dulu sebagai akumulator, diterapkan SETELAH semua reward
         # agar tidak tertelan pembulatan/cap sebelumnya.
         rejection_penalty = 0.0
         rsi = orch.get("rsi")
-        if rsi is not None:
-            if rsi >= 72:
-                rejection_penalty += 18.0  # overbought ekstrem: risiko beli di pucuk
-            elif rsi >= 68:
-                rejection_penalty += 10.0
+        rsi_high_warning = orch.get("rsi_high_warning")
         if orch.get("is_heavy_dump"):
             rejection_penalty += 22.0  # volume dump + close di dasar = distribusi intraday
         # Candle rejection di area atas setelah lari kencang
@@ -352,7 +352,17 @@ class ScreenerFunnel:
             "whale_status": orch.get("whale_status"),
             "net_foreign": orch.get("net_foreign"),
             "net_smart_money": orch.get("net_smart_money"),
-            "rsi": orch.get("rsi"),
+            "rsi": rsi,
+            # INFO: RSI tinggi sudah diperingatkan, bukan penalti/veto.
+            "rsi_high_warning": rsi_high_warning,
+            # M5: field kalibrasi diteruskan apa adanya dari orchestrator (tanpa hitung ulang).
+            "regime_label": orch.get("regime_label"),
+            "setup_id": orch.get("setup_id"),
+            "flow_score": orch.get("flow_score"),
+            "vpd_state": orch.get("vpd_state"),
+            "rs_z": orch.get("rs_z"),
+            "below_kalman": orch.get("below_kalman"),
+            "ihsg_change_pct": orch.get("ihsg_change_pct"),
             "atr": orch.get("atr"),
             "vwap": orch.get("vwap"),
             "volume_ratio": orch.get("volume_ratio"),
@@ -378,8 +388,7 @@ class ScreenerFunnel:
             "is_extended_peak": orch.get("is_extended_peak"),
             "pullback_tier": orch.get("pullback_tier"),
             "rejection_penalized": bool(
-                (rsi is not None and rsi >= 68)
-                or orch.get("is_heavy_dump")
+                orch.get("is_heavy_dump")
                 or orch.get("is_extended_peak")
                 or phase.startswith("DISTRIBUTION")
                 or "CLIMAX" in phase
@@ -492,6 +501,23 @@ class ScreenerFunnel:
 
 
     # ------------------------------------------------------------------ ORKESTRASI
+    def _select_verify_pool(self, union):
+        """Pilih 10 kandidat; sisipkan leader reversal yang kalah vote lama.
+
+        Total pool tetap VERIFY_POOL supaya anggaran waktu tidak berubah.
+        """
+        pool = list(union[:VERIFY_POOL])
+        seen = {c.get("ticker") for c in pool}
+        fresh = [
+            c for c in union
+            if c.get("ticker") not in seen
+            and any(p in REVERSAL_VOTE_PRESETS for p in (c.get("votes") or []))
+        ][:REVERSAL_QUOTA]
+        if fresh:
+            keep = pool[:max(0, VERIFY_POOL - len(fresh))]
+            pool = keep + fresh
+        return pool
+
     async def run(
         self,
         preset_results: Dict[str, List[Dict[str, Any]]],
@@ -518,7 +544,7 @@ class ScreenerFunnel:
         # Verifikasi kandidat vote tertinggi dalam GELOMBANG, dengan anggaran waktu.
         # Pool 10 tapi dibatasi VERIFY_BUDGET_S: cepat, tetap membuka peluang grade A
         # yang tadinya tidak pernah dinilai karena pool lama hanya 4.
-        pool = union[:VERIFY_POOL]
+        pool = self._select_verify_pool(union)
         started = asyncio.get_event_loop().time()
         results = []
         verified_attempted = 0
@@ -608,15 +634,16 @@ class ScreenerFunnel:
             "market_summary": (
                 (
                     f"Tidak ada sinyal layak untuk gaya {GAYA_SKALPING[gaya]['label']}: "
-                    f"{rejected_count} emiten yang lolos verifikasi tersaring karena sudah di puncak "
-                    f"& kena profit taking (RSI overbought / dump / fase distribusi). "
+                    f"{rejected_count} emiten yang lolos verifikasi tersaring karena bukti "
+                    f"distribusi / heavy dump / peak-rejection terverifikasi. "
+                    "RSI tinggi hanya berstatus INFO, bukan alasan penolakan. "
                     "Lebih baik menunggu setup baru daripada beli di pucuk."
                 ) if (rejected_count and not output) else (
                     f"{len(output)} sinyal terbaik (Grade A: {grade_counts['A']}, B: {grade_counts['B']}, "
                     f"C: {grade_counts['C']}) dari {len(results)} emiten lolos verifikasi "
                     f"(kandidat awal {len(union)} emiten gabungan semua preset) untuk gaya "
                     f"{GAYA_SKALPING[gaya]['label']}."
-                    + (f" {rejected_count} emiten disaring (sudah puncak/kena profit taking)." if rejected_count else "")
+                    + (f" {rejected_count} emiten disaring (distribusi/dump/peak terverifikasi)." if rejected_count else "")
                 )
             ),
         }

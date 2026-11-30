@@ -284,6 +284,7 @@ def build_decision_gate(state: dict) -> dict:
     candidates = (
         _text(plan.get("entry_note")),
         _text(pullback.get("condition")),
+        _text(state.get("rsi_high_warning")),
         _text(kalman.get("churning_reason")),
         _text(kalman.get("climax_reason")),
         _text(kalman.get("double_extreme_overbought_reason")),
@@ -319,6 +320,8 @@ def build_decision_gate(state: dict) -> dict:
         "provenance": provenance,
         "cache_age_s": None,
         "reasons": reasons,
+        # INFO RSI tinggi: bukan gate, bukan veto, hanya disampaikan ke UI.
+        "rsi_high_warning": _text(state.get("rsi_high_warning")) or None,
         # Konfirmasi partisipasi volume (soft modifier, bukan gate/veto).
         "volume_confirmation": volume_confirmation,
     }

@@ -398,6 +398,15 @@ Dokumen ini mencatat keputusan desain teknis penting yang diambil selama pengemb
   Veto struktural (distribusi, peak-rejection, `AVOID`) **tidak dilonggarkan** —
   hanya regime Kalman yang berubah dari blokir menjadi peringatan.
 
+* **Koreksi 2026-11-30 - RSI tinggi = INFO, bukan `CLIMAX RISK`**: cabang
+  `MARKUP` di `orchestrator.py` tidak lagi mengubah fase menjadi
+  `DISTRIBUTION (CLIMAX RISK)` hanya karena `RSI(14) > 72` atau stretch Kalman
+  > 4,5%. Ambang & teks peringatan dikalkulasi sekali di
+  `analysis/rsi_warning.py`, diteruskan sebagai `rsi_high_warning` ke decision
+  gate / summary / funnel, dan tampil sebagai badge INFO di kartu Quick Access.
+  Penalti skor RSI di `ScreenerFunnel.grade()` dihapus; `is_extended_peak`
+  tetap mem-veto hanya bila ada bukti heavy dump / distribusi / climax nyata.
+
 ---
 
 ## 13. Volume sebagai Konfirmasi (Soft Modifier), Bukan Veto
@@ -553,3 +562,35 @@ Dokumen ini mencatat keputusan desain teknis penting yang diambil selama pengemb
   hanya boleh mencabut veto regime.
 * **Dampak**: tidak ada perubahan perilaku pada Run 0; suite tetap hijau dengan
   xfail terdaftar sebagai bukti kontrak yang belum dipenuhi.
+
+---
+
+## 16. Smart Money `.JK`, Kontrak `null`, & Ketahanan Orchestrator
+
+* **Konteks**: Audit 30 Nov 2026 membuktikan token Stockbit valid (≈16 jam),
+  tetapi telemetri `SMART MONEY`/`ASING` menampilkan `Net Buy Rp 0.0M`.
+  Penyebabnya bukan token, melainkan ticker `BBTN.JK` yang diteruskan ke
+  `/marketdetectors/BBTN.JK` (kosong) → `bm_res = None` → `TECHNICAL_ONLY`.
+  CC nyata sebagai top buyer +Rp 6,26B tersimpan di cache EOD 27 Nov.
+  Bukti lengkap: `docs/AUDIT_2026-11-30-smart-money.md`.
+* **Keputusan**:
+  * Normalisasi ticker broker dipusatkan di `normalize_broker_ticker()` dan
+    `BandarmologyEngine.analyze()` (Calculate Once); `BBTN` dan `BBTN.JK`
+    memakai satu entry cache yang sama.
+  * `401/403/429/5xx` pada tanggal berjalan tidak membuang 10 hari EOD dari
+    disk cache; jaringan dihentikan, cache tetap dikonsumsi.
+  * `dow` payload baru: `smart_money_net` tetap agregat big fund asing
+    (kontrak `decision_gate`), ditambah `local_inst_net`,
+    `institutional_net` (asing + lokal, agar CC terlihat), dan `latest_eod`.
+    Saat `TECHNICAL_ONLY`, semua flow dikirim `null` (bukan `0.0`) supaya UI
+    merender `—`, bukan angka karangan.
+  * Frontend membuang suffix `.JK` sebelum orchestrate dan menghapus entri
+    cache yang gagal; server mengirim payload terakhir berflag `stale`
+    bila hitungan baru gagal. `?refresh=true` tetap menampilkan error asli.
+* **Rasionalisasi**: `0.0` disamarkan sebagai "net buy nol" melanggar prinsip
+  kejujuran data (DECISIONS.md §10). Memperluas metric `smart_money_net`
+  akan mengubah `decision_gate`, `verdict`, dan `flow_index`; agregat baru
+  dipisahkan agar efeknya terbatas pada kartu telemetri.
+* **Dampak**: `?ticker=BBTN.JK` kini harus menghasilkan `data_availability: FULL`,
+  `institutional_net > 0`, dan `latest_eod` bertanggal 27 Nov. `pulse.cli`
+  tidak diubah.
